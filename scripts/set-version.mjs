@@ -19,12 +19,14 @@ const files = {
     get: (t) => /\[package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(t)?.[1],
     set: (t, v) => t.replace(/(\[package\][^[]*?\nversion\s*=\s*")[^"]+(")/, `$1${v}$2`),
   },
+  // The README badge shows the latest stable version, so betas leave it alone.
   'README.md': {
-    get: (t) => /badge\/version-(\d+\.\d+\.\d+(?:--[0-9A-Za-z.-]+)?)-/.exec(t)?.[1]?.replace(/--/g, '-'),
+    stableOnly: true,
+    get: (t) => /badge\/stable-(\d+\.\d+\.\d+)-/.exec(t)?.[1],
     set: (t, v) =>
       t.replace(
-        /\[!\[Version [^\]]+\]\(https:\/\/img\.shields\.io\/badge\/version-[^-)]+(?:--[^-)]+)*-/,
-        `[![Version ${v}](https://img.shields.io/badge/version-${v.replace(/-/g, '--')}-`,
+        /\[!\[Stable [^\]]+\]\(https:\/\/img\.shields\.io\/badge\/stable-\d+\.\d+\.\d+-/,
+        `[![Stable ${v}](https://img.shields.io/badge/stable-${v}-`,
       ),
   },
   'src-tauri/Cargo.lock': {
@@ -37,9 +39,13 @@ const read = (f) => readFileSync(join(root, f), 'utf8').replace(/\r\n/g, '\n');
 const arg = process.argv[2];
 
 if (!arg || arg === '--check') {
-  const found = Object.entries(files).map(([f, x]) => [f, x.get(read(f))]);
-  for (const [f, v] of found) console.log(`${v ?? '(missing)'}  ${f}`);
-  const versions = new Set(found.map(([, v]) => v));
+  const found = Object.entries(files).map(([f, x]) => [f, x.get(read(f)), x.stableOnly]);
+  const pre = found.some(([, v, stableOnly]) => !stableOnly && v?.includes('-'));
+  for (const [f, v, stableOnly] of found) {
+    console.log(`${v ?? '(missing)'}  ${f}${stableOnly && pre ? '  (stable badge, not checked for a beta)' : ''}`);
+  }
+  const checked = found.filter(([, , stableOnly]) => !(stableOnly && pre));
+  const versions = new Set(checked.map(([, v]) => v));
   if (versions.size !== 1 || versions.has(undefined)) {
     console.error('Versions differ. Run: node scripts/set-version.mjs <version>');
     process.exit(1);
@@ -52,6 +58,10 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(arg)) {
   process.exit(1);
 }
 for (const [f, x] of Object.entries(files)) {
+  if (x.stableOnly && arg.includes('-')) {
+    console.log(`(kept)  ${f}: shows the latest stable version`);
+    continue;
+  }
   const before = read(f);
   const after = x.set(before, arg);
   if (x.get(after) !== arg) {
