@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-10
+
 ### Added
 - About shows the creator and every contributor with their GitHub profile
   picture, loaded live from GitHub. Select a picture to open that profile.
@@ -82,7 +84,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/vocalis-labs/vocalis/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/vocalis-labs/vocalis/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/vocalis-labs/vocalis/compare/v1.0.0...v1.1.0
