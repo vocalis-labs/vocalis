@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vocalis</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="toast.css" />
+  </head>
+  <body>
+    <section class="toast" id="toast" data-open="false" role="alertdialog" aria-labelledby="title" aria-describedby="detail">
+      <header>
+        <span class="mark" id="mark"></span>
+        <h1 id="title">Dictation didn’t go through</h1>
+        <button class="close" id="close" type="button" aria-label="Dismiss"></button>
+      </header>
+      <p class="detail" id="detail"></p>
+      <p class="meta" id="meta"></p>
+      <footer>
+        <button class="btn primary" id="retry" type="button"></button>
+        <button class="btn" id="copy" type="button">Copy transcript</button>
+        <button class="link" id="history" type="button">History</button>
+      </footer>
+    </section>
+    <script src="../shared/bridge.js"></script>
+    <script src="../shared/icons.js"></script>
+    <script src="toast.js"></script>
+  </body>
+</html>

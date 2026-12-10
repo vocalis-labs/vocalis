@@ -1,0 +1,250 @@
+html,
+body {
+  height: 100%;
+  background: var(--page);
+  overflow: hidden;
+}
+.setup {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 32px 24px;
+  gap: 18px;
+  overflow-y: auto;
+}
+.steps {
+  display: flex;
+  gap: 6px;
+}
+.steps span {
+  height: 3px;
+  flex: 1;
+  border-radius: 2px;
+  background: var(--line-strong);
+  transition: background-color 200ms var(--ease);
+}
+.steps span.on {
+  background: var(--ink);
+}
+h1 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  margin: 0;
+}
+.lead {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  line-height: 21px;
+}
+.lead.bn {
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  padding: 18px 20px;
+}
+.read {
+  font-size: 20px;
+  line-height: 36px;
+  margin: 0;
+  letter-spacing: 0.005em;
+}
+.read.bn {
+  font-size: 22px;
+  line-height: 40px;
+}
+/* While reading: words not yet heard are dim and light up as Vocalis hears them. */
+.read.live {
+  color: rgba(243, 239, 231, 0.42);
+}
+.read.live .w {
+  transition: color 160ms ease;
+}
+.read.live .w.lit {
+  color: #f3efe7;
+}
+.read.live .w.skip {
+  color: rgba(243, 239, 231, 0.62);
+}
+.fixes .hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: rgba(243, 239, 231, 0.5);
+}
+.read .w.miss {
+  text-decoration: underline wavy var(--tally);
+  text-underline-offset: 6px;
+}
+.read .heard {
+  font-size: 13px;
+  color: var(--tally);
+  margin: 0 4px 0 2px;
+  font-family: var(--mono);
+}
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.spacer {
+  flex: 1;
+}
+.btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease), opacity 140ms var(--ease), transform 120ms var(--ease);
+}
+.btn:hover {
+  background: var(--raised);
+}
+.btn:active {
+  transform: scale(0.98);
+}
+.btn.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.btn.primary:hover {
+  opacity: 0.9;
+}
+.btn.rec {
+  background: var(--tally);
+  border-color: var(--tally);
+  color: #fff;
+}
+.btn[disabled] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.link {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 0;
+}
+.input {
+  height: 38px;
+  width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--card);
+}
+.input:focus,
+.btn:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.note {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-3);
+  margin: 0;
+}
+.note.err {
+  color: var(--tally);
+}
+.note.ok {
+  color: var(--ok);
+}
+.meter {
+  flex: 1;
+  min-width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--tally);
+  border-radius: 3px;
+  transition: width 60ms linear;
+}
+.choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--card);
+  cursor: pointer;
+}
+.choice input {
+  accent-color: var(--ink);
+  width: 16px;
+  height: 16px;
+}
+.choice .native {
+  color: var(--text-3);
+  margin-left: auto;
+}
+.score {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.fixes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fixes label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fixes .from {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.keys kbd {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--r-key);
+  background: var(--card);
+}
+.foot {
+  margin-top: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.i {
+  flex: none;
+}
+
+/* Author styles beat the UA [hidden] rule; keep hidden things hidden. */
+[hidden] {
+  display: none !important;
+}

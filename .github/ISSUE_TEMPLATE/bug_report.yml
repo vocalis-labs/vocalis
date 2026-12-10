@@ -1,0 +1,64 @@
+name: Bug report
+description: Something does not work as expected.
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please **never paste your API key**, and remove private text from anything you share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Notepad
+        2. Double-tap Ctrl + Win and say "..."
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vocalis version
+      description: Shown at the bottom of the Settings page, or in the installer file name.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you were typing into
+      placeholder: Chrome, Word, VS Code, Notepad...
+  - type: input
+    id: languages
+    attributes:
+      label: Languages you spoke
+      placeholder: Bangla and English
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Hold to talk
+        - Hands-free
+        - Command mode
+        - Not about dictation
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, error messages, how often it happens.

@@ -1,0 +1,185 @@
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+  height: 100%;
+  user-select: none;
+  cursor: default;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-bottom: 12px;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 180ms var(--ease), transform 240ms var(--ease);
+}
+.stage[data-state='hidden'] {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* The pill is a physical object: ink in both themes, like a small device. */
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  min-width: 196px;
+  max-width: 520px;
+  padding: 0 16px 0 14px;
+  border-radius: 22px;
+  background: #1c1a17;
+  color: #f3efe7;
+  border: 1px solid rgba(243, 239, 231, 0.1);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.tally {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef5a3f;
+  flex: none;
+  transition: transform 90ms linear, background-color 160ms var(--ease);
+}
+
+.wave {
+  width: 124px;
+  height: 28px;
+  flex: none;
+}
+
+.tag {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: rgba(243, 239, 231, 0.62);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tag:empty {
+  display: none;
+}
+
+.msg {
+  display: none;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Non-recording states replace the waveform with a short message. */
+.stage:is([data-state='done'], [data-state='info'], [data-state='warning'], [data-state='error']) .wave,
+.stage:is([data-state='done'], [data-state='info'], [data-state='warning'], [data-state='error']) .tag {
+  display: none;
+}
+.stage:is([data-state='done'], [data-state='info'], [data-state='warning'], [data-state='error']) .msg {
+  display: inline-flex;
+}
+.stage[data-state='processing'] .tally,
+.stage[data-state='done'] .tally,
+.stage[data-state='info'] .tally {
+  background: rgba(243, 239, 231, 0.35);
+}
+/* Message states: the icon carries the meaning, so the lamp goes off. */
+.stage:is([data-state='done'], [data-state='info'], [data-state='warning'], [data-state='error']) .tally {
+  display: none;
+}
+.stage[data-state='error'] .pill,
+.stage[data-state='warning'] .pill {
+  max-width: 540px;
+}
+.msg .i {
+  color: rgba(243, 239, 231, 0.6);
+}
+.stage[data-state='done'] .msg .i {
+  color: #8fd1a8;
+}
+.stage[data-state='warning'] .msg .i {
+  color: #e8b45a;
+}
+.stage[data-state='error'] .msg .i {
+  color: #ff7a5f;
+}
+
+/* Live transcript, newest words on the right. */
+.live {
+  margin: 0;
+  max-width: 520px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(28, 26, 23, 0.92);
+  color: #f3efe7;
+  font-size: 13px;
+  line-height: 19px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 160ms var(--ease);
+}
+.live:empty,
+.stage:not([data-state='recording']):not([data-state='processing']) .live {
+  opacity: 0;
+}
+.live .settled {
+  color: rgba(243, 239, 231, 0.94);
+}
+.live .pending {
+  color: rgba(243, 239, 231, 0.55);
+}
+
+/* Buttons: cancel on the left, start over and done on the right. Only while
+   recording; the lamp and waveform stay the centre of the pill. */
+.pill-btn {
+  display: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 0 -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(243, 239, 231, 0.55);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease), color 120ms var(--ease);
+}
+.pill-btn:hover {
+  background: rgba(243, 239, 231, 0.1);
+  color: #f3efe7;
+}
+.pill-btn:active {
+  background: rgba(243, 239, 231, 0.16);
+}
+.pill-btn.done:hover {
+  color: #8fd1a8;
+}
+.pill-btn[data-action='cancel']:hover {
+  color: #ff7a5f;
+}
+.stage[data-state='recording'] .pill-btn {
+  display: inline-flex;
+}
+.stage[data-state='recording'] .pill {
+  padding: 0 12px;
+}
+.pill-btn[data-action='restart'] {
+  margin-left: 0;
+}

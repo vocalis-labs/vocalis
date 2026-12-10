@@ -1,0 +1,151 @@
+//! Data shapes shared by every module. JSON field names match the Electron
+//! version exactly, so the existing UI and saved files keep working.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Correction {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub trigger: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppStyleRule {
+    #[serde(rename = "match")]
+    pub match_: String,
+    /// "process" or "title"
+    pub field: String,
+    /// "auto" | "formal" | "casual" | "code" | "verbatim"
+    pub style: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyCombos {
+    /// Key names as uiohook-napi spells them: "Ctrl", "Meta", "Alt", "Shift",
+    /// "Space", "A", "F5", "CtrlRight", ...
+    pub dictate: Vec<String>,
+    #[serde(rename = "handsFree")]
+    pub hands_free: Vec<String>,
+    pub command: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub hotkeys: HotkeyCombos,
+    pub engine: String,
+    pub live_model: String,
+    pub text_model: String,
+    pub languages: Vec<String>,
+    pub output_language: String,
+    pub cleanup: bool,
+    pub default_style: String,
+    pub app_styles: Vec<AppStyleRule>,
+    pub dictionary: Vec<String>,
+    pub snippets: Vec<Snippet>,
+    pub corrections: Vec<Correction>,
+    pub learn_from_edits: bool,
+    pub history_enabled: bool,
+    pub history_retention_days: i64,
+    pub keep_audio: String,
+    pub audio_retention_days: i64,
+    pub insert_method: String,
+    pub restore_clipboard: bool,
+    pub trailing_space: bool,
+    pub sounds: bool,
+    pub live_preview: bool,
+    /// Hands-free: type each finished phrase while the person keeps talking.
+    pub stream_typing: bool,
+    /// Mute the speakers while recording.
+    pub mute_audio: bool,
+    /// Microphone name as Windows reports it, or "default".
+    pub mic_device_id: String,
+    pub launch_at_login: bool,
+    pub max_record_seconds: i64,
+    pub paused: bool,
+}
+
+/// One dictation in History. Unknown fields from older or newer versions are
+/// kept in `extra` so a round trip never drops data.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub id: String,
+    pub ts: i64,
+    #[serde(default)]
+    pub has_audio: bool,
+    /// "ok" | "partial" | "failed"
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub raw: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub words: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retried_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<bool>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    #[serde(default)]
+    pub words: u64,
+    #[serde(default)]
+    pub sessions: u64,
+    #[serde(default)]
+    pub speaking_ms: u64,
+    #[serde(default)]
+    pub since: i64,
+    /// language code -> number of finished dictations in it
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub languages: Map<String, Value>,
+}
+
+/// The window that had focus when a dictation started.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct AppInfo {
+    /// lower-case executable name, e.g. "code.exe"
+    pub process: String,
+    pub title: String,
+    pub pid: u32,
+    /// HWND as an integer; never sent to a page.
+    #[serde(skip)]
+    pub hwnd: isize,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// `dwExtraInfo` stamped on every key event Vocalis injects with SendInput.
+/// The keyboard hook ignores events carrying it, so our own typing can never
+/// trigger or end a dictation.
+pub const INJECTED_TAG: usize = 0x564F_4341; // "VOCA"

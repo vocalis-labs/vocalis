@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/vocalis-labs/vocalis/security/advisories/new
+    about: Please report security problems privately, not as an issue.
+  - name: Question or idea to discuss
+    url: https://github.com/vocalis-labs/vocalis/discussions
+    about: Ask a question or share an idea with the community.

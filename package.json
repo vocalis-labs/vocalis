@@ -1,0 +1,33 @@
+{
+  "name": "vocalis",
+  "productName": "Vocalis",
+  "version": "1.1.0",
+  "description": "Real-time voice typing for Windows, in any language, powered by your own Google Gemini API key.",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vocalis-labs/vocalis.git"
+  },
+  "homepage": "https://github.com/vocalis-labs/vocalis#readme",
+  "bugs": {
+    "url": "https://github.com/vocalis-labs/vocalis/issues"
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "node --test \"test/**/*.test.js\" && cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:js": "node --test \"test/**/*.test.js\"",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "lint": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "assets": "node scripts/prepare-assets.js",
+    "version:set": "node scripts/set-version.mjs",
+    "version:check": "node scripts/set-version.mjs --check"
+  },
+  "devDependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource/geist-mono": "^5.3.1",
+    "@tauri-apps/cli": "^2.13.0",
+    "lucide-static": "^1.89.0"
+  }
+}

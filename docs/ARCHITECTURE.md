@@ -1,0 +1,71 @@
+# Architecture
+
+Vocalis is a single Windows process written in Rust with Tauri 2. It has four
+small web windows (main app, recording pill, notifications, first-run setup)
+and does everything else in Rust.
+
+## One dictation
+
+```
+key press ─► hotkeys.rs ─► controller.rs: start
+                             ├─ audio.rs: microphone, 16 kHz mono
+                             ├─ live.rs: stream audio to Gemini Live, get transcript segments
+                             └─ encrypted copy of the recording (for retry and fallback)
+key release ─► controller.rs: stop
+                             ├─ lang.rs: is the transcript in a language the user speaks,
+                             │           in the right script?
+                             │     no ─► gemini.rs: transcribe the recording instead
+                             ├─ gemini.rs + prompts.rs: cleanup (fillers, punctuation, style)
+                             ├─ memory.rs: apply learned corrections
+                             └─ input.rs: type (or paste) into the window that had focus
+```
+
+Every step has a fallback: if cleanup fails, the raw transcript is typed and
+the entry is marked for retry; if the live stream breaks, the recording is
+transcribed; if every API key is out of quota, the recording is kept so the
+user can retry later.
+
+## Hands-free streaming
+
+In hands-free mode the controller polls the live transcript every 150 ms. A
+word is typed once it has stayed the same across one poll. When Gemini marks a
+phrase as final (after a 700 ms pause), the phrase is cleaned up and the typed
+words are corrected in place: Vocalis backspaces only the part that differs and
+types the rest. If the focused window changes, Vocalis stops touching the
+screen and the remaining text is delivered normally.
+
+## Mixed languages
+
+Speech recognizers tend to write English words in the script of the main
+language (for example "ইউনিভার্সিটি" for "university"). When the transcript has
+a non-Latin script and English is one of the user's languages, a short,
+focused Gemini call rewrites only the English words in English letters. The
+result is used only if it keeps the rest of the text: its length must be
+within 0.6 to 1.5 times the original, and at least half of the native script
+must remain.
+
+## Typing into other apps
+
+`input.rs` sends Unicode keystrokes with `SendInput`. Apps that mishandle fast
+keystrokes (currently Windows 11 Notepad) get a paste instead; the clipboard
+is restored afterwards and the pasted text is kept out of clipboard history.
+
+## Storage and security
+
+- `store.rs` keeps settings, API keys, history and recordings in the user's
+  app-data folder, encrypted with DPAPI (`dpapi.rs`) for the current Windows
+  account.
+- The web windows can only call the commands registered in `main.rs`;
+  `capabilities/default.json` grants nothing else. The pages run under a
+  strict Content Security Policy with local fonts and no remote code.
+- The only network destination is the Gemini API.
+
+## Tests
+
+- `controller_tests.rs` drives the whole dictation flow with fake AI and fake
+  Windows layers (hold, hands-free, streaming, retries, focus changes, key
+  rotation, speaker muting).
+- `src/testdata/golden.json` holds about 4,600 recorded input/output pairs for
+  prompts, language checks and memory, so behaviour changes are visible in
+  review.
+- `test/*.test.js` covers the setup screen's word matching.
