@@ -16,6 +16,14 @@ when you mix languages, and types the result where you are writing.
 
 [Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
+<br>
+
+<img src="docs/screenshots/history.png" width="820" alt="Vocalis History page with dictations in English, Bangla and Banglish, each with the app it was typed into, the word count and the length">
+
+<sub>History keeps every dictation with the app it went to. These are example dictations.</sub>
+
+Created by [Sakebul Islam](https://github.com/Sakebul-islam) · Built with Rust and Tauri
+
 </div>
 
 ---
@@ -30,7 +38,7 @@ when you mix languages, and types the result where you are writing.
 - **Bring your own key, keep your data.** Vocalis talks only to Google's Gemini API with
   your own (free) key. There is no Vocalis server and no account. History stays on your
   PC, encrypted with your Windows login.
-- **Small and fast.** A native Rust app with a 5 MB installer; no Electron, no background services.
+- **Small and fast.** A native Rust app with a 6 MB installer; no Electron, no background services.
 - **Open source** under the MIT license.
 
 ## Install
@@ -50,6 +58,17 @@ when you mix languages, and types the result where you are writing.
 > Every release lists the installer's SHA-256 checksum so you can verify the download.
 
 Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/setup.png" alt="Vocalis setup: create a free Gemini API key, then paste it, followed by the list of shortcuts"></td>
+    <td width="50%"><img src="docs/screenshots/about.png" alt="Vocalis About page with the version, a Check for updates button, and the creator and contributors with their GitHub pictures"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Two steps to start: a free key, pasted once</sub></td>
+    <td align="center"><sub>About: updates on demand, and the people behind Vocalis</sub></td>
+  </tr>
+</table>
 
 ## Use it
 
