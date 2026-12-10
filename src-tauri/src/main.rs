@@ -505,6 +505,7 @@ fn app_state_json(app: &AppHandle) -> Value {
         "version": app.package_info().version.to_string(),
         "failedCount": store.failed_count(),
         "update": update::status(),
+        "dataDir": st.data_dir.to_string_lossy(),
     })
 }
 
@@ -724,6 +725,14 @@ async fn record_hotkey(app: AppHandle, window: WebviewWindow) -> CmdResult<Optio
 
 const EXTERNAL_HOSTS: [&str; 2] = ["aistudio.google.com", "ai.google.dev"];
 
+/// The project's own pages on GitHub (About links), and nothing else there.
+fn is_project_page(rest: &str) -> bool {
+    let Some(path) = rest.strip_prefix("github.com/vocalis-labs/vocalis") else {
+        return false;
+    };
+    (path.is_empty() || path.starts_with('/')) && !path.contains("..") && !path.contains('\\')
+}
+
 fn allowed_external(url: &str) -> bool {
     if url == "ms-settings:privacy-microphone" {
         return true;
@@ -735,9 +744,18 @@ fn allowed_external(url: &str) -> bool {
     // No user info, no port, exactly one of our hosts.
     !host.contains('@')
         && !host.contains(':')
-        && EXTERNAL_HOSTS.contains(&host.to_ascii_lowercase().as_str())
+        && (EXTERNAL_HOSTS.contains(&host.to_ascii_lowercase().as_str()) || is_project_page(rest))
         && url.len() <= 500
         && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+/// About > Open folder: the folder with settings, keys and history.
+#[tauri::command]
+async fn open_data_folder(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    // Opening a folder path shows it in Explorer.
+    win::open_url(&state(&app).data_dir.to_string_lossy());
+    Ok(())
 }
 
 #[tauri::command]
@@ -1183,7 +1201,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, retry_history, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, open_setup, update_check, update_install, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1336,6 +1354,10 @@ mod tests {
     fn external_links_are_allow_listed() {
         assert!(allowed_external("https://aistudio.google.com/apikey"));
         assert!(allowed_external("ms-settings:privacy-microphone"));
+        assert!(allowed_external("https://github.com/vocalis-labs/vocalis"));
+        assert!(allowed_external(
+            "https://github.com/vocalis-labs/vocalis/issues/new/choose"
+        ));
         for bad in [
             "http://aistudio.google.com/",
             "https://aistudio.google.com.evil.com/",
@@ -1345,6 +1367,12 @@ mod tests {
             "ms-settings:privacy-microphone2",
             "file:///C:/Windows/System32/calc.exe",
             "https://aistudio.google.com/ x",
+            "https://github.com/",
+            "https://github.com/vocalis-labs/vocalis-evil",
+            "https://github.com/someone/vocalis",
+            "https://github.com/vocalis-labs/vocalis/../../someone",
+            "https://github.com.evil.com/vocalis-labs/vocalis",
+            "https://user@github.com/vocalis-labs/vocalis",
         ] {
             assert!(!allowed_external(bad), "{bad}");
         }

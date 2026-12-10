@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Added
+- An About page: version and update status, release notes, issue and
+  source links, a short privacy summary with a button that opens the data
+  folder, and the license and credits.
+
 ### Security
 - A new install no longer imports data, including an API key, from the
   old Electron version's folder. Vocalis starts with no key until you add

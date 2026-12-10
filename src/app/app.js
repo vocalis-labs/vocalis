@@ -93,6 +93,7 @@ const VIEWS = [
   ['snippets', 'Snippets', 'quote'],
   ['styles', 'App styles', 'app-window'],
   ['settings', 'Settings', 'sliders-horizontal'],
+  ['about', 'About', 'info'],
 ];
 
 function renderChrome() {
@@ -129,7 +130,7 @@ function go(id) {
 }
 
 function render() {
-  const fn = { home, history, dictionary, memory, snippets, styles, settings }[current];
+  const fn = { home, history, dictionary, memory, snippets, styles, settings, about }[current];
   $view.replaceChildren(...[].concat(fn()));
   // Restart the entrance animation.
   $view.style.animation = 'none';
@@ -1200,6 +1201,78 @@ function settings() {
     )
   );
   out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
+  return out;
+}
+
+// ---------- about ----------
+const REPO = 'https://github.com/vocalis-labs/vocalis';
+
+function about() {
+  const out = [pageHead('About', 'Real-time voice typing for Windows, powered by your own Gemini API key.')];
+
+  const logo = document.querySelector('.brand .logo').cloneNode(true);
+  logo.setAttribute('width', '48');
+  logo.setAttribute('height', '48');
+  const updateCtl = h('div', { class: 'update-ctl' });
+  updateBox = updateCtl;
+  paintUpdate();
+  out.push(
+    h(
+      'div',
+      { class: 'card about-hero' },
+      logo,
+      h('div', { class: 'about-name' }, h('h2', { text: 'Vocalis' }), h('p', { class: 'hint', text: `Version ${S.version}` })),
+      updateCtl
+    )
+  );
+
+  const link = (title, sub, url) =>
+    setRow(title, sub, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(url) }, 'Open', ic('arrow-up-right', 14)));
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Links' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        link("What's new", `Release notes for version ${S.version}.`, `${REPO}/releases/tag/v${S.version}`),
+        link('Report a problem or suggest an idea', 'Opens the issue forms on GitHub.', `${REPO}/issues/new/choose`),
+        link('Source code', 'Vocalis is open source. Read the code, follow changes or help out.', REPO),
+        link('Security', 'How to report a security problem privately.', `${REPO}/security/policy`)
+      )
+    )
+  );
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Privacy' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow('Where your words go', 'Audio and text go straight from this PC to Google’s Gemini API with your API key, and nowhere else. Vocalis has no server, no account and no analytics.', null),
+        setRow('Where your data is kept', 'Keys, settings, history and recordings stay on this PC, encrypted for your Windows account.', h('button', { class: 'btn', type: 'button', text: 'Open folder', title: S.dataDir || '', onclick: () => api.openDataFolder() })),
+        setRow('Updates', 'Vocalis asks GitHub for the newest version every few hours. Nothing about you is sent.', null)
+      )
+    )
+  );
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'License and credits' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        link('MIT License', 'Free to use, change and share.', `${REPO}/blob/main/LICENSE`),
+        setRow('Built with', 'Google Gemini for speech and cleanup, Tauri and Rust for the app, Lucide icons (ISC), Instrument Sans and Geist Mono fonts (SIL Open Font License).', null)
+      )
+    )
+  );
+  out.push(h('p', { class: 'hint footnote', text: '© 2026 Vocalis Labs and contributors.' }));
   return out;
 }
 
