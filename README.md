@@ -10,9 +10,10 @@ Open-source voice typing for Windows: hold a key and talk, or talk hands-free an
 the words appear as you speak. Vocalis removes the "um"s, fixes punctuation, understands
 when you mix languages, and types the result where you are writing.
 
-[![CI](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Stable 1.1.0](https://img.shields.io/badge/stable-1.1.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
+[![Latest beta](https://img.shields.io/github/v/release/vocalis-labs/vocalis?include_prereleases&filter=*-beta*&label=beta&color=d93f0b)](https://github.com/vocalis-labs/vocalis/releases)
+[![Downloads](https://img.shields.io/github/downloads/vocalis-labs/vocalis/total?label=downloads)](https://github.com/vocalis-labs/vocalis/releases)
 
 [Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
