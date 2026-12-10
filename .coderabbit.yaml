@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit: AI first-pass review on pull requests. It only comments;
+# approving and merging stay with the maintainers (see GOVERNANCE.md).
+language: en-US
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: true
+  poem: false
+  in_progress_fortune: false
+  suggested_labels: true
+  auto_apply_labels: false
+  suggested_reviewers: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!src-tauri/testdata/**"
+    - "!src-tauri/icons/**"
+    - "!src/shared/fonts/**"
+    - "!src/shared/icons.js"
+    - "!**/package-lock.json"
+    - "!src-tauri/Cargo.lock"
+  path_instructions:
+    - path: "src-tauri/src/store.rs"
+      instructions: >-
+        Settings, API keys and history are encrypted with Windows DPAPI.
+        Flag anything that writes a key or transcript in plain text, logs
+        secrets, or weakens the random source (keys and nonces must come
+        from the OS generator).
+    - path: "src-tauri/src/{gemini,live}.rs"
+      instructions: >-
+        Audio and text may only go to Google's Gemini API with the user's own
+        key. Flag any other network destination, telemetry, or logging of
+        API keys or transcripts.
+    - path: "src-tauri/src/prompts.rs"
+      instructions: >-
+        Prompt changes alter output for every user. Ask for golden test
+        updates (UPDATE_GOLDEN=1) and check mixed-language rules: Bangla
+        stays in Bangla script, English words stay in Latin letters.
+    - path: "src-tauri/src/{input,hotkeys}.rs"
+      instructions: >-
+        Low-level Windows keyboard hooks and text injection. Check for
+        stuck modifier keys, focus races and behaviour in elevated windows.
+    - path: "src/**/*.js"
+      instructions: >-
+        Plain browser JavaScript, no framework or bundler. Screens may only
+        call the Tauri commands registered in main.rs.
+    - path: "**/*.md"
+      instructions: >-
+        Plain, international English for readers worldwide. No marketing
+        superlatives.
+chat:
+  auto_reply: true
