@@ -4,7 +4,7 @@
   "version": "1.1.1-beta.1",
   "identifier": "app.vocalis.desktop",
   "build": {
-    "frontendDist": "../src/renderer"
+    "frontendDist": "../src"
   },
   "app": {
     "withGlobalTauri": true,

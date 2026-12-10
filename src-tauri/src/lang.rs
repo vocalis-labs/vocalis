@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use serde_json::{Map, Value};
 
-/// One row of `src/renderer/shared/languages.js`.
+/// One row of `src/shared/languages.js`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Language {
     /// BCP-47 code, e.g. "bn-BD".
@@ -26,11 +26,11 @@ pub struct Language {
     pub script: String,
 }
 
-const LANGUAGES_JS: &str = include_str!("../../src/renderer/shared/languages.js");
+const LANGUAGES_JS: &str = include_str!("../../src/shared/languages.js");
 
 static LANGUAGES: LazyLock<Vec<Language>> = LazyLock::new(|| {
     parse_languages(LANGUAGES_JS)
-        .expect("src/renderer/shared/languages.js: cannot parse the LANGUAGES table")
+        .expect("src/shared/languages.js: cannot parse the LANGUAGES table")
 });
 
 /// Parses the `const LANGUAGES = [ ['code', 'English', 'Native', 'script'], ... ];`
@@ -404,7 +404,7 @@ pub(crate) mod tests {
     // After an intended change to a text output (a prompt, say), refresh them
     // with `UPDATE_GOLDEN=1 cargo test golden` and review the diff.
     static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("testdata/golden.json")).expect("golden.json")
+        serde_json::from_str(include_str!("../testdata/golden.json")).expect("golden.json")
     });
 
     /// The cases of one section of the fixture.
@@ -450,8 +450,8 @@ pub(crate) mod tests {
             assert!(self.1 > 0, "no golden cases ran");
             if !self.2.is_empty() {
                 let _lock = GOLDEN_FILE.lock().unwrap();
-                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("src/testdata/golden.json");
+                let path =
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/golden.json");
                 let mut g: Value =
                     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 for (section, i, text) in &self.2 {

@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const src = fs.readFileSync(path.join(__dirname, '../src/renderer/setup/setup.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '../src/setup/setup.js'), 'utf8');
 const compare = new Function(src.slice(src.indexOf('// ---------- word comparison ----------'), src.indexOf('// ---------- screens ----------')) + '; return compare;')();
 const misses = (r) => r.words.filter((_, k) => !r.ok[k]).map((w) => w.raw);
 
