@@ -32,6 +32,7 @@
       openSetup: () => invoke('open_setup'),
       checkUpdate: () => invoke('update_check'),
       installUpdate: () => invoke('update_install'),
+      openDataFolder: () => invoke('open_data_folder'),
       onEvent: on('app:event'),
     },
     overlay: {

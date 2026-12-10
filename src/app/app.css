@@ -989,3 +989,20 @@ p {
   max-width: 360px;
   text-align: right;
 }
+
+/* About */
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+}
+.about-hero .logo {
+  flex: none;
+}
+.about-name {
+  flex: 1;
+}
+.about-name h2 {
+  margin: 0 0 2px;
+}
