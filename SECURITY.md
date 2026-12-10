@@ -20,7 +20,7 @@ security problem.**
 
 Report it privately through GitHub:
 **[Report a vulnerability](https://github.com/vocalis-labs/vocalis/security/advisories/new)**.
-Only the maintainers can see the report.
+Only the [security team](GOVERNANCE.md#teams) can see the report.
 
 Please include:
 
