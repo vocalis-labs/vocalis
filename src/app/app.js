@@ -1127,6 +1127,28 @@ function settings() {
     )
   );
 
+  // Updates
+  const updateCtl = h('div', { class: 'update-ctl' });
+  updateBox = updateCtl;
+  paintUpdate();
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Updates' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow(
+          'Install updates automatically',
+          'Vocalis checks for a new version every few hours, installs it when you are not dictating and starts again in the tray. Every update is signed, and Vocalis checks the signature before installing it.',
+          sw(s.autoUpdate, (v) => save({ autoUpdate: v }), 'Install updates automatically')
+        ),
+        setRow(`Vocalis ${S.versionLabel || S.version}`, null, updateCtl)
+      )
+    )
+  );
+
   // Privacy
   const retention = h('select', { class: 'select' }, [7, 30, 90, 365, 0].map((d) => h('option', { value: String(d), text: d ? `${d} days` : 'Forever' })));
   retention.value = String(s.historyRetentionDays);
@@ -1178,8 +1200,37 @@ function settings() {
       )
     )
   );
-  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.versionLabel || S.version}${S.channel ? ' (test version)' : ''}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server.` }));
+  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.versionLabel || S.version}${S.channel ? ' (test version)' : ''}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
   return out;
+}
+
+// "1.2.0-beta.1" reads as "1.2.0 Beta 1", like the window title.
+const versionText = (v) => String(v || '').replace(/-(beta|rc|alpha)\.?(\d*)$/i, (_, k, n) => ` ${k.toLowerCase() === 'rc' ? 'RC' : k[0].toUpperCase() + k.slice(1).toLowerCase()}${n ? ' ' + n : ''}`);
+
+let updateBox = null;
+function paintUpdate() {
+  if (!updateBox || !updateBox.isConnected) return;
+  const u = (S && S.update) || { state: 'idle' };
+  const v = versionText(u.version);
+  const text =
+    {
+      idle: 'Checks for updates a minute after Vocalis starts.',
+      checking: 'Checking for updates…',
+      upToDate: 'You have the newest version.',
+      available: u.portable ? `Version ${v} is out. The portable version cannot update itself.` : `Version ${v} is ready to install.`,
+      downloading: `Downloading version ${v}…`,
+      ready: `Version ${v} installs as soon as you stop dictating.`,
+      failed: `Could not check for updates: ${u.message || 'unknown error'}`,
+      off: 'Development builds do not update.',
+    }[u.state] || '';
+  let btn = null;
+  if (u.state === 'available') {
+    btn = h('button', { class: 'btn primary', type: 'button', text: u.portable ? 'Download' : 'Install now', onclick: () => api.installUpdate() });
+  } else if (u.state !== 'off') {
+    const working = u.state === 'checking' || u.state === 'downloading' || u.state === 'ready';
+    btn = h('button', { class: 'btn', type: 'button', text: 'Check now', disabled: working, onclick: () => api.checkUpdate() });
+  }
+  updateBox.replaceChildren(h('span', { class: 'hint', role: 'status', text }), btn);
 }
 let desc;
 
@@ -1223,6 +1274,9 @@ api.onEvent(async (ev) => {
     renderChrome();
   } else if (ev.type === 'navigate') {
     go(ev.data);
+  } else if (ev.type === 'update') {
+    S.update = ev.data;
+    paintUpdate();
   }
 });
 

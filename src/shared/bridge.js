@@ -30,6 +30,8 @@
       eraseAll: () => invoke('erase_all'),
       mics: () => invoke('mics'),
       openSetup: () => invoke('open_setup'),
+      checkUpdate: () => invoke('update_check'),
+      installUpdate: () => invoke('update_install'),
       onEvent: on('app:event'),
     },
     overlay: {

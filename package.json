@@ -15,7 +15,8 @@
   },
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "tauri build --config src-tauri/tauri.unsigned.conf.json",
+    "build:release": "tauri build",
     "test": "node --test \"test/**/*.test.js\" && cargo test --manifest-path src-tauri/Cargo.toml",
     "test:js": "node --test \"test/**/*.test.js\"",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
