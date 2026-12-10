@@ -283,7 +283,8 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
                 continue;
             };
             let w = js_trim(w);
-            if !w.is_empty() && seen.insert(w) {
+            // One spelling per word: "Zentrix" and "zentrix" are the same entry.
+            if !w.is_empty() && seen.insert(w.to_lowercase()) {
                 out.push(w.to_string());
             }
         }
@@ -1582,7 +1583,7 @@ mod tests {
                 "cleanup": false, "sounds": "yes", "paused": true,
                 "micDeviceId": "Mic (USB)", "keepAudio": "failed", "insertMethod": "paste",
                 "audioRetentionDays": 500, "historyRetentionDays": 2.5, "maxRecordSeconds": 1.0,
-                "dictionary": ["  a ", "a", "", 3, "b\u{feff}", "x".repeat(81)],
+                "dictionary": ["  a ", "a", "A", "", 3, "b\u{feff}", "x".repeat(81)],
                 "snippets": [{ "trigger": " hi ", "text": "hello" }, { "trigger": "  ", "text": "t" }, { "trigger": "t", "text": "" }, "s"],
                 "corrections": [{ "from": "Foo", "to": "Bar" }, { "from": "foo", "to": "Baz" }, { "from": "same", "to": "same" }, null],
                 "appStyles": [{ "match": " slack.exe ", "field": "process", "style": "casual" }, { "match": "x", "field": "other", "style": "casual" }],

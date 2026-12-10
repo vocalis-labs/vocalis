@@ -129,13 +129,63 @@ function go(id) {
   $scroll.scrollTop = 0;
 }
 
-function render() {
+/** Draws the current page. `quiet` keeps the scroll position and skips the
+ *  entrance animation: for updates of the page already on screen. */
+function render(quiet = false) {
   const fn = { home, history, dictionary, memory, snippets, styles, settings, about }[current];
+  const scroller = document.getElementById('scroll');
+  const top = scroller.scrollTop;
   $view.replaceChildren(...[].concat(fn()));
+  if (quiet) {
+    scroller.scrollTop = top;
+    return;
+  }
   // Restart the entrance animation.
   $view.style.animation = 'none';
   void $view.offsetWidth;
   $view.style.animation = '';
+}
+
+/** Deletes the item behind a row's button: saves, closes the row smoothly,
+ *  then redraws quietly. The page keeps its height meanwhile, so rows below
+ *  move up rather than the page above moving down. */
+async function removeRow(btn, saveFn) {
+  const row = btn.closest('.row, .entry') || btn.parentElement;
+  btn.disabled = true;
+  $view.style.minHeight = `${$view.offsetHeight}px`;
+  try {
+    await saveFn();
+    await collapseRow(row);
+    render(true);
+  } finally {
+    $view.style.minHeight = '';
+  }
+}
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** Closes a row smoothly, then removes it, so the rows below move up into its place. */
+async function collapseRow(row) {
+  if (!reduceMotion.matches) {
+    const { height } = row.getBoundingClientRect();
+    row.style.overflow = 'hidden';
+    const anim = row.animate(
+      [
+        { height: `${height}px`, opacity: 1 },
+        { height: `${height}px`, opacity: 0, offset: 0.4 },
+        { height: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px' },
+      ],
+      { duration: 260, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'forwards' }
+    );
+    await anim.finished.catch(() => {});
+  }
+  const card = row.parentElement;
+  row.remove();
+  // A History day with no rows left loses its heading too.
+  if (card?.classList.contains('rows') && !card.children.length && card.previousElementSibling?.classList.contains('day')) {
+    card.previousElementSibling.remove();
+    card.remove();
+  }
 }
 
 function pageHead(title, lede, right) {
@@ -348,14 +398,29 @@ function entryRow(e) {
       title: 'Delete',
       'aria-label': 'Delete',
       html: window.icon('trash-2', 16),
-      onclick: async () => {
+      onclick: async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true;
         await api.deleteHistory(e.id);
-        refreshState();
+        // Hold the page height while the row closes: near the bottom a shorter
+        // page would scroll everything above down instead of moving rows up.
+        $view.style.minHeight = `${$view.offsetHeight}px`;
+        try {
+          await collapseRow(row);
+          // Counters and the Recent list catch up without redrawing the page.
+          S = await api.state();
+          renderChrome();
+          if (current === 'home' && !editing()) render(true);
+          else if (current === 'history' && !document.querySelector('#view .entry')) historyReload?.();
+        } finally {
+          $view.style.minHeight = '';
+        }
       },
     })
   );
 
-  return h('div', { class: 'entry', 'data-status': e.status || 'ok' }, h('span', { class: 'time', text: fmtClock(e.ts) }), h('div', {}, textEl, meta, err), actions);
+  const row = h('div', { class: 'entry', 'data-id': e.id, 'data-status': e.status || 'ok' }, h('span', { class: 'time', text: fmtClock(e.ts) }), h('div', {}, textEl, meta, err), actions);
+  return row;
 }
 
 /** Inline editor for a dictation. Changed words are learned as corrections. */
@@ -379,6 +444,8 @@ function startFix(e, textEl) {
   const close = () => {
     box.remove();
     textEl.hidden = false;
+    // Dictations that arrived while the editor was open show up now.
+    if (listStale) refreshList();
   };
   cancel.onclick = close;
   ta.addEventListener('keydown', (ev) => {
@@ -398,8 +465,49 @@ function startFix(e, textEl) {
       const first = r.learned[0];
       note(`Remembered: ${first.from} → ${first.to}${r.learned.length > 1 ? ` and ${r.learned.length - 1} more` : ''}`);
     } else note('Saved');
-    historyReload?.();
+    box.remove();
+    textEl.hidden = false;
+    refreshList();
   };
+}
+
+/** True while a dictation's text is being fixed: redrawing would lose it. */
+function editing() {
+  return !!document.querySelector('#view .fix');
+}
+
+let listStale = false;
+/** Shows the current dictations on Overview or History without moving the page.
+ *  Waits while a fix is being typed. */
+function refreshList() {
+  if (editing()) {
+    listStale = true;
+    return;
+  }
+  listStale = false;
+  if (current === 'history') historyReload?.();
+  else if (current === 'home') render(true);
+}
+
+/** The first dictation row visible at the top of the page, and where it is. */
+function topRow() {
+  const scroller = document.getElementById('scroll');
+  if (scroller.scrollTop <= 0) return null;
+  const top = scroller.getBoundingClientRect().top;
+  for (const row of document.querySelectorAll('#view .entry')) {
+    const r = row.getBoundingClientRect();
+    if (r.bottom > top) return { id: row.dataset.id, offset: r.top - top };
+  }
+  return null;
+}
+
+/** Scrolls so `anchor` (from topRow) is where it was before a redraw. */
+function keepRow(anchor) {
+  if (!anchor) return;
+  const row = [...document.querySelectorAll('#view .entry')].find((x) => x.dataset.id === anchor.id);
+  if (!row) return;
+  const scroller = document.getElementById('scroll');
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
 }
 
 function history() {
@@ -429,7 +537,10 @@ function history() {
       }
       groups[groups.length - 1].append(entryRow(it));
     }
+    // New dictations go on top: keep the row being read in its place.
+    const anchor = list.isConnected ? topRow() : null;
     list.replaceChildren(...groups);
+    keepRow(anchor);
   };
   historyReload = load;
 
@@ -454,7 +565,7 @@ function history() {
         text: label,
         onclick: () => {
           historyFilter = id;
-          render();
+          render(true);
         },
       })
     )
@@ -466,7 +577,7 @@ function history() {
     onclick: async () => {
       if (!confirm('Delete all history and saved recordings?')) return;
       await api.clearHistory();
-      refreshState();
+      refreshState(true);
     },
   });
   const exportBtn = h('button', {
@@ -501,8 +612,15 @@ function dictionary() {
       .map((v) => v.trim())
       .filter(Boolean);
     if (!vals.length) return;
-    await save({ dictionary: [...words, ...vals] });
-    render();
+    const have = new Set(words.map((w) => w.toLowerCase()));
+    const fresh = vals.filter((v) => !have.has(v.toLowerCase()) && have.add(v.toLowerCase()));
+    if (!fresh.length) {
+      note(vals.length === 1 ? `“${vals[0]}” is already in your dictionary` : 'These words are already in your dictionary');
+      input.select();
+      return;
+    }
+    await save({ dictionary: [...words, ...fresh] });
+    render(true);
     document.querySelector('.add-form .input')?.focus();
   };
   input.addEventListener('keydown', (e) => e.key === 'Enter' && add());
@@ -521,7 +639,7 @@ function dictionary() {
               html: window.icon('x', 14),
               onclick: async () => {
                 await save({ dictionary: words.filter((x) => x !== w) });
-                render();
+                render(true);
               },
             })
           )
@@ -545,7 +663,7 @@ function memory() {
     const t = to.value.trim();
     if (!f || !t || f === t) return;
     await save({ corrections: [{ from: f, to: t }, ...items.filter((c) => c.from.toLowerCase() !== f.toLowerCase())] });
-    render();
+    render(true);
   };
   for (const el of [from, to]) el.addEventListener('keydown', (ev) => ev.key === 'Enter' && add());
   return [
@@ -589,10 +707,7 @@ function memory() {
                   'aria-label': `Forget ${c.from}`,
                   title: 'Forget',
                   html: window.icon('trash-2', 16),
-                  onclick: async () => {
-                    await save({ corrections: items.filter((x) => x !== c) });
-                    render();
-                  },
+                  onclick: (ev) => removeRow(ev.currentTarget, () => save({ corrections: items.filter((x) => x !== c) })),
                 })
               )
             )
@@ -608,9 +723,13 @@ function snippets() {
   const trig = h('input', { class: 'input', placeholder: 'my address', maxlength: '80' });
   const text = h('textarea', { class: 'textarea', placeholder: '221B Baker Street, London NW1 6XE', maxlength: '5000' });
   const add = async () => {
-    if (!trig.value.trim() || !text.value) return;
+    if (!trig.value.trim() || !text.value.trim()) {
+      note('Fill in both the phrase and the text to insert');
+      (trig.value.trim() ? text : trig).focus();
+      return;
+    }
     await save({ snippets: [...items.filter((s) => s.trigger.toLowerCase() !== trig.value.trim().toLowerCase()), { trigger: trig.value.trim(), text: text.value }] });
-    render();
+    render(true);
   };
   return [
     pageHead('Snippets', 'Say a short phrase, get the full text. Useful for addresses, links, sign-offs and boilerplate replies.'),
@@ -643,10 +762,7 @@ function snippets() {
                   type: 'button',
                   'aria-label': 'Delete snippet',
                   html: window.icon('trash-2', 16),
-                  onclick: async () => {
-                    await save({ snippets: items.filter((x) => x !== s) });
-                    render();
-                  },
+                  onclick: (ev) => removeRow(ev.currentTarget, () => save({ snippets: items.filter((x) => x !== s) })),
                 })
               )
             )
@@ -704,7 +820,7 @@ function styles() {
         onclick: async () => {
           rules.splice(idx, 1);
           await save({ appStyles: rules });
-          render();
+          render(true);
         },
       })
     );
@@ -740,7 +856,11 @@ function styles() {
             onclick: async () => {
               rules.unshift({ match: 'new-app.exe', field: 'process', style: 'auto' });
               await save({ appStyles: rules });
-              render();
+              render(true);
+              // Ready to type the app's name.
+              const first = document.querySelector('#view .rule .input');
+              first?.focus();
+              first?.select();
             },
           },
           ic('plus', 16),
@@ -874,7 +994,7 @@ function settings() {
               const r = await api.removeKey(i);
               Object.assign(S, { hasKey: r.hasKey, keyHint: r.keyHint, keys: r.keys });
               renderChrome();
-              render();
+              render(true);
             },
           })
         )
@@ -921,7 +1041,7 @@ function settings() {
           : setRow(
               'API key',
               null,
-              h('div', { class: 'full' }, keyForm(() => refreshState()), h('button', { class: 'link hint gap-top', type: 'button', text: 'Get a free key from Google AI Studio', onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
+              h('div', { class: 'full' }, keyForm(() => refreshState(true)), h('button', { class: 'link hint gap-top', type: 'button', text: 'Get a free key from Google AI Studio', onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
               true
             ),
         setRow(
@@ -1030,7 +1150,7 @@ function settings() {
                   .slice(0, MAX_LANGS)
                   .map(([c]) => (window.LANGUAGES.find((x) => x[0].split('-')[0] === c) || [c])[0]);
                 await setLangs(codes);
-                render();
+                render(true);
               },
             })
           : null
@@ -1191,7 +1311,7 @@ function settings() {
             onclick: async () => {
               if (await api.eraseAll()) {
                 modelLists = null;
-                await refreshState();
+                await refreshState(true);
                 go('home');
               }
             },
@@ -1304,10 +1424,10 @@ function paintUpdate() {
 let desc;
 
 // ---------- boot ----------
-async function refreshState() {
+async function refreshState(quiet = false) {
   S = await api.state();
   renderChrome();
-  render();
+  render(quiet);
 }
 
 api.onEvent(async (ev) => {
@@ -1319,8 +1439,7 @@ api.onEvent(async (ev) => {
     S.stats = fresh.stats;
     S.failedCount = fresh.failedCount;
     renderChrome();
-    if (current === 'history' && historyReload) historyReload();
-    else if (current === 'home') render();
+    refreshList();
   } else if (ev.type === 'settings') {
     S.settings = ev.data;
     renderChrome();
