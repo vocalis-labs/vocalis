@@ -28,7 +28,7 @@ use crate::types::*;
 use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{AeadInOut, KeyInit, Nonce, Tag};
 use base64::Engine as _;
-use rand::RngCore;
+use rand::TryRng;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -436,14 +436,22 @@ fn new_id() -> String {
     }
     b36.reverse();
     let mut rnd = [0u8; 4];
-    rand::rngs::OsRng.fill_bytes(&mut rnd);
+    os_random(&mut rnd);
     let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
     format!("{}{hex}", String::from_utf8_lossy(&b36))
 }
 
+/// Fills `buf` from the operating system's secure random source. Keys and
+/// nonces must never come from anything weaker, so a failure is fatal.
+fn os_random(buf: &mut [u8]) {
+    rand::rngs::SysRng
+        .try_fill_bytes(buf)
+        .expect("the operating system's random number generator failed");
+}
+
 fn random_key() -> [u8; 32] {
     let mut k = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut k);
+    os_random(&mut k);
     k
 }
 
@@ -451,7 +459,7 @@ fn random_key() -> [u8; 32] {
 fn encrypt_audio(key: &[u8; 32], pcm: &[u8]) -> Option<Vec<u8>> {
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     let mut iv = [0u8; 12];
-    rand::rngs::OsRng.fill_bytes(&mut iv);
+    os_random(&mut iv);
     let mut body = pcm.to_vec();
     let nonce = Nonce::<Aes256Gcm>::try_from(&iv[..]).ok()?;
     let tag = cipher
@@ -1472,7 +1480,7 @@ mod tests {
     impl TempDir {
         fn new(tag: &str) -> TempDir {
             let mut r = [0u8; 6];
-            rand::rngs::OsRng.fill_bytes(&mut r);
+            os_random(&mut r);
             let hex: String = r.iter().map(|b| format!("{b:02x}")).collect();
             let p = std::env::temp_dir().join(format!("vocalis-store-{tag}-{hex}"));
             fs::create_dir_all(&p).unwrap();
@@ -2133,7 +2141,7 @@ mod tests {
     fn legacy_encrypt(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
         let cipher = Aes256Gcm::new_from_slice(key).unwrap();
         let mut iv = [0u8; 12];
-        rand::rngs::OsRng.fill_bytes(&mut iv);
+        os_random(&mut iv);
         let mut body = plain.to_vec();
         let nonce = Nonce::<Aes256Gcm>::try_from(&iv[..]).unwrap();
         let tag = cipher
