@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Security
+- A new install no longer imports data, including an API key, from the
+  old Electron version's folder. Vocalis starts with no key until you add
+  one in setup or Settings.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

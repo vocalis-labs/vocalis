@@ -17,7 +17,6 @@
 //! - `private.bin`    `{"dictionary","snippets","corrections"}` encrypted
 //! - `history.bin`    JSON array of history entries, encrypted
 //! - `audio/<id>.vca` recording: iv(12) | tag(16) | AES-256-GCM ciphertext
-//! - `legacy-migrated` empty marker: the Electron data was already imported
 //!
 //! Encrypted file = `"VCL" 0x01` | DPAPI blob (user scope, UI forbidden,
 //! app-specific entropy) of the UTF-8 JSON.
@@ -50,7 +49,8 @@ const SECRETS_FILE: &str = "secrets.bin";
 const PRIVATE_FILE: &str = "private.bin";
 const HISTORY_FILE: &str = "history.bin";
 const AUDIO_DIR: &str = "audio";
-const MIGRATED_MARKER: &str = "legacy-migrated";
+/// Left by older versions that imported data from the Electron app; removed on open.
+const OLD_MIGRATED_MARKER: &str = "legacy-migrated";
 
 /// Header of every DPAPI-protected file: "VCL" + format version 1.
 const MAGIC: &[u8; 4] = b"VCL\x01";
@@ -592,117 +592,6 @@ fn js_number(v: Option<&Value>) -> f64 {
     if n.is_nan() { 0.0 } else { n }
 }
 
-// ---------- migration from the Electron version ----------
-
-/// Electron 45 `safeStorage.encryptStringAsync` on Windows = Chromium
-/// os_crypt_async with the DPAPI key provider: "v10" | nonce(12) |
-/// AES-256-GCM ciphertext | tag(16), with the AES key in "Local State" at
-/// os_crypt.encrypted_key (base64 of "DPAPI" + DPAPI blob, no entropy).
-fn legacy_key(legacy: &Path) -> Result<[u8; 32], &'static str> {
-    let state = read_json(&legacy.join("Local State"));
-    let b64 = state
-        .pointer("/os_crypt/encrypted_key")
-        .and_then(Value::as_str)
-        .ok_or("Local State has no os_crypt.encrypted_key")?;
-    let raw = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|_| "encrypted_key is not base64")?;
-    let blob = raw
-        .strip_prefix(b"DPAPI".as_slice())
-        .ok_or("encrypted_key has no DPAPI prefix")?;
-    let key = dpapi::unprotect(blob, b"").ok_or("DPAPI could not decrypt the Local State key")?;
-    key.try_into()
-        .map_err(|_| "Local State key is not 32 bytes")
-}
-
-fn legacy_decrypt(key: &[u8; 32], buf: &[u8]) -> Result<Vec<u8>, &'static str> {
-    let rest = buf
-        .strip_prefix(b"v10".as_slice())
-        .ok_or("not in v10 format")?;
-    if rest.len() < 12 + 16 {
-        return Err("file too short");
-    }
-    let (nonce, body) = rest.split_at(12);
-    let (ct, tag) = body.split_at(body.len() - 16);
-    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "bad key")?;
-    let nonce = Nonce::<Aes256Gcm>::try_from(nonce).map_err(|_| "bad nonce")?;
-    let tag = Tag::<Aes256Gcm>::try_from(tag).map_err(|_| "bad tag")?;
-    let mut out = ct.to_vec();
-    cipher
-        .decrypt_inout_detached(&nonce, b"", out.as_mut_slice().into(), &tag)
-        .map_err(|_| "authentication failed")?;
-    Ok(out)
-}
-
-fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
-    write_atomic(to, &fs::read(from)?)
-}
-
-/// Imports the Electron data folder into `dir` the first time `dir` is used.
-/// The legacy folder is only ever read.
-fn migrate_legacy(dir: &Path, legacy: &Path, encryption: bool) {
-    if dir.join(SETTINGS_FILE).exists()
-        || dir.join(SECRETS_FILE).exists()
-        || dir.join(MIGRATED_MARKER).exists()
-    {
-        return;
-    }
-    if !legacy.join(SETTINGS_FILE).is_file() && !legacy.join(SECRETS_FILE).is_file() {
-        return;
-    }
-    let log = |what: &str, why: &str| eprintln!("vocalis store: legacy {what} not migrated: {why}");
-    if fs::create_dir_all(dir).is_err() {
-        return log("data", "cannot create the data folder");
-    }
-    for name in [SETTINGS_FILE, STATS_FILE] {
-        let src = legacy.join(name);
-        if src.is_file() && copy_atomic(&src, &dir.join(name)).is_err() {
-            log(name, "copy failed");
-        }
-    }
-    let bins: Vec<&str> = [SECRETS_FILE, PRIVATE_FILE, HISTORY_FILE]
-        .into_iter()
-        .filter(|n| legacy.join(n).is_file())
-        .collect();
-    let mut secrets_ok = false;
-    if !bins.is_empty() {
-        let key = if encryption {
-            legacy_key(legacy)
-        } else {
-            Err("DPAPI is not available")
-        };
-        for name in bins {
-            let res = key.as_ref().map_err(|e| *e).and_then(|key| {
-                let buf = fs::read(legacy.join(name)).map_err(|_| "read failed")?;
-                let plain = legacy_decrypt(key, &buf)?;
-                serde_json::from_slice::<Value>(&plain)
-                    .map_err(|_| "decrypted data is not JSON")?;
-                let sealed = seal(&plain).ok_or("DPAPI encryption failed")?;
-                write_atomic(&dir.join(name), &sealed).map_err(|_| "write failed")
-            });
-            match res {
-                Ok(()) => secrets_ok |= name == SECRETS_FILE,
-                Err(why) => log(name, why),
-            }
-        }
-    }
-    // Recordings stay readable because the data key moved with secrets.bin.
-    if secrets_ok && let Ok(rd) = fs::read_dir(legacy.join(AUDIO_DIR)) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".vca") else {
-                continue;
-            };
-            if valid_id(id) && copy_atomic(&e.path(), &dir.join(AUDIO_DIR).join(&name)).is_err() {
-                log("recording", "copy failed");
-            }
-        }
-    }
-    if write_atomic(&dir.join(MIGRATED_MARKER), b"").is_err() {
-        log("marker", "write failed");
-    }
-}
-
 // ---------- background writer ----------
 
 enum Payload {
@@ -829,14 +718,13 @@ pub struct Store {
 }
 
 impl Store {
-    /// Loads everything from `dir` (migrating from the Electron folder
-    /// `legacy_dir` if `dir` was never used), then prunes old history and audio.
-    pub fn open(dir: PathBuf, legacy_dir: Option<PathBuf>) -> Store {
+    /// Loads everything from `dir`, then prunes old history and audio.
+    /// Nothing is ever imported from elsewhere: a new data folder starts
+    /// empty, with no API key.
+    pub fn open(dir: PathBuf) -> Store {
         let _ = fs::create_dir_all(&dir);
+        let _ = fs::remove_file(dir.join(OLD_MIGRATED_MARKER));
         let encryption = encryption_available();
-        if let Some(legacy) = legacy_dir.as_deref() {
-            migrate_legacy(&dir, legacy, encryption);
-        }
         let settings = sanitize(&read_json(&dir.join(SETTINGS_FILE)), &defaults());
         let stats = load_stats(&read_json(&dir.join(STATS_FILE)));
         let pending: Pending = Arc::default();
@@ -1499,7 +1387,7 @@ mod tests {
     }
 
     fn fresh(dir: &TempDir) -> Store {
-        Store::open(dir.path(), None)
+        Store::open(dir.path())
     }
 
     fn entry(status: &str, text: &str) -> HistoryEntry {
@@ -2138,188 +2026,28 @@ mod tests {
         assert_eq!(st.settings().engine, "hybrid");
     }
 
-    // ---------- migration from the Electron version (fake data only) ----------
-
-    fn legacy_encrypt(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
-        let cipher = Aes256Gcm::new_from_slice(key).unwrap();
-        let mut iv = [0u8; 12];
-        os_random(&mut iv);
-        let mut body = plain.to_vec();
-        let nonce = Nonce::<Aes256Gcm>::try_from(&iv[..]).unwrap();
-        let tag = cipher
-            .encrypt_inout_detached(&nonce, b"", body.as_mut_slice().into())
-            .unwrap();
-        [b"v10".as_slice(), &iv, &body, &tag].concat()
-    }
-
-    /// A fake Electron data folder: Local State + safeStorage-format files.
-    fn fake_legacy(dir: &Path, corrupt_history: bool) -> (Vec<u8>, String) {
-        let os_key = random_key();
-        let blob = dpapi::protect(&os_key, b"").unwrap();
-        let enc_key =
-            base64::engine::general_purpose::STANDARD.encode([b"DPAPI".as_slice(), &blob].concat());
-        fs::write(
-            dir.join("Local State"),
-            json!({ "os_crypt": { "audit_enabled": true, "encrypted_key": enc_key } }).to_string(),
-        )
-        .unwrap();
-        fs::write(
-            dir.join("settings.json"),
-            json!({ "engine": "audio", "languages": ["bn-BD"] }).to_string(),
-        )
-        .unwrap();
-        fs::write(
-            dir.join("stats.json"),
-            json!({ "words": 12, "sessions": 3, "speakingMs": 999, "since": 1700000000000i64 })
-                .to_string(),
-        )
-        .unwrap();
-        let data_key = random_key();
-        let secrets = json!({ "apiKey": "FAKE-LEGACY-KEY-0000", "dataKey": base64::engine::general_purpose::STANDARD.encode(data_key) });
-        fs::write(
-            dir.join("secrets.bin"),
-            legacy_encrypt(&os_key, secrets.to_string().as_bytes()),
-        )
-        .unwrap();
-        let private = json!({ "dictionary": ["Fakeword"], "snippets": [{ "trigger": "sig", "text": "Fake Sig" }], "corrections": [] });
-        fs::write(
-            dir.join("private.bin"),
-            legacy_encrypt(&os_key, private.to_string().as_bytes()),
-        )
-        .unwrap();
-        let id = format!("{}abcd1234", "mfake0001");
-        let history = json!([{ "id": id, "ts": now_ms(), "hasAudio": true, "status": "failed", "error": "x", "mode": "dictate", "app": "Notepad", "raw": "", "text": "", "words": 0, "durationMs": 1000, "engine": "" }]);
-        let mut hist = legacy_encrypt(&os_key, history.to_string().as_bytes());
-        if corrupt_history {
-            let n = hist.len();
-            hist[n - 1] ^= 0xff;
-        }
-        fs::write(dir.join("history.bin"), hist).unwrap();
-        let pcm: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
-        fs::create_dir_all(dir.join("audio")).unwrap();
-        fs::write(
-            dir.join("audio").join(format!("{id}.vca")),
-            encrypt_audio(&data_key, &pcm).unwrap(),
-        )
-        .unwrap();
-        fs::write(dir.join("audio").join("not-an-id.vca"), b"x").unwrap();
-        (pcm, id)
-    }
-
-    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let mut out = Vec::new();
-        let mut stack = vec![dir.to_path_buf()];
-        while let Some(d) = stack.pop() {
-            for e in fs::read_dir(&d).unwrap().flatten() {
-                if e.path().is_dir() {
-                    stack.push(e.path());
-                } else {
-                    out.push((e.path(), fs::read(e.path()).unwrap()));
-                }
-            }
-        }
-        out.sort();
-        out
-    }
+    // ---------- nothing is imported ----------
 
     #[test]
-    fn migrates_from_electron() {
-        let legacy = TempDir::new("legacy");
-        let (pcm, id) = fake_legacy(&legacy.path(), false);
-        let before = snapshot(&legacy.path());
-        let new = TempDir::new("new");
-        let target = new.path().join("app.vocalis.desktop");
-        let mut st = Store::open(target.clone(), Some(legacy.path()));
-        assert_eq!(st.api_key(), "FAKE-LEGACY-KEY-0000");
-        assert_eq!(st.settings().dictionary, vec!["Fakeword"]);
-        assert_eq!(st.settings().snippets.len(), 1);
-        assert_eq!(
-            (
-                st.settings().engine.as_str(),
-                st.settings().languages.clone()
-            ),
-            ("audio", vec!["bn-BD".to_string()])
-        );
-        assert_eq!(
-            (st.stats().words, st.stats().sessions, st.stats().since),
-            (12, 3, 1700000000000)
-        );
-        assert_eq!(st.query_history("", 300).len(), 1);
-        assert_eq!(
-            st.load_audio(&id).as_deref(),
-            Some(&pcm[..]),
-            "old recording readable with the moved data key"
-        );
-        assert!(!target.join("audio").join("not-an-id.vca").exists());
-        st.flush();
-        // Re-encrypted in the new format, nothing in plain text.
-        for f in ["secrets.bin", "private.bin", "history.bin"] {
-            let b = fs::read(target.join(f)).unwrap();
-            assert!(b.starts_with(MAGIC), "{f}");
-            assert!(!String::from_utf8_lossy(&b).contains("Fake"), "{f}");
-        }
-        assert!(
-            !fs::read_to_string(target.join("settings.json"))
-                .unwrap()
-                .contains("Fakeword")
-        );
-        // Legacy folder untouched.
-        assert_eq!(snapshot(&legacy.path()), before);
-
-        // Never imported twice, even after everything was erased.
-        st.erase_all();
-        drop(st);
-        let st = Store::open(target.clone(), Some(legacy.path()));
-        assert!(st.api_key().is_empty() && st.settings().dictionary.is_empty());
-        assert_eq!(st.query_history("", 300).len(), 0);
-        assert_eq!(snapshot(&legacy.path()), before);
-    }
-
-    #[test]
-    fn migration_skips_undecryptable_files() {
-        let legacy = TempDir::new("legacy2");
-        let (_, id) = fake_legacy(&legacy.path(), true);
-        let new = TempDir::new("new2");
-        let st = Store::open(new.path(), Some(legacy.path()));
-        assert_eq!(st.api_key(), "FAKE-LEGACY-KEY-0000");
-        assert_eq!(st.settings().dictionary, vec!["Fakeword"]);
-        assert_eq!(st.query_history("", 300).len(), 0);
-        assert!(
-            !new.path().join("history.bin").exists()
-                || matches!(
-                    read_encrypted(&new.path().join("history.bin")),
-                    Loaded::Ok(_)
-                )
-        );
-        // History did not load from disk (missing, secrets ok), so the orphan is swept.
-        st.flush();
-        assert!(!new.path().join("audio").join(format!("{id}.vca")).exists());
-
-        // A wrong Local State key: nothing encrypted migrates, plain files do.
-        let legacy3 = TempDir::new("legacy3");
-        fake_legacy(&legacy3.path(), false);
-        let other = dpapi::protect(&random_key(), b"").unwrap();
-        let enc_key = base64::engine::general_purpose::STANDARD
-            .encode([b"DPAPI".as_slice(), &other].concat());
-        fs::write(
-            legacy3.path().join("Local State"),
-            json!({ "os_crypt": { "encrypted_key": enc_key } }).to_string(),
-        )
-        .unwrap();
-        let new3 = TempDir::new("new3");
-        let st = Store::open(new3.path(), Some(legacy3.path()));
+    fn a_new_data_folder_starts_without_a_key() {
+        let tmp = TempDir::new("newdata");
+        // Data left next to it by the old Electron app is never read.
+        let old = tmp.path().join("vocalis");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("settings.json"), r#"{"engine":"audio"}"#).unwrap();
+        fs::write(old.join("secrets.bin"), b"v10 not for us").unwrap();
+        let dir = tmp.path().join("app.vocalis.desktop");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(OLD_MIGRATED_MARKER), b"").unwrap();
+        let st = Store::open(dir.clone());
         assert!(st.api_key().is_empty());
-        assert_eq!(st.settings().engine, "audio");
-        assert!(!new3.path().join("audio").exists());
-    }
-
-    #[test]
-    fn no_legacy_folder() {
-        let new = TempDir::new("nolegacy");
-        let missing = new.path().join("does-not-exist");
-        let st = Store::open(new.path().join("data"), Some(missing));
-        assert!(st.encryption());
-        assert!(!new.path().join("data").join(MIGRATED_MARKER).exists());
+        assert_eq!(st.key_count(), 0);
+        assert_eq!(st.settings(), &defaults());
+        assert!(
+            !dir.join(OLD_MIGRATED_MARKER).exists(),
+            "old marker removed"
+        );
+        assert!(!dir.join("secrets.bin").exists());
     }
 }
 
