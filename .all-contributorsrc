@@ -1,0 +1,22 @@
+{
+  "projectName": "vocalis",
+  "projectOwner": "vocalis-labs",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": ["README.md"],
+  "imageSize": 80,
+  "commit": false,
+  "commitType": "docs",
+  "commitConvention": "angular",
+  "contributorsPerLine": 7,
+  "linkToUsage": false,
+  "contributors": [
+    {
+      "login": "Sakebul-islam",
+      "name": "Sakebul Islam",
+      "avatar_url": "https://avatars.githubusercontent.com/u/55052560?v=4",
+      "profile": "https://github.com/Sakebul-islam",
+      "contributions": ["code", "design", "doc", "infra", "maintenance", "projectManagement"]
+    }
+  ]
+}

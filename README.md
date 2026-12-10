@@ -153,6 +153,28 @@ The project follows international open-source standards:
 - [GOVERNANCE.md](GOVERNANCE.md): roles and how decisions are made
 - [SECURITY.md](SECURITY.md): report vulnerabilities privately, never in a public issue
 
+## Contributors
+
+Thanks to everyone who helps build Vocalis ([emoji key](https://allcontributors.org/docs/en/emoji-key)).
+Maintainers add people with a comment such as
+`@all-contributors please add @username for code, doc`.
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Sakebul-islam"><img src="https://avatars.githubusercontent.com/u/55052560?v=4?s=80" width="80px;" alt="Sakebul Islam"/><br /><sub><b>Sakebul Islam</b></sub></a><br /><a href="https://github.com/vocalis-labs/vocalis/commits?author=Sakebul-islam" title="Code">💻</a> <a href="#design-Sakebul-islam" title="Design">🎨</a> <a href="https://github.com/vocalis-labs/vocalis/commits?author=Sakebul-islam" title="Documentation">📖</a> <a href="#infra-Sakebul-islam" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#maintenance-Sakebul-islam" title="Maintenance">🚧</a> <a href="#projectManagement-Sakebul-islam" title="Project Management">📆</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
 ## License
 
 [MIT](LICENSE) © 2026 Vocalis Labs and contributors.
