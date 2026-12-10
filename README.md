@@ -43,6 +43,8 @@ when you mix languages, and types the result where you are writing.
    - Paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
    - Pick the languages you speak.
    - Read three short paragraphs aloud so Vocalis can check how it hears you.
+4. That's it: new versions install themselves. Vocalis checks every few hours and updates
+   when you are not dictating (Settings > Updates).
 
 > **About the Windows warning.** Until the project has a code-signing certificate,
 > SmartScreen may show "Windows protected your PC". Choose *More info* > *Run anyway*.
@@ -52,8 +54,9 @@ Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
 
 **Want new features early?** Beta versions (for example `1.2.0-beta.1`) are on the
 [Releases page](https://github.com/vocalis-labs/vocalis/releases), marked *Pre-release*.
-They may have bugs; reports help a lot. To go back, install the latest stable version
-over the beta; your settings and history stay.
+They may have bugs; reports help a lot. A beta install updates itself to each newer beta
+and then to the stable release. To go back sooner, install the latest stable version over
+the beta; your settings and history stay.
 
 ## Use it
 
@@ -120,7 +123,8 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
   the data to improve its products; use a paid key if that matters to you.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
-- Vocalis has no telemetry, no analytics and no server of its own.
+- Vocalis has no telemetry, no analytics and no server of its own. Update checks only
+  download the release list from GitHub.
 
 ## Build from source
 
@@ -134,6 +138,7 @@ npm install
 npm run dev     # run a debug build
 npm test        # JavaScript and Rust tests
 npm run build   # release build and installer in src-tauri/target/release/bundle/nsis/
+                # (not signed for the updater; that needs the project's key)
 ```
 
 More in [CONTRIBUTING.md](CONTRIBUTING.md): project layout, test tools (a WAV file can act

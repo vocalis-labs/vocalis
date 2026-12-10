@@ -12,6 +12,14 @@ MINOR for new features, PATCH for fixes. Versions with a suffix such as
 - Test versions now say so: a "Beta" badge next to the app name, "Vocalis
   Beta" in the window title, and the full version, such as "1.1.1 Beta 1",
   in the tray tooltip and Settings. Release titles use the same name.
+- Automatic updates. Vocalis checks for a new version every few hours,
+  downloads it in the background and installs it when you are not
+  dictating, then starts again in the tray. Every update is signed, and
+  Vocalis checks the signature before installing it. Beta versions update
+  to the newest beta or stable release; stable versions stay on stable
+  releases. Settings > Updates can turn this off or check now. The portable
+  version only says when a new version is out. Versions before this one
+  have no updater, so install this one by hand once.
 
 ## [1.1.1-beta.1] - 2026-12-10
 
