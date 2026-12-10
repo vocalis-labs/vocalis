@@ -22,8 +22,6 @@ release.
 ### Changed
 - Updated the Windows audio library used by "Mute other sound while I
   dictate" and the random-number library used to create encryption keys.
-- Vocalis now publishes stable releases only. The 1.1.1 Beta 1 test
-  version is replaced by this release.
 
 ## [1.1.0] - 2026-12-10
 

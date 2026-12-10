@@ -368,10 +368,10 @@ pub(crate) mod tests {
         assert_eq!(learn_corrections(&big, &(big.clone() + " x")), vec![]);
         assert!(t.elapsed().as_millis() < 200);
         // The largest accepted size is still quick.
-        let a = "alpha beta ".repeat(300);
-        let b = "alpha gamma ".repeat(300);
+        let a = "alpha bravo ".repeat(300);
+        let b = "alpha charlie ".repeat(300);
         let t = std::time::Instant::now();
-        assert_eq!(learn_corrections(&a, &b), vec![c("beta", "gamma")]);
+        assert_eq!(learn_corrections(&a, &b), vec![c("bravo", "charlie")]);
         assert!(t.elapsed().as_millis() < 500);
     }
 

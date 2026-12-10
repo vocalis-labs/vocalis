@@ -24,6 +24,6 @@ test('refuses a bad version or an empty signature', async () => {
   const { manifest } = await load();
   assert.throws(() => manifest('v1.2.0', 'x'), /not a version/);
   assert.throws(() => manifest('1.2', 'x'), /not a version/);
-  assert.throws(() => manifest('1.2.0-beta.1', 'x'), /not a version/);
+  assert.throws(() => manifest('1.2.0-rc.1', 'x'), /not a version/);
   assert.throws(() => manifest('1.2.0', '  \n'), /signature is empty/);
 });
