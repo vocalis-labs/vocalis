@@ -63,10 +63,6 @@ jobs:
           cd release
           sha256sum Vocalis_* > SHA256SUMS.txt
           node ../scripts/release-notes.mjs "$v" SHA256SUMS.txt notes.md
-          # A version like 1.2.0-beta.1 is a pre-release and never "Latest".
-          case "$v" in
-            *-*) channel="--prerelease --latest=false" ;;
-            *) channel="--latest" ;;
-          esac
+          # Installed copies update from the release marked Latest.
           gh release create "$GITHUB_REF_NAME" Vocalis_* SHA256SUMS.txt latest.json \
-            --draft --verify-tag $channel --title "$(node ../scripts/release-notes.mjs --title "$v")" --notes-file notes.md
+            --draft --verify-tag --latest --title "$(node ../scripts/release-notes.mjs --title "$v")" --notes-file notes.md

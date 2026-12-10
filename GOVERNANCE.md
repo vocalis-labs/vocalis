@@ -23,7 +23,7 @@ extra care:
 |---|---|---|
 | `@vocalis-labs/maintainers` | Maintain | Reviewing and merging pull requests; the default reviewers in [CODEOWNERS](.github/CODEOWNERS) |
 | `@vocalis-labs/security` | Maintain, plus the organization's security manager role | Private vulnerability reports, security advisories and alerts, and reviews of encrypted storage and app permissions |
-| `@vocalis-labs/release` | Maintain | Beta and stable releases, and reviews of the release workflow and version tools |
+| `@vocalis-labs/release` | Maintain | Releases, the updater signing key, and reviews of the release workflow and version tools |
 | `@vocalis-labs/triagers` | Triage | Labelling issues, closing duplicates and asking for missing details |
 
 [CODEOWNERS](.github/CODEOWNERS) decides which team is asked to review each
@@ -59,7 +59,8 @@ asking.
 
 ## Releases
 
-Maintainers decide when to publish betas and stable releases, following
+Maintainers decide when a version is ready to publish (Vocalis has stable
+releases only), following
 the release process in [CONTRIBUTING.md](CONTRIBUTING.md#versions-and-releases).
 
 ## Changing this document

@@ -96,7 +96,6 @@ const VIEWS = [
 ];
 
 function renderChrome() {
-  renderChannel();
   $nav.replaceChildren(
     ...VIEWS.map(([id, label, iconName]) =>
       h(
@@ -1144,7 +1143,7 @@ function settings() {
           'Vocalis checks for a new version every few hours, installs it when you are not dictating and starts again in the tray. Every update is signed, and Vocalis checks the signature before installing it.',
           sw(s.autoUpdate, (v) => save({ autoUpdate: v }), 'Install updates automatically')
         ),
-        setRow(`Vocalis ${S.versionLabel || S.version}`, null, updateCtl)
+        setRow(`Vocalis ${S.version}`, null, updateCtl)
       )
     )
   );
@@ -1200,18 +1199,15 @@ function settings() {
       )
     )
   );
-  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.versionLabel || S.version}${S.channel ? ' (test version)' : ''}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
+  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
   return out;
 }
-
-// "1.2.0-beta.1" reads as "1.2.0 Beta 1", like the window title.
-const versionText = (v) => String(v || '').replace(/-(beta|rc|alpha)\.?(\d*)$/i, (_, k, n) => ` ${k.toLowerCase() === 'rc' ? 'RC' : k[0].toUpperCase() + k.slice(1).toLowerCase()}${n ? ' ' + n : ''}`);
 
 let updateBox = null;
 function paintUpdate() {
   if (!updateBox || !updateBox.isConnected) return;
   const u = (S && S.update) || { state: 'idle' };
-  const v = versionText(u.version);
+  const v = u.version;
   const text =
     {
       idle: 'Checks for updates a minute after Vocalis starts.',
@@ -1233,23 +1229,6 @@ function paintUpdate() {
   updateBox.replaceChildren(h('span', { class: 'hint', role: 'status', text }), btn);
 }
 let desc;
-
-// A beta build says so next to the app name, so it is never mistaken for a
-// stable release (the window title and tray tooltip say it too).
-function renderChannel() {
-  const brand = document.querySelector('.brand');
-  let badge = brand.querySelector('.channel');
-  if (!S.channel) {
-    if (badge) badge.remove();
-    return;
-  }
-  if (!badge) {
-    badge = h('span', { class: 'channel' });
-    brand.append(badge);
-  }
-  badge.textContent = S.channel;
-  badge.title = `Vocalis ${S.versionLabel}: a test version that may have bugs`;
-}
 
 // ---------- boot ----------
 async function refreshState() {

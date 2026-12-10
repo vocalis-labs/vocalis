@@ -1,8 +1,8 @@
 // Writes latest.json, the file installed copies of Vocalis read to find an update.
 //   node scripts/updater-manifest.mjs <version> <installer.exe.sig> <out.json>
 // The .sig file is made by `tauri build` when the updater signing key is set.
-// Every release carries its own latest.json: stable installs read the one on the
-// release marked Latest, beta installs the one on the newest release.
+// Every release carries its own latest.json; installed copies read the one on
+// the release marked Latest.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -10,7 +10,7 @@ const REPO = 'https://github.com/vocalis-labs/vocalis';
 
 /** The manifest for one version, in the format of the Tauri updater. */
 export function manifest(version, signature, date = new Date()) {
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error(`not a version: ${version}`);
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not a version: ${version}`);
   const sig = String(signature).trim();
   if (!sig) throw new Error('the signature is empty');
   const tag = `v${version}`;

@@ -7,9 +7,9 @@ const load = () => import('../scripts/check-commit.mjs');
 const good = [
   'feat(streaming): type each word as soon as it is stable',
   'fix(input): paste in Notepad instead of typing',
-  'docs: explain the beta channel',
+  'docs: explain the release process',
   'feat(hotkeys)!: use Ctrl + Alt as the default dictation key',
-  'chore(release): 1.1.1-beta.1',
+  'chore(release): 1.2.0',
   'build(deps): bump tauri-plugin-autostart from 2.5.1 to 2.6.0 in /src-tauri',
   'ci(deps): bump actions/checkout from 7.0.1 to 7.1.0',
   'fix(input): paste in Notepad\n\nWindows 11 Notepad drops characters.\n\nCloses #12',

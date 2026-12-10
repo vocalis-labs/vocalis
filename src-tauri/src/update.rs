@@ -6,10 +6,9 @@
 //! not match is refused), and it is installed once nothing is being dictated.
 //! The installer runs silently and starts Vocalis again.
 //!
-//! A stable install follows stable releases only. A beta install follows the
-//! newest release of either kind, so it moves to the stable release once that
-//! is newer. The portable build cannot replace itself: it only says that a
-//! new version exists and opens the release page.
+//! Updates come from the release GitHub marks "Latest". The portable build
+//! cannot replace itself: it only says that a new version exists and opens
+//! the release page.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,15 +17,12 @@ use std::time::Duration;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// The manifest of the release GitHub marks "Latest", which is always stable.
-const STABLE_MANIFEST: &str =
+/// The manifest of the release GitHub marks "Latest".
+const MANIFEST: &str =
     "https://github.com/vocalis-labs/vocalis/releases/latest/download/latest.json";
-/// Recent releases, betas included, to find the newest one for a beta install.
-const RELEASES_API: &str = "https://api.github.com/repos/vocalis-labs/vocalis/releases?per_page=30";
 /// Every manifest and installer must come from this repository's releases.
 const DOWNLOAD_PREFIX: &str = "https://github.com/vocalis-labs/vocalis/releases/download/";
 pub const RELEASES_PAGE: &str = "https://github.com/vocalis-labs/vocalis/releases";
@@ -192,13 +188,11 @@ async fn run(app: &AppHandle, install: bool) {
 }
 
 async fn check(app: &AppHandle) -> Result<Option<Update>, String> {
-    let current = app.package_info().version.clone();
-    let manifest = manifest_url(&current).await;
     let before_exit = HOOKS.get().map(|h| h.before_exit.clone());
     let mut builder = app
         .updater_builder()
         .endpoints(vec![
-            manifest
+            MANIFEST
                 .parse()
                 .map_err(|_| "bad update address".to_string())?,
         ])
@@ -249,54 +243,6 @@ async fn download_and_install(update: &Update, hooks: &Hooks) -> Result<(), Stri
     update.install(bytes).map_err(short)
 }
 
-/// Picks the manifest a copy of this version should follow.
-async fn manifest_url(current: &Version) -> String {
-    if current.pre.is_empty() {
-        return STABLE_MANIFEST.into();
-    }
-    let releases = async {
-        reqwest::Client::new()
-            .get(RELEASES_API)
-            .header("User-Agent", "Vocalis")
-            .header("Accept", "application/vnd.github+json")
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json::<Value>()
-            .await
-            .ok()
-    };
-    releases
-        .await
-        .and_then(|r| newest_manifest(&r))
-        .unwrap_or_else(|| STABLE_MANIFEST.into())
-}
-
-/// From GitHub's list of releases, the `latest.json` of the newest published
-/// release, betas included.
-fn newest_manifest(releases: &Value) -> Option<String> {
-    releases
-        .as_array()?
-        .iter()
-        .filter(|r| r["draft"] != Value::Bool(true))
-        .filter_map(|r| {
-            let tag = r["tag_name"].as_str()?;
-            let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
-            let url = r["assets"]
-                .as_array()?
-                .iter()
-                .find(|a| a["name"] == "latest.json")?["browser_download_url"]
-                .as_str()?;
-            url.starts_with(DOWNLOAD_PREFIX)
-                .then(|| (version, url.to_string()))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(_, url)| url)
-}
-
 /// Left for the next start: which version was installed, and whether the
 /// main window was open so it opens again.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -336,59 +282,6 @@ fn short(e: impl std::fmt::Display) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn release(tag: &str, draft: bool, manifest: bool) -> Value {
-        let assets = if manifest {
-            json!([
-                { "name": "Vocalis_x64-setup.exe", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/Vocalis_x64-setup.exe") },
-                { "name": "latest.json", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/latest.json") }
-            ])
-        } else {
-            json!([])
-        };
-        json!({ "tag_name": tag, "draft": draft, "assets": assets })
-    }
-
-    #[test]
-    fn beta_follows_the_newest_release_of_either_kind() {
-        let list = json!([
-            release("v1.2.0-beta.1", false, true),
-            release("v1.1.0", false, true),
-            release("v1.1.1", false, true),
-        ]);
-        assert_eq!(
-            newest_manifest(&list).unwrap(),
-            format!("{DOWNLOAD_PREFIX}v1.2.0-beta.1/latest.json")
-        );
-        // A stable release is newer than its own betas.
-        let list = json!([
-            release("v1.2.0-beta.3", false, true),
-            release("v1.2.0", false, true)
-        ]);
-        assert_eq!(
-            newest_manifest(&list).unwrap(),
-            format!("{DOWNLOAD_PREFIX}v1.2.0/latest.json")
-        );
-    }
-
-    #[test]
-    fn drafts_old_releases_and_foreign_links_are_skipped() {
-        let mut foreign = release("v9.0.0", false, true);
-        foreign["assets"][1]["browser_download_url"] = json!("https://evil.example/latest.json");
-        let list = json!([
-            release("v3.0.0", true, true),
-            release("v2.0.0", false, false),
-            foreign,
-            release("not-a-version", false, true),
-            release("v1.1.1-beta.1", false, true),
-        ]);
-        assert_eq!(
-            newest_manifest(&list).unwrap(),
-            format!("{DOWNLOAD_PREFIX}v1.1.1-beta.1/latest.json")
-        );
-        assert_eq!(newest_manifest(&json!([])), None);
-        assert_eq!(newest_manifest(&json!({ "message": "rate limited" })), None);
-    }
 
     #[test]
     fn the_mark_counts_only_for_the_installed_version() {
