@@ -1,0 +1,20 @@
+# Labels pull requests by the files they change (rules in .github/labeler.yml).
+# pull_request_target runs with the base branch's code and configuration and
+# never checks out the pull request, so it is safe for pull requests from forks.
+name: Labeler
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    name: Label by changed files
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0

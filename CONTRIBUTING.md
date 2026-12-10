@@ -283,15 +283,41 @@ You can also check any message by hand:
 
 ## How pull requests are merged
 
-Nothing is merged automatically. The `main` branch is protected:
+Nothing is merged automatically. The `main` branch is protected by a ruleset:
 
-- every change arrives through a pull request;
-- all CI checks must pass;
-- a maintainer (see [CODEOWNERS](.github/CODEOWNERS)) must approve, and a new
-  push after approval needs a new approval;
-- force-pushes and branch deletion are blocked.
+- every change arrives through a pull request, and open review conversations
+  must be resolved;
+- force-pushes and branch deletion are blocked, and history stays linear;
+- a maintainer (see [CODEOWNERS](.github/CODEOWNERS)) reviews and approves.
+  While the project has a single maintainer, GitHub cannot require a second
+  person's approval, so that maintainer reviews their own changes against the
+  same checklist;
+- CI checks must pass. GitHub enforces this once Actions runs for the
+  organization ([#12](https://github.com/vocalis-labs/vocalis/issues/12)).
 
-Maintainers squash-merge, so your pull request becomes one commit on `main`.
+Maintainers **squash-merge** by default, so a pull request becomes one commit
+on `main`. A pull request whose commits each stand on their own may be
+**rebase-merged** instead. The branch is deleted automatically after merging.
+
+## Automation
+
+Bots help with routine work. None of them approves or merges anything.
+
+| Bot or workflow | What it does |
+|---|---|
+| Dependabot | Opens pull requests for dependency and GitHub Actions updates, and security alerts |
+| Secret scanning | Blocks pushes that contain keys or tokens |
+| CodeQL | Scans the code for security problems |
+| CodeRabbit | Leaves an AI first-pass review on pull requests (comments only) |
+| all-contributors | Keeps the Contributors section of the README; maintainers ask it with `@all-contributors please add @user for code` |
+| `ci.yml` | Builds, lints and tests every pull request |
+| `pr-title.yml` | Checks that pull request titles follow Conventional Commits |
+| `security.yml` | Audits Rust and npm dependencies |
+| `scorecard.yml` | Rates supply-chain security practices ([OpenSSF Scorecard](https://scorecard.dev)) |
+| `labeler.yml` | Labels pull requests by the files they change |
+| `welcome.yml` | Welcomes first-time contributors |
+| `stale.yml` | Marks issues inactive for 60 days and pull requests inactive for 30 as `stale`, then closes them 14 days later unless someone replies; security, proposal and beta items are exempt |
+| `release.yml` | Builds the installer, portable zip and checksums for a version tag |
 
 ## Versions and releases
 
