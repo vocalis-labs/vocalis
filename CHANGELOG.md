@@ -8,6 +8,8 @@ MINOR for new features, PATCH for fixes. Versions with a suffix such as
 
 ## [Unreleased]
 
+## [1.1.1-beta.2] - 2026-12-10
+
 ### Added
 - Test versions now say so: a "Beta" badge next to the app name, "Vocalis
   Beta" in the window title, and the full version, such as "1.1.1 Beta 1",
@@ -63,7 +65,8 @@ MINOR for new features, PATCH for fixes. Versions with a suffix such as
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.1.1-beta.1...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.1.1-beta.2...HEAD
+[1.1.1-beta.2]: https://github.com/vocalis-labs/vocalis/compare/v1.1.1-beta.1...v1.1.1-beta.2
 [1.1.1-beta.1]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...v1.1.1-beta.1
 [1.1.0]: https://github.com/vocalis-labs/vocalis/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/vocalis-labs/vocalis/releases/tag/v1.0.0
