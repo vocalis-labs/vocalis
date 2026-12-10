@@ -4,6 +4,31 @@ Thank you for helping. Bug reports, language fixes, ideas and code are all
 welcome. This guide explains how the project works so your contribution can be
 merged quickly.
 
+## Standards we follow
+
+Vocalis is an international project, so it uses widely recognised
+open-source standards instead of house rules:
+
+| Area | Standard | Where |
+|---|---|---|
+| Commit messages and pull request titles | [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/) | [Commit messages](#commit-messages) |
+| Version numbers, stable and beta | [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html) | [Versions and releases](#versions-and-releases) |
+| Changelog | [Keep a Changelog 1.1](https://keepachangelog.com/en/1.1.0/), dates in [ISO 8601](https://www.iso.org/iso-8601-date-and-time-format.html) (`2026-12-10`) | [CHANGELOG.md](CHANGELOG.md) |
+| Behaviour | [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
+| Security reports | Coordinated disclosure ([ISO/IEC 29147](https://www.iso.org/standard/72311.html)), [CVSS v4.0](https://www.first.org/cvss/v4-0/) | [SECURITY.md](SECURITY.md) |
+| Decisions | Roles and lazy consensus | [GOVERNANCE.md](GOVERNANCE.md) |
+| Licence | [MIT](LICENSE), [SPDX](https://spdx.org/licenses/MIT.html) identifier `MIT` | [Licensing](#licensing-of-contributions) |
+| Editor settings | [EditorConfig](https://editorconfig.org) | [.editorconfig](.editorconfig) |
+| Branching | [GitHub flow](https://docs.github.com/get-started/using-github/github-flow): short-lived branches, pull requests into `main` | [Branch names](#branch-names) |
+
+## Language
+
+English is the project language for code, comments, commit messages,
+documentation, issues and pull requests, so that everyone can follow along.
+If English is hard for you, write in your own language: a maintainer or a
+translation tool will help, and nobody will be turned away for it. Text the
+app shows to users should be short, plain and easy to translate.
+
 ## Ways to help
 
 - **Report a bug** with the [bug form](https://github.com/vocalis-labs/vocalis/issues/new?template=bug_report.yml).
@@ -85,13 +110,168 @@ npm run version:check   # version is the same in every file
 - Never log or store transcript text, audio, or API keys outside the
   encrypted store.
 
-## Commits and pull requests
+## Contribution rules
 
-- One topic per pull request. Keep unrelated formatting changes out.
-- Write commit messages in the imperative: "Fix double typing after stop".
-- Fill in the pull request template and link the issue it closes.
-- Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for any
-  change users will notice.
+1. **Start with an issue.** For anything bigger than a typo or a one-line fix,
+   open or find an issue and say you want to work on it, so two people do not
+   build the same thing and we can agree on the approach first.
+2. **One topic per pull request.** A bug fix does not also reformat files or
+   rename things it does not need to. Small pull requests are reviewed fastest.
+3. **Tests come with the change.** New behaviour gets a test; a bug fix gets a
+   test that failed before the fix. `npm run lint` and `npm test` must pass.
+4. **Users come first in the CHANGELOG.** Any change a user can notice gets a
+   line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), written for
+   users ("Fixed: text was typed twice after Stop"), not for developers.
+5. **No secrets, no personal data.** Never commit API keys, tokens,
+   certificates, real transcripts, recordings, or anyone's name, address or
+   phone number, not even in tests. Use made-up examples.
+6. **You must have the right to contribute the code.** Write it yourself, or
+   use code whose license allows MIT distribution and say where it came from.
+   You are responsible for everything you submit, including code produced
+   with tools, and you must understand and be able to explain it.
+7. **New dependencies need a reason.** Each one adds download size and
+   attack surface. Explain in the pull request why it is needed.
+8. **Be patient and kind.** Maintainers are volunteers. Follow the
+   [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Branch names
+
+Work on a branch of your fork, named `<type>/<short-description>` with the
+same types as commit messages:
+
+```
+feat/audio-file-transcription
+fix/double-typing-after-stop
+docs/install-on-windows-10
+deps/tauri-2.14
+```
+
+## Commit messages
+
+Vocalis follows [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/).
+Pull requests are squash-merged, so **the pull request title becomes the
+commit on `main`** and must follow these rules too; CI checks it.
+
+### Format
+
+```
+<type>(<scope>): <summary>
+
+<body: what changed and why, wrapped at 72 characters>
+
+<footer: Closes #123, BREAKING CHANGE: ...>
+```
+
+### Type (required)
+
+| Type | Use it for | Version change |
+|---|---|---|
+| `feat` | A new feature for users | MINOR |
+| `fix` | A bug fix for users | PATCH |
+| `perf` | Faster or lighter, same behaviour | PATCH |
+| `refactor` | Code change that neither fixes a bug nor adds a feature | none |
+| `test` | Adding or correcting tests | none |
+| `docs` | Documentation only | none |
+| `build` | Build system, installer, dependencies | none or PATCH |
+| `ci` | GitHub workflows | none |
+| `style` | Formatting only, no code change | none |
+| `chore` | Other maintenance, such as release commits | none |
+| `revert` | Reverting an earlier commit | depends |
+
+A `!` after the type or scope (`feat(hotkeys)!: ...`) marks a **breaking
+change**, which needs a MAJOR version. Explain it in a
+`BREAKING CHANGE:` footer.
+
+### Scope (optional, recommended)
+
+The part of Vocalis that changed:
+
+`dictation` `streaming` `hotkeys` `input` `audio` `live` `gemini` `prompts`
+`lang` `memory` `store` `ui` `setup` `tray` `installer` `release` `deps`
+
+### Summary (required)
+
+- Imperative mood, as if completing "This commit will ...": *add*, *fix*,
+  *remove*, not *added* or *fixes*.
+- Starts with a lowercase letter, no full stop at the end.
+- Aim for 72 characters for the whole first line; 100 is the hard limit.
+- Says what changed for the reader, not how you felt about it: not
+  "fix bug" or "update code".
+
+### Body and footer
+
+- Leave one blank line after the summary.
+- Explain **why** the change was needed and anything surprising about how.
+  The diff already shows what.
+- Reference issues in the footer: `Closes #42`, `Refs #17`.
+- A `Co-authored-by:` footer is welcome for a real person who wrote part of
+  the change.
+
+### Examples
+
+```
+feat(streaming): type each word as soon as it is stable
+
+Hands-free mode typed whole sentences. Words are now typed once they
+hold still across one 150 ms poll, and each phrase is corrected in
+place when it settles.
+
+Closes #12
+```
+
+```
+fix(input): paste in Notepad instead of typing
+
+Windows 11 Notepad drops and repeats characters of fast SendInput
+bursts, in every language and even with 6 ms gaps.
+```
+
+```
+build(deps): update windows to 0.101
+docs: explain the beta channel
+feat(hotkeys)!: use Ctrl + Alt as the default dictation key
+
+BREAKING CHANGE: people who rely on Ctrl + Win must set it again in
+Settings > Shortcuts.
+```
+
+Not accepted: `update`, `Fixed stuff.`, `WIP`, `feat: Added new feature`,
+`misc changes`.
+
+### Check your messages locally
+
+Turn on the repository's commit-message hook once, and git will check every
+commit you make:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+You can also check any message by hand:
+`node scripts/check-commit.mjs "fix(input): paste in Notepad"`.
+
+## Pull requests
+
+- Title: a commit summary as described above, for example
+  `fix(input): paste in Notepad instead of typing`.
+- Fill in every part of the template and link the issue (`Closes #42`).
+- Keep the branch up to date with `main`; a maintainer may ask you to rebase.
+- Answer review comments with a new commit rather than a force-push, so the
+  reviewer can see what changed. The squash merge keeps `main` tidy.
+- Draft pull requests are welcome for early feedback; mark them ready when
+  the checks pass.
+
+## Reviewing
+
+- A maintainer gives a first response to every pull request within
+  **7 days**: a review, a question, or a note on when it will be reviewed.
+- Reviews follow the same checklist for everyone: does it solve the issue,
+  is it tested, is it safe (no secrets, no new network access, no weaker
+  encryption), is it the simplest change that works, and do the docs and
+  CHANGELOG match.
+- Comments say what to change and why. Prefix optional suggestions with
+  `nit:`; anything without it is expected to be addressed or discussed.
+- Anyone may review. Only a maintainer's approval counts toward merging.
 
 ## How pull requests are merged
 
@@ -133,7 +313,16 @@ notes taken from CHANGELOG.md (`scripts/release-notes.mjs`). Betas are marked
 *Pre-release* automatically and never become *Latest*. A maintainer reviews
 the draft and publishes it.
 
+## Licensing of contributions
+
+Vocalis is licensed under the [MIT License](LICENSE) (SPDX identifier
+`MIT`). Contributions are accepted under the same licence ("inbound =
+outbound", as in [GitHub's terms of service](https://docs.github.com/site-policy/github-terms/github-terms-of-service#6-contributions-under-repository-license)):
+by opening a pull request you confirm that you have the right to submit the
+work and that it may be distributed under the MIT License. Code copied from
+elsewhere must carry a compatible licence and be credited in the pull
+request.
+
 ## License
 
-By contributing you agree that your contribution is licensed under the
-[MIT License](LICENSE).
+[MIT](LICENSE) © Vocalis Labs and contributors.
