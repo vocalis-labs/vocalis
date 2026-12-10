@@ -11,7 +11,7 @@ the words appear as you speak. Vocalis removes the "um"s, fixes punctuation, und
 when you mix languages, and types the result where you are writing.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Stable 1.3.0](https://img.shields.io/badge/stable-1.3.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
+[![Stable 1.4.0](https://img.shields.io/badge/stable-1.4.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/vocalis-labs/vocalis/total?label=downloads)](https://github.com/vocalis-labs/vocalis/releases)
 
 [Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
