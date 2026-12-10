@@ -1,0 +1,47 @@
+# Follows up on issues and pull requests with no activity, and closes them
+# if nobody replies. Important categories are never marked stale.
+name: Stale
+
+on:
+  schedule:
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    name: Mark and close inactive items
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-issue-stale: 60
+          days-before-issue-close: 14
+          days-before-pr-stale: 30
+          days-before-pr-close: 14
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: "security,proposal,beta,needs triage,good first issue,help wanted"
+          exempt-pr-labels: "security,dependencies"
+          exempt-all-milestones: true
+          close-issue-reason: not_planned
+          operations-per-run: 60
+          stale-issue-message: >-
+            This issue has had no activity for 60 days, so it is marked as stale.
+            It will be closed in 14 days unless someone comments. If it still
+            matters to you, a short reply with your current Vocalis version is
+            enough to keep it open.
+          close-issue-message: >-
+            Closed after 74 days without activity. Comment or open a new issue
+            if it still happens; we are happy to reopen.
+          stale-pr-message: >-
+            This pull request has had no activity for 30 days, so it is marked
+            as stale. It will be closed in 14 days unless it is updated or
+            someone comments.
+          close-pr-message: >-
+            Closed after 44 days without activity. Thank you for the work; you
+            are welcome to reopen it when you have time to continue.

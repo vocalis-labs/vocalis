@@ -1,0 +1,21 @@
+# Labels for pull requests, by changed files (used by workflows/labeler.yml).
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["**/*.md", "docs/**"]
+rust:
+  - changed-files:
+      - any-glob-to-any-file: ["src-tauri/**"]
+ui:
+  - changed-files:
+      - any-glob-to-any-file: ["src/**"]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: [".github/workflows/**", ".githooks/**"]
+release:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/workflows/release.yml"
+          - "scripts/release-notes.mjs"
+          - "scripts/set-version.mjs"
+          - "scripts/sign.ps1"
+          - "scripts/portable-readme.txt"

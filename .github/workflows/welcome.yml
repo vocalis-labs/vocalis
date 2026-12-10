@@ -1,0 +1,29 @@
+# Greets people on their first issue or pull request.
+name: Welcome
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  welcome:
+    name: Welcome first-time contributors
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
+        with:
+          issue_message: |
+            Thanks for opening your first issue in Vocalis! A maintainer or triager will look at it soon, usually within a week.
+
+            Until then, it helps to check that it includes your Windows version, the Vocalis version (Settings, at the bottom) and the steps to reproduce. For a security problem, please follow [SECURITY.md](https://github.com/vocalis-labs/vocalis/blob/main/SECURITY.md) instead of a public issue.
+          pr_message: |
+            Thanks for your first pull request to Vocalis!
+
+            A maintainer will review it soon. Please make sure the title follows [Conventional Commits](https://github.com/vocalis-labs/vocalis/blob/main/CONTRIBUTING.md#commit-messages), the pull request links its issue (`Closes #123`), and `npm test` passes locally. You agree that your contribution is licensed under the MIT License.
