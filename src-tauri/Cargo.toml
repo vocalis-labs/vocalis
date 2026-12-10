@@ -12,7 +12,7 @@ aes-gcm = "0.11.1"
 base64 = "0.23.1"
 cpal = "0.18.2"
 futures-util = "0.3.34"
-rand = "0.8"
+rand = "0.10"
 regex = "1.13.2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "system-proxy"] }
 rubato = "5.1.0"
@@ -23,7 +23,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_System_Ole"] }
 
 [build-dependencies]
