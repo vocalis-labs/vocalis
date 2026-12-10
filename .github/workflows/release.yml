@@ -53,7 +53,9 @@ jobs:
             if (start < 0) { console.error("CHANGELOG.md has no section for " + v); process.exit(1); }
             const rest = text.slice(start).split("\n").slice(1).join("\n");
             const end = rest.search(/^## \[|^\[[^\]]+\]: /m);
-            require("fs").writeFileSync("notes.md", (end < 0 ? rest : rest.slice(0, end)).trim() + "\n");
+            // Release pages keep line breaks, so join the wrapped lines.
+            const notes = (end < 0 ? rest : rest.slice(0, end)).trim().replace(/\n {2,}/g, " ");
+            require("fs").writeFileSync("notes.md", notes + "\n");
           ' "$v"
           gh release create "$GITHUB_REF_NAME" "$exe" "$exe.sha256" \
             --draft --verify-tag --title "Vocalis $v" --notes-file notes.md
