@@ -9,9 +9,8 @@ follows the principles of coordinated vulnerability disclosure in
 
 | Version | Security fixes |
 |---|---|
-| Latest stable release | Yes |
-| Latest beta (pre-release) | Yes, in the next beta |
-| Older releases | No, please update |
+| Latest release | Yes |
+| Older releases | No, please update (installed copies update by themselves) |
 
 ## Reporting a vulnerability
 

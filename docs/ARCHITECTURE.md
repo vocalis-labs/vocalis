@@ -64,9 +64,8 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 ## Updates
 
 - `update.rs` uses the Tauri updater. An installed copy checks a minute after
-  it starts and every six hours. Stable versions read `latest.json` from the
-  release marked *Latest*; a beta reads the release list and follows the
-  newest release of either kind.
+  it starts and every six hours, reading `latest.json` from the release
+  marked *Latest*.
 - The installer is downloaded only from this repository's releases and must
   carry a valid signature from the updater key, and the signature must name
   the same version as the manifest (`requireSignedVersion`), so an old

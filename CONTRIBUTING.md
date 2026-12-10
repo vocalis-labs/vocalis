@@ -12,7 +12,7 @@ open-source standards instead of house rules:
 | Area | Standard | Where |
 |---|---|---|
 | Commit messages and pull request titles | [Conventional Commits 1.0](https://www.conventionalcommits.org/en/v1.0.0/) | [Commit messages](#commit-messages) |
-| Version numbers, stable and beta | [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html) | [Versions and releases](#versions-and-releases) |
+| Version numbers | [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html) | [Versions and releases](#versions-and-releases) |
 | Changelog | [Keep a Changelog 1.1](https://keepachangelog.com/en/1.1.0/), dates in [ISO 8601](https://www.iso.org/iso-8601-date-and-time-format.html) (`2026-12-10`) | [CHANGELOG.md](CHANGELOG.md) |
 | Behaviour | [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 | Security reports | Coordinated disclosure ([ISO/IEC 29147](https://www.iso.org/standard/72311.html)), [CVSS v4.0](https://www.first.org/cvss/v4-0/) | [SECURITY.md](SECURITY.md) |
@@ -237,7 +237,7 @@ bursts, in every language and even with 6 ms gaps.
 
 ```
 build(deps): update windows to 0.101
-docs: explain the beta channel
+docs: explain the release process
 feat(hotkeys)!: use Ctrl + Alt as the default dictation key
 
 BREAKING CHANGE: people who rely on Ctrl + Win must set it again in
@@ -317,36 +317,33 @@ Bots help with routine work. None of them approves or merges anything.
 | `scorecard.yml` | Rates supply-chain security practices ([OpenSSF Scorecard](https://scorecard.dev)) |
 | `labeler.yml` | Labels pull requests by the files they change |
 | `welcome.yml` | Welcomes first-time contributors |
-| `stale.yml` | Marks issues inactive for 60 days and pull requests inactive for 30 as `stale`, then closes them 14 days later unless someone replies; security, proposal and beta items are exempt |
+| `stale.yml` | Marks issues inactive for 60 days and pull requests inactive for 30 as `stale`, then closes them 14 days later unless someone replies; security and proposal items are exempt |
 | `release.yml` | Builds the installer, portable zip and checksums for a version tag |
 
 ## Versions and releases
 
 Vocalis uses [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH
-(breaking change, new feature, fix). There are two release channels:
-
-| Channel | Version | Where | For |
-|---|---|---|---|
-| **Stable** | `1.2.0` | GitHub release marked *Latest* | Everyone |
-| **Beta** | `1.2.0-beta.1`, `1.2.0-beta.2`, ... | GitHub release marked *Pre-release* | Testers who want changes early |
-
-Every change reaches users as a beta first:
+(breaking change, new feature, fix), for example `1.2.0`. Vocalis publishes
+**stable releases only**: there are no beta or other pre-release versions.
+A version is released when it is complete and tested, and every release is
+marked *Latest* on GitHub, which is where installed copies update from.
 
 1. Changes are merged into `main` with a line under `## [Unreleased]` in
    CHANGELOG.md.
-2. **Beta:** `npm run version:set -- 1.2.0-beta.1`, rename `Unreleased` to
-   `## [1.2.0-beta.1] - <date>` (and start a new empty `Unreleased`), merge,
-   then tag `main`: `git tag v1.2.0-beta.1 && git push origin v1.2.0-beta.1`.
-   Fixes found while testing go out as `-beta.2`, `-beta.3` and so on.
-3. **Stable:** when a beta has had no new problems for about a week,
-   `npm run version:set -- 1.2.0`, add a `## [1.2.0]` section that sums up
-   all of its betas, merge, and tag `v1.2.0`.
+2. Before a release, test `main` on a real PC: install a build, dictate in a
+   few apps and languages, and check that an installed older version updates
+   to it.
+3. `npm run version:set -- 1.2.0`, rename `Unreleased` to
+   `## [1.2.0] - <date>` (and start a new empty `Unreleased`), merge, then
+   tag `main`: `git tag v1.2.0 && git push origin v1.2.0`.
+4. A problem found after a release is fixed in the next PATCH version
+   (`1.2.1`).
 
 For each tag the release workflow runs the tests, builds the installer and a
-portable zip, writes `SHA256SUMS.txt`, and drafts the GitHub release with
-notes taken from CHANGELOG.md (`scripts/release-notes.mjs`). Betas are marked
-*Pre-release* automatically and never become *Latest*. A maintainer reviews
-the draft and publishes it.
+portable zip, writes `SHA256SUMS.txt` and `latest.json`, and drafts the
+GitHub release with notes taken from CHANGELOG.md
+(`scripts/release-notes.mjs`). A maintainer reviews the draft and publishes
+it.
 
 ### Automatic updates
 

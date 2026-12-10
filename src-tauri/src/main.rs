@@ -3,7 +3,6 @@
 
 mod active_app;
 mod audio;
-mod channel;
 mod controller;
 mod dpapi;
 mod gemini;
@@ -109,7 +108,7 @@ fn open_app_window(app: &AppHandle, show: bool) -> Option<WebviewWindow> {
         return Some(w);
     }
     let w = WebviewWindowBuilder::new(app, "app", WebviewUrl::App("app/index.html".into()))
-        .title(channel::app_name(&app.package_info().version))
+        .title("Vocalis")
         .inner_size(1080.0, 720.0)
         .min_inner_size(880.0, 600.0)
         .visible(false)
@@ -504,8 +503,6 @@ fn app_state_json(app: &AppHandle) -> Value {
         "stats": store.stats(),
         "status": st.controller.status(),
         "version": app.package_info().version.to_string(),
-        "versionLabel": channel::version_label(&app.package_info().version),
-        "channel": channel::label(&app.package_info().version),
         "failedCount": store.failed_count(),
         "update": update::status(),
     })
@@ -1241,7 +1238,7 @@ fn main() {
             floating(&handle, "toast", "toast/index.html", TOAST_W, TOAST_H);
 
             let tray = TrayIconBuilder::with_id("main")
-                .tooltip(format!("Vocalis {}", channel::version_label(&handle.package_info().version)))
+                .tooltip(format!("Vocalis {}", handle.package_info().version))
                 .menu(&tray_menu(&handle)?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
@@ -1274,7 +1271,7 @@ fn main() {
             if let Some(m) = updated {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    TauriUi.flash("info", &format!("Vocalis updated to {}", channel::version_label(&semver::Version::parse(&m.version).unwrap_or_else(|_| semver::Version::new(0, 0, 0)))));
+                    TauriUi.flash("info", &format!("Vocalis updated to {}", m.version));
                 });
             }
 
