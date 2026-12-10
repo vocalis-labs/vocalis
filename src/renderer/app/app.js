@@ -96,6 +96,7 @@ const VIEWS = [
 ];
 
 function renderChrome() {
+  renderChannel();
   $nav.replaceChildren(
     ...VIEWS.map(([id, label, iconName]) =>
       h(
@@ -1177,10 +1178,27 @@ function settings() {
       )
     )
   );
-  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server.` }));
+  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.versionLabel || S.version}${S.channel ? ' (test version)' : ''}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server.` }));
   return out;
 }
 let desc;
+
+// A beta build says so next to the app name, so it is never mistaken for a
+// stable release (the window title and tray tooltip say it too).
+function renderChannel() {
+  const brand = document.querySelector('.brand');
+  let badge = brand.querySelector('.channel');
+  if (!S.channel) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = h('span', { class: 'channel' });
+    brand.append(badge);
+  }
+  badge.textContent = S.channel;
+  badge.title = `Vocalis ${S.versionLabel}: a test version that may have bugs`;
+}
 
 // ---------- boot ----------
 async function refreshState() {

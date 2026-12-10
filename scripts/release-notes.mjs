@@ -1,7 +1,22 @@
 // Writes the GitHub release notes for one version, from CHANGELOG.md.
 //   node scripts/release-notes.mjs <version> <SHA256SUMS.txt> <out.md>
+//   node scripts/release-notes.mjs --title <version>   prints the release title
 // A version with a pre-release part (1.2.0-beta.1) gets the beta notice.
 import { readFileSync, writeFileSync } from 'node:fs';
+
+/** "Vocalis 1.1.0", or "Vocalis 1.1.1 Beta 1" for 1.1.1-beta.1 (like the app). */
+export function releaseTitle(v) {
+  const [base, pre] = v.split(/-(.*)/s);
+  if (!pre) return `Vocalis ${base}`;
+  const [kind, ...n] = pre.split('.');
+  const name = kind.toLowerCase() === 'rc' ? 'RC' : kind[0].toUpperCase() + kind.slice(1).toLowerCase();
+  return `Vocalis ${base} ${name}${n.length ? ' ' + n.join('.') : ''}`;
+}
+
+if (process.argv[2] === '--title') {
+  console.log(releaseTitle(process.argv[3]));
+  process.exit(0);
+}
 
 const [v, sumsFile, out] = process.argv.slice(2);
 if (!v || !sumsFile || !out) {

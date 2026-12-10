@@ -8,6 +8,11 @@ MINOR for new features, PATCH for fixes. Versions with a suffix such as
 
 ## [Unreleased]
 
+### Added
+- Test versions now say so: a "Beta" badge next to the app name, "Vocalis
+  Beta" in the window title, and the full version, such as "1.1.1 Beta 1",
+  in the tray tooltip and Settings. Release titles use the same name.
+
 ## [1.1.1-beta.1] - 2026-12-10
 
 ### Changed

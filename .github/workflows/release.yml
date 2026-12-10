@@ -64,4 +64,4 @@ jobs:
             *) channel="--latest" ;;
           esac
           gh release create "$GITHUB_REF_NAME" Vocalis_* SHA256SUMS.txt \
-            --draft --verify-tag $channel --title "Vocalis $v" --notes-file notes.md
+            --draft --verify-tag $channel --title "$(node ../scripts/release-notes.mjs --title "$v")" --notes-file notes.md

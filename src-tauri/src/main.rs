@@ -3,6 +3,7 @@
 
 mod active_app;
 mod audio;
+mod channel;
 mod controller;
 mod dpapi;
 mod gemini;
@@ -271,7 +272,7 @@ fn open_app_window(app: &AppHandle, show: bool) -> Option<WebviewWindow> {
         return Some(w);
     }
     let w = WebviewWindowBuilder::new(app, "app", WebviewUrl::App("app/index.html".into()))
-        .title("Vocalis")
+        .title(channel::app_name(&app.package_info().version))
         .inner_size(1080.0, 720.0)
         .min_inner_size(880.0, 600.0)
         .visible(false)
@@ -651,6 +652,8 @@ fn app_state_json(app: &AppHandle) -> Value {
         "stats": store.stats(),
         "status": st.controller.status(),
         "version": app.package_info().version.to_string(),
+        "versionLabel": channel::version_label(&app.package_info().version),
+        "channel": channel::label(&app.package_info().version),
         "failedCount": store.failed_count(),
     })
 }
@@ -1428,7 +1431,7 @@ fn main() {
             floating(&handle, "toast", "toast/index.html", TOAST_W, TOAST_H);
 
             let tray = TrayIconBuilder::with_id("main")
-                .tooltip("Vocalis")
+                .tooltip(format!("Vocalis {}", channel::version_label(&handle.package_info().version)))
                 .menu(&tray_menu(&handle)?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
