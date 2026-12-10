@@ -1197,8 +1197,7 @@ fn main() {
                 recording_icon: AtomicBool::new(true),
             }));
             let data_dir = app.path().app_data_dir()?;
-            let legacy = app.path().data_dir().ok().map(|d| d.join("vocalis"));
-            let store = Arc::new(Mutex::new(Store::open(data_dir.clone(), legacy)));
+            let store = Arc::new(Mutex::new(Store::open(data_dir.clone())));
             let settings = store.lock().unwrap().settings().clone();
 
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyEvent>();

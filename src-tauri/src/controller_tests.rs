@@ -287,7 +287,7 @@ fn rig(settings: Value) -> Rig {
         DIRS.fetch_add(1, Ordering::SeqCst)
     ));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut st = Store::open(dir.clone(), None);
+    let mut st = Store::open(dir.clone());
     st.set_api_key("test-key-0000000000000000000000".into());
     st.update_settings(&settings);
     let store = Arc::new(Mutex::new(st));
