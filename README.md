@@ -140,9 +140,17 @@ as the microphone), code style and the release process.
 
 ## Contributing
 
-Bug reports, translations, ideas and pull requests are welcome. Please read
-[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-Security problems: please report them privately, see [SECURITY.md](SECURITY.md).
+Bug reports, translations, ideas and pull requests are welcome from everyone.
+The project follows international open-source standards:
+[Conventional Commits](https://www.conventionalcommits.org) for commit messages,
+[Semantic Versioning](https://semver.org) with stable and beta releases,
+[Keep a Changelog](https://keepachangelog.com), and the
+[Contributor Covenant](https://www.contributor-covenant.org) code of conduct.
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, commit rules, review and releases
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we treat each other
+- [GOVERNANCE.md](GOVERNANCE.md): roles and how decisions are made
+- [SECURITY.md](SECURITY.md): report vulnerabilities privately, never in a public issue
 
 ## License
 

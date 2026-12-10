@@ -1,0 +1,4 @@
+#!/bin/sh
+# Checks every commit message against the rules in CONTRIBUTING.md.
+# Turn it on with: git config core.hooksPath .githooks
+exec node scripts/check-commit.mjs --file "$1"
