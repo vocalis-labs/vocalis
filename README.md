@@ -11,8 +11,7 @@ the words appear as you speak. Vocalis removes the "um"s, fixes punctuation, und
 when you mix languages, and types the result where you are writing.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Stable 1.1.0](https://img.shields.io/badge/stable-1.1.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
-[![Latest beta](https://img.shields.io/github/v/release/vocalis-labs/vocalis?include_prereleases&filter=*-beta*&label=beta&color=d93f0b)](https://github.com/vocalis-labs/vocalis/releases)
+[![Stable 1.2.0](https://img.shields.io/badge/stable-1.2.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/vocalis-labs/vocalis/total?label=downloads)](https://github.com/vocalis-labs/vocalis/releases)
 
 [Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
@@ -51,12 +50,6 @@ when you mix languages, and types the result where you are writing.
 > Every release lists the installer's SHA-256 checksum so you can verify the download.
 
 Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
-
-**Want new features early?** Beta versions (for example `1.2.0-beta.1`) are on the
-[Releases page](https://github.com/vocalis-labs/vocalis/releases), marked *Pre-release*.
-They may have bugs; reports help a lot. A beta install updates itself to each newer beta
-and then to the stable release. To go back sooner, install the latest stable version over
-the beta; your settings and history stay.
 
 ## Use it
 
@@ -149,7 +142,7 @@ as the microphone), code style and the release process.
 Bug reports, translations, ideas and pull requests are welcome from everyone.
 The project follows international open-source standards:
 [Conventional Commits](https://www.conventionalcommits.org) for commit messages,
-[Semantic Versioning](https://semver.org) with stable and beta releases,
+[Semantic Versioning](https://semver.org) with stable releases only,
 [Keep a Changelog](https://keepachangelog.com), and the
 [Contributor Covenant](https://www.contributor-covenant.org) code of conduct.
 
