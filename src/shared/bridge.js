@@ -33,6 +33,7 @@
       checkUpdate: () => invoke('update_check'),
       installUpdate: () => invoke('update_install'),
       openDataFolder: () => invoke('open_data_folder'),
+      aboutPeople: () => invoke('about_people'),
       onEvent: on('app:event'),
     },
     overlay: {

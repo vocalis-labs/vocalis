@@ -11,6 +11,7 @@ mod input;
 mod lang;
 mod live;
 mod memory;
+mod people;
 mod prompts;
 mod speaker;
 mod store;
@@ -725,12 +726,16 @@ async fn record_hotkey(app: AppHandle, window: WebviewWindow) -> CmdResult<Optio
 
 const EXTERNAL_HOSTS: [&str; 2] = ["aistudio.google.com", "ai.google.dev"];
 
-/// The project's own pages on GitHub (About links), and nothing else there.
+/// The project's own pages on GitHub and its contributors' profiles (About
+/// links), and nothing else there.
 fn is_project_page(rest: &str) -> bool {
-    let Some(path) = rest.strip_prefix("github.com/vocalis-labs/vocalis") else {
-        return false;
-    };
-    (path.is_empty() || path.starts_with('/')) && !path.contains("..") && !path.contains('\\')
+    if let Some(path) = rest.strip_prefix("github.com/vocalis-labs/vocalis") {
+        return (path.is_empty() || path.starts_with('/'))
+            && !path.contains("..")
+            && !path.contains('\\');
+    }
+    rest.strip_prefix("github.com/")
+        .is_some_and(|login| people::valid_login(login) && people::is_known_login(login))
 }
 
 fn allowed_external(url: &str) -> bool {
@@ -747,6 +752,13 @@ fn allowed_external(url: &str) -> bool {
         && (EXTERNAL_HOSTS.contains(&host.to_ascii_lowercase().as_str()) || is_project_page(rest))
         && url.len() <= 500
         && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+/// About: the creator and contributors, live from GitHub.
+#[tauri::command]
+async fn about_people(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(people::load().await)
 }
 
 /// About > Open folder: the folder with settings, keys and history.
@@ -1201,7 +1213,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, retry_history, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1358,6 +1370,7 @@ mod tests {
         assert!(allowed_external(
             "https://github.com/vocalis-labs/vocalis/issues/new/choose"
         ));
+        assert!(allowed_external("https://github.com/Sakebul-islam"));
         for bad in [
             "http://aistudio.google.com/",
             "https://aistudio.google.com.evil.com/",
@@ -1371,6 +1384,8 @@ mod tests {
             "https://github.com/vocalis-labs/vocalis-evil",
             "https://github.com/someone/vocalis",
             "https://github.com/vocalis-labs/vocalis/../../someone",
+            "https://github.com/Sakebul-islam/other-repo",
+            "https://github.com/someone-else",
             "https://github.com.evil.com/vocalis-labs/vocalis",
             "https://user@github.com/vocalis-labs/vocalis",
         ] {

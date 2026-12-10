@@ -1326,6 +1326,98 @@ function settings() {
 
 // ---------- about ----------
 const REPO = 'https://github.com/vocalis-labs/vocalis';
+// all-contributors types (https://allcontributors.org/docs/en/emoji-key).
+const CONTRIBUTION_NAMES = {
+  a11y: 'Accessibility',
+  bug: 'Bug reports',
+  code: 'Code',
+  content: 'Content',
+  design: 'Design',
+  doc: 'Docs',
+  ideas: 'Ideas',
+  infra: 'Infrastructure',
+  maintenance: 'Maintenance',
+  platform: 'Packaging',
+  projectManagement: 'Project management',
+  question: 'Answering questions',
+  review: 'Reviews',
+  security: 'Security',
+  test: 'Tests',
+  translation: 'Translation',
+  userTesting: 'User testing',
+};
+
+function initials(name) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+/** A profile picture, or initials while there is none. */
+function avatar(p, size) {
+  const box = h('span', { class: `avatar s${size}`, 'aria-hidden': 'true' });
+  if (p.avatar) box.append(h('img', { src: p.avatar, alt: '', width: String(size), height: String(size), draggable: 'false' }));
+  else box.textContent = initials(p.name || p.login);
+  return box;
+}
+
+const profileUrl = (p) => `https://github.com/${p.login}`;
+const roleText = (p) => (p.contributions || []).map((k) => CONTRIBUTION_NAMES[k] || k).join(', ');
+
+/** Creator and contributors, loaded live from GitHub when About opens. */
+function peopleSections() {
+  const creatorBox = h('div', { class: 'card rows' }, h('div', { class: 'set person' }, h('span', { class: 'avatar s56 skeleton' }), h('div', { class: 'hint', text: 'Loading from GitHub…' }), h('div')));
+  const heading = h('h2', { text: 'Contributors' });
+  const grid = h('div', { class: 'faces' }, ...Array.from({ length: 3 }, () => h('span', { class: 'avatar s44 skeleton' })));
+  const status = h('p', { class: 'hint faces-note' });
+
+  api.aboutPeople().then((r) => {
+    if (!creatorBox.isConnected) return;
+    const c = r.creator;
+    const face = h('button', { class: 'face', type: 'button', title: `${c.name} on GitHub`, 'aria-label': `${c.name} on GitHub`, onclick: () => api.openExternal(profileUrl(c)) }, avatar(c, 56));
+    creatorBox.replaceChildren(
+      h(
+        'div',
+        { class: 'set person' },
+        face,
+        h('div', {}, h('div', { class: 'row-title', text: c.name }), h('div', { class: 'row-sub', text: `@${c.login} · Created Vocalis` })),
+        h('div', { class: 'ctl' }, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(profileUrl(c)) }, 'GitHub profile', ic('arrow-up-right', 14)))
+      )
+    );
+    const people = r.contributors || [];
+    heading.textContent = `Contributors (${people.length})`;
+    grid.replaceChildren(
+      ...people.map((p) => {
+        const roles = roleText(p);
+        const label = `${p.name} (@${p.login})${roles ? ` · ${roles}` : ''}`;
+        return h('button', { class: 'face', type: 'button', title: label, 'aria-label': `${p.name} on GitHub`, onclick: () => api.openExternal(profileUrl(p)) }, avatar(p, 44));
+      })
+    );
+    status.textContent = r.live ? 'Live from GitHub. Select a picture to open that profile.' : 'GitHub could not be reached, so this is the list built into this version.';
+  }).catch(() => {
+    if (!creatorBox.isConnected) return;
+    creatorBox.replaceChildren(h('div', { class: 'set' }, h('div', { class: 'hint', text: 'The creator and contributors could not be loaded. Open About again to retry.' })));
+    grid.replaceChildren();
+  });
+
+  return [
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: 'Creator' })), creatorBox),
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, heading),
+      h(
+        'div',
+        { class: 'card rows' },
+        h('div', { class: 'faces-wrap' }, grid, status),
+        setRow(
+          'Help build Vocalis',
+          'Code, translations, bug reports and ideas all count. Everyone who helps appears here.',
+          h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(`${REPO}/blob/main/CONTRIBUTING.md`) }, 'How to contribute', ic('arrow-up-right', 14))
+        )
+      )
+    ),
+  ];
+}
 
 function about() {
   const out = [pageHead('About', 'Real-time voice typing for Windows, powered by your own Gemini API key.')];
@@ -1333,18 +1425,31 @@ function about() {
   const logo = document.querySelector('.brand .logo').cloneNode(true);
   logo.setAttribute('width', '48');
   logo.setAttribute('height', '48');
+  out.push(h('div', { class: 'card about-hero' }, logo, h('div', { class: 'about-name' }, h('h2', { text: 'Vocalis' }), h('p', { class: 'hint', text: `Version ${S.version}` }))));
+
+  // Check for a new version any time, without waiting for the next automatic check.
   const updateCtl = h('div', { class: 'update-ctl' });
   updateBox = updateCtl;
   paintUpdate();
   out.push(
     h(
-      'div',
-      { class: 'card about-hero' },
-      logo,
-      h('div', { class: 'about-name' }, h('h2', { text: 'Vocalis' }), h('p', { class: 'hint', text: `Version ${S.version}` })),
-      updateCtl
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Updates' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow(
+          'Check for updates',
+          S.settings.autoUpdate ? 'Vocalis also checks by itself every few hours and installs new versions when you are not dictating.' : 'Automatic updates are off in Settings, so new versions install only when you choose.',
+          updateCtl,
+          true
+        )
+      )
     )
   );
+
+  out.push(...peopleSections());
 
   const link = (title, sub, url) =>
     setRow(title, sub, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(url) }, 'Open', ic('arrow-up-right', 14)));
@@ -1374,7 +1479,7 @@ function about() {
         { class: 'card rows' },
         setRow('Where your words go', 'Audio and text go straight from this PC to Google’s Gemini API with your API key, and nowhere else. Vocalis has no server, no account and no analytics.', null),
         setRow('Where your data is kept', 'Keys, settings, history and recordings stay on this PC, encrypted for your Windows account.', h('button', { class: 'btn', type: 'button', text: 'Open folder', title: S.dataDir || '', onclick: () => api.openDataFolder() })),
-        setRow('Updates', 'Vocalis asks GitHub for the newest version every few hours. Nothing about you is sent.', null)
+        setRow('GitHub', 'Vocalis asks GitHub for the newest version every few hours, and for the contributor list when you open About. Nothing about you is sent.', null)
       )
     )
   );
@@ -1417,7 +1522,7 @@ function paintUpdate() {
     btn = h('button', { class: 'btn primary', type: 'button', text: u.portable ? 'Download' : 'Install now', onclick: () => api.installUpdate() });
   } else if (u.state !== 'off') {
     const working = u.state === 'checking' || u.state === 'downloading' || u.state === 'ready';
-    btn = h('button', { class: 'btn', type: 'button', text: 'Check now', disabled: working, onclick: () => api.checkUpdate() });
+    btn = h('button', { class: 'btn', type: 'button', text: 'Check for updates', disabled: working, onclick: () => api.checkUpdate() });
   }
   updateBox.replaceChildren(h('span', { class: 'hint', role: 'status', text }), btn);
 }

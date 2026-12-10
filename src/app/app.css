@@ -1006,3 +1006,82 @@ p {
 .about-name h2 {
   margin: 0 0 2px;
 }
+.person {
+  grid-template-columns: auto 1fr auto;
+  gap: 16px;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 600;
+}
+.avatar.s56 {
+  width: 56px;
+  height: 56px;
+  font-size: 20px;
+}
+.avatar.s44 {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar.skeleton {
+  background: var(--line);
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+.faces-wrap {
+  padding: 18px 20px;
+}
+.faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.face {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+  box-shadow: 0 0 0 2px transparent;
+  transition:
+    transform 160ms var(--ease),
+    box-shadow 160ms var(--ease);
+}
+.face:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ink);
+}
+.face:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--tally);
+}
+.face:active {
+  transform: translateY(0);
+}
+.faces-note {
+  margin-top: 12px;
+}
+.set.stack .update-ctl {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  max-width: none;
+  text-align: left;
+}

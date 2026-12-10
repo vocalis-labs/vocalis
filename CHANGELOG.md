@@ -8,6 +8,18 @@ release.
 
 ## [Unreleased]
 
+### Added
+- About shows the creator and every contributor with their GitHub profile
+  picture, loaded live from GitHub. Select a picture to open that profile.
+- About has an Updates section with a Check for updates button.
+
+### Fixed
+- Deleting a dictation no longer redraws the page and jumps: the row
+  closes and the rows below move up. Other lists stay steady too, a new
+  dictation keeps your place in History, and a fix you are typing is no
+  longer lost when a dictation arrives.
+- The dictionary keeps a word once, whatever its capitals.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added
