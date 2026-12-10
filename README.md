@@ -86,7 +86,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 **Reliable**
 - Several API keys with automatic round-robin when one runs out of quota.
 - Every recording is kept (encrypted) until it is typed; a failed dictation can be retried.
-- Works in elevated windows, terminals and editors; pastes where an app mishandles typed keys.
+- Works in browsers, Office, chat apps, terminals and code editors; pastes where an app mishandles typed keys.
 - Optional: mute music and videos while you dictate.
 
 **Private**
