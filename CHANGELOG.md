@@ -3,9 +3,17 @@
 All notable changes to Vocalis are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/): MAJOR for breaking changes,
-MINOR for new features, PATCH for fixes.
+MINOR for new features, PATCH for fixes. Versions with a suffix such as
+`-beta.1` are pre-releases for testing.
 
 ## [Unreleased]
+
+## [1.1.1-beta.1] - 2026-12-10
+
+### Changed
+- Updated the Windows audio library used by "Mute other sound while I
+  dictate" and the random-number library used to create encryption keys.
+  Nothing looks different; this beta checks that both work on more PCs.
 
 ## [1.1.0] - 2026-12-10
 
@@ -42,6 +50,7 @@ MINOR for new features, PATCH for fixes.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.1.1-beta.1...HEAD
+[1.1.1-beta.1]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...v1.1.1-beta.1
 [1.1.0]: https://github.com/vocalis-labs/vocalis/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/vocalis-labs/vocalis/releases/tag/v1.0.0
