@@ -324,7 +324,7 @@ Bots help with routine work. None of them approves or merges anything.
 
 Vocalis uses [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH
 (breaking change, new feature, fix), for example `1.2.0`. Vocalis publishes
-**stable releases only**: there are no beta or other pre-release versions.
+**stable releases only**: version numbers never carry a suffix.
 A version is released when it is complete and tested, and every release is
 marked *Latest* on GitHub, which is where installed copies update from.
 
