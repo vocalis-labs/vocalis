@@ -1,0 +1,1211 @@
+'use strict';
+/* Vocalis settings window. Plain DOM, no framework. All user data is set
+   with textContent; innerHTML is used only for our own static icon markup. */
+
+const api = window.vocalis;
+const $view = document.getElementById('view');
+const $nav = document.getElementById('nav');
+const $scroll = document.getElementById('scroll');
+
+let S = null; // app state from main
+let current = 'home';
+let modelLists = null;
+
+// ---------- tiny DOM helper ----------
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'html') el.innerHTML = v; // static markup only
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const ic = (name, size) => h('span', { class: 'ic', html: window.icon(name, size) });
+
+const KEY_LABEL = { Meta: 'Win', Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Space: 'Space', Escape: 'Esc' };
+const keycaps = (combo) => h('span', { class: 'keys' }, (combo || []).map((k) => h('kbd', { class: 'key', text: KEY_LABEL[k] || k })));
+const comboText = (combo) => (combo || []).map((k) => KEY_LABEL[k] || k).join(' + ');
+
+let noteTimer;
+function note(text) {
+  const n = document.getElementById('note');
+  n.textContent = text;
+  n.dataset.show = 'true';
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => (n.dataset.show = 'false'), 2200);
+}
+
+async function save(partial) {
+  S.settings = await api.saveSettings(partial);
+  renderChrome();
+  return S.settings;
+}
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...a), ms);
+  };
+}
+
+// ---------- formatting ----------
+const nf = new Intl.NumberFormat('en-US');
+function fmtDuration(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 60) return { v: String(min), u: 'min' };
+  const hh = Math.floor(min / 60);
+  return { v: `${hh}:${String(min % 60).padStart(2, '0')}`, u: 'h' };
+}
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function fmtDay(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+}
+function fmtSecs(ms) {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `0:${String(s).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ---------- chrome ----------
+const VIEWS = [
+  ['home', 'Overview', 'house'],
+  ['history', 'History', 'history'],
+  ['dictionary', 'Dictionary', 'book-open'],
+  ['memory', 'Memory', 'notebook-pen'],
+  ['snippets', 'Snippets', 'quote'],
+  ['styles', 'App styles', 'app-window'],
+  ['settings', 'Settings', 'sliders-horizontal'],
+];
+
+function renderChrome() {
+  $nav.replaceChildren(
+    ...VIEWS.map(([id, label, iconName]) =>
+      h(
+        'button',
+        { class: 'nav-item', type: 'button', 'aria-current': id === current ? 'page' : null, onclick: () => go(id) },
+        ic(iconName, 16),
+        h('span', { text: label }),
+        id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: 'Failed dictations' }) : null
+      )
+    )
+  );
+  const st = document.getElementById('status');
+  let s = S.status;
+  let text = `Hold ${comboText(S.settings.hotkeys.dictate)} to dictate`;
+  if (!S.hasKey) [s, text] = ['nokey', 'Add an API key to start'];
+  else if (S.settings.paused) [s, text] = ['paused', 'Paused'];
+  else if (S.status === 'recording') text = 'Listening';
+  else if (S.status === 'processing') text = 'Writing';
+  st.dataset.s = s;
+  st.querySelector('.status-text').textContent = text;
+  const pause = document.getElementById('pause');
+  pause.replaceChildren(ic(S.settings.paused ? 'play' : 'pause', 14), h('span', { text: S.settings.paused ? 'Resume' : 'Pause' }));
+  pause.onclick = () => save({ paused: !S.settings.paused });
+}
+
+function go(id) {
+  current = id;
+  renderChrome();
+  render();
+  $scroll.scrollTop = 0;
+}
+
+function render() {
+  const fn = { home, history, dictionary, memory, snippets, styles, settings }[current];
+  $view.replaceChildren(...[].concat(fn()));
+  // Restart the entrance animation.
+  $view.style.animation = 'none';
+  void $view.offsetWidth;
+  $view.style.animation = '';
+}
+
+function pageHead(title, lede, right) {
+  return h('div', { class: 'page-head' }, h('div', {}, h('h1', { text: title }), lede ? h('p', { class: 'lede', text: lede }) : null), right || null);
+}
+
+// ---------- shared: API key form ----------
+function keyForm(onDone, extra = false) {
+  const input = h('input', { class: 'input', type: 'password', placeholder: 'Paste your API key', autocomplete: 'off', spellcheck: 'false' });
+  const err = h('p', { class: 'error-text' });
+  const label = extra ? 'Add key' : 'Save key';
+  const btn = h('button', { class: 'btn primary', type: 'button', text: label });
+  const toggle = h('button', { class: 'ghost icon-btn', type: 'button', 'aria-label': 'Show key', html: window.icon('eye', 16) });
+  toggle.onclick = () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    toggle.innerHTML = window.icon(show ? 'eye-off' : 'eye', 16);
+  };
+  const submit = async () => {
+    err.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Checking';
+    const r = await api.setKey(input.value, extra);
+    btn.disabled = false;
+    btn.textContent = label;
+    if (!r.ok) {
+      err.textContent = r.error;
+      return;
+    }
+    input.value = '';
+    S.hasKey = true;
+    S.keyHint = r.keyHint;
+    if (r.keys) S.keys = r.keys;
+    modelLists = r.models;
+    note(extra ? 'Key added and verified' : 'Key saved and verified');
+    renderChrome();
+    onDone && onDone();
+  };
+  btn.onclick = submit;
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+  return h('div', {}, h('div', { class: 'field-row' }, input, toggle, btn), err);
+}
+
+// ---------- Overview ----------
+function home() {
+  const hk = S.settings.hotkeys;
+  const st = S.stats;
+  const speakingMin = st.speakingMs / 60000;
+  const wpm = speakingMin > 0.2 ? Math.round(st.words / speakingMin) : 0;
+  const savedMs = Math.max(0, (st.words / 40) * 60000 - st.speakingMs);
+  const saved = fmtDuration(savedMs);
+
+  const out = [pageHead('Overview', S.hasKey ? `Vocalis is running in the tray. Put the cursor anywhere, hold ${comboText(hk.dictate)} and speak.` : 'Two steps and you can dictate into any app.')];
+
+  if (S.hasKey && !S.settings.languages.length) {
+    out.push(
+      h(
+        'div',
+        { class: 'card nudge' },
+        ic('languages', 18),
+        h('div', {}, h('strong', { text: 'Which languages do you speak?' }), h('p', { text: 'Tell Vocalis, and it stops mixing up languages that sound alike, such as Bengali and Hindi.' })),
+        h('button', { class: 'btn', type: 'button', text: 'Choose', onclick: () => go('settings') })
+      )
+    );
+  }
+
+  if (!S.hasKey) {
+    out.push(
+      h(
+        'div',
+        { class: 'card setup' },
+        h(
+          'div',
+          { class: 'step' },
+          h('span', { class: 'step-n', text: '1' }),
+          h(
+            'div',
+            {},
+            h('p', { class: 'row-title', text: 'Create a free Gemini API key' }),
+            h('p', { class: 'row-sub', text: 'Sign in to Google AI Studio and create a key. The free tier needs no card.' }),
+            h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal('https://aistudio.google.com/apikey') }, h('span', { text: 'Open Google AI Studio' }), ic('arrow-up-right', 14))
+          )
+        ),
+        h(
+          'div',
+          { class: 'step' },
+          h('span', { class: 'step-n', text: '2' }),
+          h(
+            'div',
+            {},
+            h('p', { class: 'row-title', text: 'Paste it here' }),
+            h('p', { class: 'row-sub', text: 'It is encrypted with your Windows account and only ever sent to Google.' }),
+            keyForm(() => render())
+          )
+        )
+      )
+    );
+  }
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Shortcuts' }), h('button', { class: 'link hint', type: 'button', text: 'Change', onclick: () => go('settings') })),
+      h(
+        'div',
+        { class: 'card rows shortcuts' },
+        shortcutRow('Hold to dictate, release to insert', hk.dictate),
+        shortcutRow('Hands-free: double-tap, then press once to stop', hk.dictate, true),
+        shortcutRow('Hands-free, the other way: add Space while holding', hk.handsFree),
+        shortcutRow('Command: select text, hold and say what to change', hk.command),
+        shortcutRow('Cancel while recording', ['Escape'])
+      )
+    )
+  );
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Since ' + new Date(st.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) })),
+      h(
+        'div',
+        { class: 'stats' },
+        stat('Words dictated', nf.format(st.words), '', true),
+        stat('Dictations', nf.format(st.sessions)),
+        stat('Speaking speed', wpm ? String(wpm) : '–', wpm ? 'wpm' : ''),
+        stat('Saved vs typing', saved.v, saved.u)
+      ),
+      h('p', { class: 'hint gap-top', text: 'Time saved compares your speaking time with typing at 40 words per minute.' })
+    )
+  );
+
+  const recent = h('div', { class: 'card rows' }, h('div', { class: 'empty', text: 'Loading' }));
+  out.push(h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: 'Recent' }), h('button', { class: 'link hint', type: 'button', text: 'All history', onclick: () => go('history') })), recent));
+  api.history('').then((items) => {
+    const top = items.slice(0, 5);
+    if (!top.length) {
+      recent.replaceChildren(h('div', { class: 'empty' }, h('strong', { text: 'Nothing yet' }), `Your dictations will show up here. Try it in any text field: hold ${comboText(hk.dictate)} and talk.`));
+    } else recent.replaceChildren(...top.map(entryRow));
+  });
+  return out;
+}
+
+function shortcutRow(label, combo, twice) {
+  return h(
+    'div',
+    { class: 'row' },
+    h('div', { class: 'row-body row-title', text: label }),
+    twice ? h('span', { class: 'keys' }, keycaps(combo), h('span', { class: 'hint', text: 'twice' })) : keycaps(combo)
+  );
+}
+function stat(label, value, unit, lead) {
+  return h('div', { class: 'card stat' + (lead ? ' lead' : '') }, h('div', { class: 'label', text: label }), h('div', { class: 'value' }, value, unit ? h('span', { class: 'unit', text: unit }) : null));
+}
+
+// ---------- History ----------
+let historyFilter = 'all';
+let historyQuery = '';
+
+function entryRow(e) {
+  const failed = e.status === 'failed';
+  const partial = e.status === 'partial';
+  const body = failed ? e.raw || 'No transcript' : e.text;
+  const meta = h(
+    'div',
+    { class: 'meta' },
+    e.mode === 'command' ? h('span', { class: 'tag', text: 'Command' }) : null,
+    failed ? h('span', { class: 'tag fail', text: 'Failed' }) : null,
+    partial ? h('span', { class: 'tag', text: 'Raw transcript' }) : null,
+    e.app ? h('span', { text: e.app }) : null,
+    e.words ? h('span', { class: 'mono', text: `${e.words} words` }) : null,
+    e.durationMs ? h('span', { class: 'mono', text: fmtSecs(e.durationMs) }) : null
+  );
+  const err = (failed || partial) && e.error ? h('div', { class: 'meta err', text: e.error }) : null;
+
+  const actions = h('div', { class: 'actions' });
+  if ((failed || partial) && e.hasAudio) {
+    const rb = h('button', { class: 'btn retry-btn', type: 'button' }, ic('rotate-ccw', 14), h('span', { text: 'Retry' }));
+    rb.onclick = async () => {
+      rb.disabled = true;
+      rb.lastChild.textContent = 'Retrying';
+      const r = await api.retryHistory(e.id);
+      if (r.ok) note('Inserted at your cursor');
+      else {
+        note(r.error || 'Retry failed');
+        rb.disabled = false;
+        rb.lastChild.textContent = 'Retry';
+      }
+    };
+    actions.append(rb);
+  }
+  const textEl = h('div', { class: 'text' + (failed ? ' muted' : ''), text: body });
+  if (!failed && e.text)
+    actions.append(
+      h('button', {
+        class: 'ghost icon-btn',
+        type: 'button',
+        title: 'Fix the text',
+        'aria-label': 'Fix the text',
+        html: window.icon('pencil', 16),
+        onclick: () => startFix(e, textEl),
+      })
+    );
+  if (!failed && e.text) actions.append(h('button', { class: 'ghost icon-btn', type: 'button', title: 'Copy', 'aria-label': 'Copy', html: window.icon('copy', 16), onclick: () => api.copy(e.text).then(() => note('Copied')) }));
+  actions.append(
+    h('button', {
+      class: 'ghost icon-btn',
+      type: 'button',
+      title: 'Delete',
+      'aria-label': 'Delete',
+      html: window.icon('trash-2', 16),
+      onclick: async () => {
+        await api.deleteHistory(e.id);
+        refreshState();
+      },
+    })
+  );
+
+  return h('div', { class: 'entry', 'data-status': e.status || 'ok' }, h('span', { class: 'time', text: fmtClock(e.ts) }), h('div', {}, textEl, meta, err), actions);
+}
+
+/** Inline editor for a dictation. Changed words are learned as corrections. */
+function startFix(e, textEl) {
+  if (textEl.nextElementSibling?.classList.contains('fix')) return;
+  const ta = h('textarea', { class: 'textarea', 'aria-label': 'Corrected text', maxlength: '100000' });
+  ta.value = e.text;
+  const saveBtn = h('button', { class: 'btn primary', type: 'button' }, ic('check', 16), h('span', { text: 'Save fix' }));
+  const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel' });
+  const box = h(
+    'div',
+    { class: 'fix' },
+    ta,
+    h('p', { class: 'hint', text: S.settings.learnFromEdits ? 'Change the words that came out wrong. Vocalis remembers each change and fixes it by itself next time.' : 'Learning from fixes is off in Memory.' }),
+    h('div', { class: 'field-row end' }, cancel, saveBtn)
+  );
+  textEl.hidden = true;
+  textEl.after(box);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  const close = () => {
+    box.remove();
+    textEl.hidden = false;
+  };
+  cancel.onclick = close;
+  ta.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') close();
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) saveBtn.click();
+  });
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    const r = await api.editHistory(e.id, ta.value);
+    if (!r.ok) {
+      note(r.error || 'Could not save');
+      saveBtn.disabled = false;
+      return;
+    }
+    S.settings = r.settings;
+    if (r.learned.length) {
+      const first = r.learned[0];
+      note(`Remembered: ${first.from} → ${first.to}${r.learned.length > 1 ? ` and ${r.learned.length - 1} more` : ''}`);
+    } else note('Saved');
+    historyReload?.();
+  };
+}
+
+function history() {
+  const list = h('div', {});
+  const load = async () => {
+    let items = await api.history(historyQuery);
+    if (historyFilter === 'failed') items = items.filter((x) => x.status !== 'ok');
+    if (!items.length) {
+      list.replaceChildren(
+        h(
+          'div',
+          { class: 'card empty' },
+          h('strong', { text: historyQuery ? 'No matches' : historyFilter === 'failed' ? 'No failed dictations' : 'No history yet' }),
+          historyQuery ? 'Try another word.' : S.settings.historyEnabled ? 'Everything you dictate is kept here, encrypted on this PC.' : 'History is off. Failed dictations are still kept so you can retry them.'
+        )
+      );
+      return;
+    }
+    const groups = [];
+    let day = null;
+    for (const it of items) {
+      const d = fmtDay(it.ts);
+      if (d !== day) {
+        day = d;
+        groups.push(h('div', { class: 'day', text: d }));
+        groups.push(h('div', { class: 'card rows' }));
+      }
+      groups[groups.length - 1].append(entryRow(it));
+    }
+    list.replaceChildren(...groups);
+  };
+  historyReload = load;
+
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search', value: historyQuery });
+  search.addEventListener(
+    'input',
+    debounce(() => {
+      historyQuery = search.value;
+      load();
+    }, 150)
+  );
+  const seg = h(
+    'div',
+    { class: 'seg', role: 'group', 'aria-label': 'Filter' },
+    ...[
+      ['all', 'All'],
+      ['failed', 'Needs retry'],
+    ].map(([id, label]) =>
+      h('button', {
+        type: 'button',
+        'aria-pressed': String(historyFilter === id),
+        text: label,
+        onclick: () => {
+          historyFilter = id;
+          render();
+        },
+      })
+    )
+  );
+  const clear = h('button', {
+    class: 'btn danger',
+    type: 'button',
+    text: 'Clear history',
+    onclick: async () => {
+      if (!confirm('Delete all history and saved recordings?')) return;
+      await api.clearHistory();
+      refreshState();
+    },
+  });
+  const exportBtn = h('button', {
+    class: 'btn',
+    type: 'button',
+    text: 'Export',
+    title: 'Save every dictation as a Markdown file in Documents (not encrypted)',
+    onclick: async () => {
+      try {
+        await api.exportHistory();
+      } catch (e) {
+        alert(String(e));
+      }
+    },
+  });
+  load();
+  return [
+    pageHead('History', 'Stored on this PC and encrypted with your Windows account. Retry runs a saved recording again and types the result where your cursor was.', h('div', { class: 'head-actions' }, exportBtn, clear)),
+    h('div', { class: 'toolbar' }, h('div', { class: 'search' }, ic('search', 16), search), seg),
+    list,
+  ];
+}
+let historyReload = null;
+
+// ---------- Dictionary ----------
+function dictionary() {
+  const words = S.settings.dictionary;
+  const input = h('input', { class: 'input', placeholder: 'A name, brand or term', maxlength: '80' });
+  const add = async () => {
+    const vals = input.value
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (!vals.length) return;
+    await save({ dictionary: [...words, ...vals] });
+    render();
+    document.querySelector('.add-form .input')?.focus();
+  };
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && add());
+  const list = words.length
+    ? h(
+        'div',
+        { class: 'words' },
+        words.map((w) =>
+          h(
+            'span',
+            { class: 'word' },
+            h('span', { text: w }),
+            h('button', {
+              type: 'button',
+              'aria-label': `Remove ${w}`,
+              html: window.icon('x', 14),
+              onclick: async () => {
+                await save({ dictionary: words.filter((x) => x !== w) });
+                render();
+              },
+            })
+          )
+        )
+      )
+    : h('div', { class: 'empty' }, h('strong', { text: 'No words yet' }), 'Add the names of people you write to, your company, products and technical terms.');
+  return [
+    pageHead('Dictionary', 'Words Vocalis should always spell your way. They are sent to the recognizer as hints and enforced during cleanup.'),
+    h('div', { class: 'card' }, h('div', { class: 'add-form' }, h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Add' }))), h('p', { class: 'hint', text: 'Separate several words with commas.' }))),
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: `${words.length} ${words.length === 1 ? 'word' : 'words'}` })), h('div', { class: 'card' }, list)),
+  ];
+}
+
+// ---------- Memory ----------
+function memory() {
+  const items = S.settings.corrections;
+  const from = h('input', { class: 'input', placeholder: 'Maria Lopez', maxlength: '80', 'aria-label': 'Vocalis writes' });
+  const to = h('input', { class: 'input', placeholder: 'Mariana Lopez', maxlength: '200', 'aria-label': 'Write instead' });
+  const add = async () => {
+    const f = from.value.trim();
+    const t = to.value.trim();
+    if (!f || !t || f === t) return;
+    await save({ corrections: [{ from: f, to: t }, ...items.filter((c) => c.from.toLowerCase() !== f.toLowerCase())] });
+    render();
+  };
+  for (const el of [from, to]) el.addEventListener('keydown', (ev) => ev.key === 'Enter' && add());
+  return [
+    pageHead('Memory', 'Mistakes you have fixed once are fixed for good. Vocalis passes these to the recognizer and the cleanup step, then checks the final text against them.'),
+    h(
+      'div',
+      { class: 'card rows' },
+      setRow('Learn from my fixes', 'When you fix a dictation in History, remember the words you changed.', sw(S.settings.learnFromEdits, (v) => save({ learnFromEdits: v }), 'Learn from my fixes'))
+    ),
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Add a correction' })),
+      h(
+        'div',
+        { class: 'card' },
+        h(
+          'div',
+          { class: 'add-form' },
+          h('div', { class: 'pair' }, h('label', {}, 'Vocalis writes', from), h('span', { class: 'pair-arrow' }, ic('arrow-right', 16)), h('label', {}, 'Write instead', to)),
+          h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Remember' })))
+        )
+      )
+    ),
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: `${items.length} ${items.length === 1 ? 'correction' : 'corrections'}` })),
+      h(
+        'div',
+        { class: 'card rows' },
+        items.length
+          ? items.map((c) =>
+              h(
+                'div',
+                { class: 'row' },
+                h('div', { class: 'row-body mapping' }, h('span', { class: 'from', text: c.from }), ic('arrow-right', 14), h('span', { class: 'to', text: c.to })),
+                h('button', {
+                  class: 'ghost icon-btn',
+                  type: 'button',
+                  'aria-label': `Forget ${c.from}`,
+                  title: 'Forget',
+                  html: window.icon('trash-2', 16),
+                  onclick: async () => {
+                    await save({ corrections: items.filter((x) => x !== c) });
+                    render();
+                  },
+                })
+              )
+            )
+          : h('div', { class: 'empty' }, h('strong', { text: 'Nothing learned yet' }), 'Open History, press the pencil on a dictation and fix the words that came out wrong.')
+      )
+    ),
+  ];
+}
+
+// ---------- Snippets ----------
+function snippets() {
+  const items = S.settings.snippets;
+  const trig = h('input', { class: 'input', placeholder: 'my address', maxlength: '80' });
+  const text = h('textarea', { class: 'textarea', placeholder: '221B Baker Street, London NW1 6XE', maxlength: '5000' });
+  const add = async () => {
+    if (!trig.value.trim() || !text.value) return;
+    await save({ snippets: [...items.filter((s) => s.trigger.toLowerCase() !== trig.value.trim().toLowerCase()), { trigger: trig.value.trim(), text: text.value }] });
+    render();
+  };
+  return [
+    pageHead('Snippets', 'Say a short phrase, get the full text. Useful for addresses, links, sign-offs and boilerplate replies.'),
+    h(
+      'div',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'add-form' },
+        h('label', {}, 'When I say', trig),
+        h('label', {}, 'Insert', text),
+        h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Save snippet' })))
+      )
+    ),
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: `${items.length} ${items.length === 1 ? 'snippet' : 'snippets'}` })),
+      h(
+        'div',
+        { class: 'card rows' },
+        items.length
+          ? items.map((s) =>
+              h(
+                'div',
+                { class: 'row' },
+                h('div', { class: 'row-body' }, h('div', { class: 'row-title' }, '“', s.trigger, '”'), h('div', { class: 'snippet-text', text: s.text })),
+                h('button', {
+                  class: 'ghost icon-btn',
+                  type: 'button',
+                  'aria-label': 'Delete snippet',
+                  html: window.icon('trash-2', 16),
+                  onclick: async () => {
+                    await save({ snippets: items.filter((x) => x !== s) });
+                    render();
+                  },
+                })
+              )
+            )
+          : h('div', { class: 'empty' }, h('strong', { text: 'No snippets yet' }), 'Save one above, then say its phrase while dictating.')
+      )
+    ),
+  ];
+}
+
+// ---------- App styles ----------
+const STYLE_NAMES = { auto: 'Neutral', formal: 'Formal', casual: 'Casual', code: 'Code', verbatim: 'Verbatim' };
+const STYLE_DESC = {
+  auto: 'Matches how formally you speak. Complete sentences.',
+  formal: 'Polished grammar for email and documents. Greetings and sign-offs on their own lines.',
+  casual: 'Chat tone. Keeps contractions, no full stop after a one-liner.',
+  code: 'Keeps identifiers, file names and commands exact. "camel case user id" becomes userId.',
+  verbatim: 'Only punctuation and capitals. Every word stays.',
+};
+function styleSelect(value, onchange) {
+  const sel = h('select', { class: 'select' }, Object.entries(STYLE_NAMES).map(([v, l]) => h('option', { value: v, text: l })));
+  sel.value = value;
+  sel.onchange = () => onchange(sel.value);
+  return sel;
+}
+
+function styles() {
+  const rules = S.settings.appStyles.map((r) => ({ ...r }));
+  const persist = debounce(() => save({ appStyles: rules.filter((r) => r.match.trim()) }), 400);
+  const rows = rules.map((r, idx) => {
+    const m = h('input', { class: 'input', value: r.match, placeholder: 'slack.exe' });
+    m.oninput = () => {
+      r.match = m.value;
+      persist();
+    };
+    const field = h('select', { class: 'select' }, h('option', { value: 'process', text: 'App file' }), h('option', { value: 'title', text: 'Window title' }));
+    field.value = r.field;
+    field.onchange = () => {
+      r.field = field.value;
+      persist();
+    };
+    return h(
+      'div',
+      { class: 'rule' },
+      m,
+      field,
+      styleSelect(r.style, (v) => {
+        r.style = v;
+        persist();
+      }),
+      h('button', {
+        class: 'ghost icon-btn',
+        type: 'button',
+        'aria-label': 'Remove rule',
+        html: window.icon('x', 16),
+        onclick: async () => {
+          rules.splice(idx, 1);
+          await save({ appStyles: rules });
+          render();
+        },
+      })
+    );
+  });
+  return [
+    pageHead('App styles', 'Vocalis checks which app you are typing in and adjusts the writing. The first matching rule wins.'),
+    h(
+      'div',
+      { class: 'card rows' },
+      h(
+        'div',
+        { class: 'set' },
+        h('div', {}, h('div', { class: 'row-title', text: 'Everywhere else' }), h('div', { class: 'row-sub', text: 'Used when no rule below matches.' })),
+        h(
+          'div',
+          { class: 'ctl' },
+          styleSelect(S.settings.defaultStyle, (v) => save({ defaultStyle: v }))
+        )
+      )
+    ),
+    h(
+      'section',
+      { class: 'section' },
+      h(
+        'div',
+        { class: 'section-head' },
+        h('h2', { text: 'Rules' }),
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            onclick: async () => {
+              rules.unshift({ match: 'new-app.exe', field: 'process', style: 'auto' });
+              await save({ appStyles: rules });
+              render();
+            },
+          },
+          ic('plus', 16),
+          h('span', { text: 'Add rule' })
+        )
+      ),
+      h('div', { class: 'card rows' }, h('div', { class: 'rule rule-head' }, h('span', { text: 'Contains' }), h('span', { text: 'Match on' }), h('span', { text: 'Style' }), h('span')), rows)
+    ),
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'What each style does' })),
+      h('dl', { class: 'card style-guide' }, Object.entries(STYLE_NAMES).map(([k, l]) => [h('dt', { text: l }), h('dd', { text: STYLE_DESC[k] })]))
+    ),
+  ];
+}
+
+// ---------- Settings ----------
+const ENGINES = [
+  ['hybrid', 'Real-time + cleanup', 'Words appear while you speak, then Gemini tidies them. Fastest with full cleanup. Recommended.'],
+  ['audio', 'Audio to Gemini', 'Sends the whole recording to Gemini after you stop. Slower, sometimes better with heavy accents or mixed languages.'],
+  ['live-raw', 'Real-time only', 'Inserts the live transcript as is. Lowest delay, no cleanup or translation.'],
+];
+const OUTPUTS = [
+  ['as-spoken', 'As spoken'],
+  ['en', 'English'],
+  ['bn', 'বাংলা'],
+  ['banglish', 'Banglish'],
+];
+
+function setRow(title, sub, control, stack) {
+  return h('div', { class: 'set' + (stack ? ' stack' : '') }, h('div', {}, h('div', { class: 'row-title', text: title }), sub ? h('div', { class: 'row-sub', text: sub }) : null), h('div', { class: 'ctl' + (stack ? ' left' : '') }, control));
+}
+function sw(value, onchange, label) {
+  const b = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': String(!!value), 'aria-label': label });
+  b.onclick = () => {
+    const v = b.getAttribute('aria-checked') !== 'true';
+    b.setAttribute('aria-checked', String(v));
+    onchange(v);
+  };
+  return b;
+}
+function seg(options, value, onchange) {
+  const wrap = h('div', { class: 'seg', role: 'group' });
+  for (const [v, l] of options) {
+    wrap.append(
+      h('button', {
+        type: 'button',
+        'aria-pressed': String(v === value),
+        text: l,
+        onclick: () => {
+          for (const b of wrap.children) b.setAttribute('aria-pressed', 'false');
+          wrap.querySelector(`[data-v="${v}"]`).setAttribute('aria-pressed', 'true');
+          onchange(v);
+        },
+        'data-v': v,
+      })
+    );
+  }
+  return wrap;
+}
+
+function hotkeyButton(name) {
+  const b = h('button', { class: 'hk-btn', type: 'button', title: 'Click, then press the new keys' }, keycaps(S.settings.hotkeys[name]));
+  b.onclick = async () => {
+    b.dataset.rec = 'true';
+    b.replaceChildren(h('span', { text: 'Press the keys, then release' }));
+    const combo = await api.recordHotkey();
+    b.dataset.rec = 'false';
+    if (combo && combo.length) {
+      const hasMod = combo.some((k) => ['Ctrl', 'Alt', 'Meta'].includes(k)) || combo.some((k) => /^F\d+$/.test(k));
+      if (!hasMod) note('Use Ctrl, Alt or Win in a shortcut so it does not block typing');
+      else {
+        await save({ hotkeys: { [name]: combo } });
+        note('Shortcut saved');
+      }
+    }
+    b.replaceChildren(keycaps(S.settings.hotkeys[name]));
+  };
+  return b;
+}
+
+function modelSelect(kind, key) {
+  const sel = h('select', { class: 'select' });
+  const fill = () => {
+    const list = (modelLists && modelLists[kind]) || [];
+    const vals = [...new Set([S.settings[key], ...list])];
+    sel.replaceChildren(...vals.map((v) => h('option', { value: v, text: v })));
+    sel.value = S.settings[key];
+  };
+  fill();
+  sel.onchange = () => save({ [key]: sel.value });
+  if (!modelLists && S.hasKey) {
+    api.models().then((r) => {
+      if (r.ok) {
+        modelLists = r;
+        fill();
+      }
+    });
+  }
+  return sel;
+}
+
+function settings() {
+  const s = S.settings;
+  const out = [pageHead('Settings')];
+
+  // API keys: the one in use first in line; when it runs out of quota or stops
+  // working, Vocalis moves on to the next, round robin.
+  let adding = false;
+  const keys = S.keys || [];
+  const keyList = h(
+    'div',
+    { class: 'full' },
+    h(
+      'ul',
+      { class: 'key-list' },
+      keys.map((k, i) =>
+        h(
+          'li',
+          { class: k.active ? 'active' : '' },
+          h('span', { class: 'key-state' }, ic(k.active ? 'check' : 'key-round', 16), h('span', { class: 'mono', text: k.hint })),
+          k.active ? h('span', { class: 'tag', text: 'In use' }) : h('span', { class: 'tag muted', text: `Backup ${i + 1}` }),
+          h('button', {
+            class: 'ghost icon-btn',
+            type: 'button',
+            'aria-label': `Remove key ${k.hint}`,
+            html: window.icon('x', 16),
+            onclick: async () => {
+              if (keys.length === 1 && !confirm('Remove your only key? Dictation stops until you add one.')) return;
+              const r = await api.removeKey(i);
+              Object.assign(S, { hasKey: r.hasKey, keyHint: r.keyHint, keys: r.keys });
+              renderChrome();
+              render();
+            },
+          })
+        )
+      )
+    ),
+    h('div', { class: 'key-add' })
+  );
+  const addSlot = keyList.querySelector('.key-add');
+  const showAdd = () => {
+    addSlot.replaceChildren(
+      adding
+        ? keyForm(() => render(), true)
+        : h('button', {
+            class: 'btn',
+            type: 'button',
+            html: window.icon('plus', 16) + '<span>Add another key</span>',
+            disabled: keys.length >= 10,
+            onclick: () => {
+              adding = true;
+              showAdd();
+              addSlot.querySelector('input')?.focus();
+            },
+          })
+    );
+  };
+  showAdd();
+  const keyBlock = S.hasKey ? keyList : null;
+  out.push(
+    h(
+      'section',
+      { class: 'section first' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Gemini' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        S.hasKey
+          ? setRow(
+              keys.length > 1 ? `API keys (${keys.length})` : 'API key',
+              (S.encryption ? 'Encrypted with your Windows account. ' : 'Kept in memory until you quit. ') +
+                'Add more keys and Vocalis switches to the next one by itself when a key runs out of quota or stops working.',
+              keyBlock,
+              true
+            )
+          : setRow(
+              'API key',
+              null,
+              h('div', { class: 'full' }, keyForm(() => refreshState()), h('button', { class: 'link hint gap-top', type: 'button', text: 'Get a free key from Google AI Studio', onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
+              true
+            ),
+        setRow(
+          'Engine',
+          null,
+          h(
+            'div',
+            {},
+            seg(
+              ENGINES.map(([v, l]) => [v, l]),
+              s.engine,
+              async (v) => {
+                await save({ engine: v });
+                desc.textContent = ENGINES.find((e) => e[0] === v)[2];
+              }
+            ),
+            (desc = h('p', { class: 'engine-desc', text: ENGINES.find((e) => e[0] === s.engine)[2] }))
+          ),
+          true
+        ),
+        setRow('Real-time model', 'Streams your voice while you speak.', modelSelect('live', 'liveModel')),
+        setRow('Writing model', 'Cleans up, formats, translates and runs commands. Lite models answer fastest.', modelSelect('text', 'textModel'))
+      )
+    )
+  );
+
+  // Language: every language Gemini knows, searchable. Up to 8 can be
+  // chosen; with none chosen Vocalis detects the language each time.
+  const MAX_LANGS = 8;
+  const langName = (code) => {
+    const l = window.LANGUAGES.find((x) => x[0] === code) || window.LANGUAGES.find((x) => x[0].split('-')[0] === String(code).split('-')[0]);
+    return l ? l[1] : code;
+  };
+  const chips = h('div', { class: 'lang-chips' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search 100+ languages: Bengali, हिन्दी, Español…', 'aria-label': 'Search languages' });
+  const results = h('div', { class: 'lang-results', role: 'listbox', 'aria-label': 'Languages' });
+  const setLangs = async (list) => {
+    await save({ languages: list });
+    drawChips();
+    drawResults();
+  };
+  const drawChips = () => {
+    const sel = S.settings.languages;
+    chips.replaceChildren(
+      ...(sel.length
+        ? sel.map((code) =>
+            h(
+              'span',
+              { class: 'word' },
+              h('span', { text: langName(code) }),
+              h('button', { type: 'button', 'aria-label': `Remove ${langName(code)}`, html: window.icon('x', 14), onclick: () => setLangs(sel.filter((c) => c !== code)) })
+            )
+          )
+        : [h('span', { class: 'muted-line', text: 'None chosen: Vocalis detects the language every time.' })])
+    );
+  };
+  const drawResults = () => {
+    const q = search.value.trim().toLowerCase();
+    const sel = S.settings.languages;
+    const list = window.LANGUAGES.filter((l) => !q || l[1].toLowerCase().includes(q) || l[2].toLowerCase().includes(q) || l[0].toLowerCase().startsWith(q)).slice(0, q ? 40 : 200);
+    results.replaceChildren(
+      ...list.map(([code, name, native]) => {
+        const on = sel.includes(code);
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: 'lang-opt',
+            role: 'option',
+            'aria-selected': String(on),
+            onclick: () => {
+              if (on) return setLangs(sel.filter((c) => c !== code));
+              if (sel.length >= MAX_LANGS) return note(`Pick up to ${MAX_LANGS} languages`);
+              setLangs([...sel, code]);
+            },
+          },
+          h('span', { class: 'lang-name', text: name }),
+          native !== name ? h('span', { class: 'lang-native', text: native }) : null,
+          on ? ic('check', 14) : null
+        );
+      }),
+      list.length ? null : h('div', { class: 'muted-line', text: 'No language by that name.' })
+    );
+  };
+  search.addEventListener('input', debounce(drawResults, 80));
+  drawChips();
+  drawResults();
+
+  // Languages Vocalis has heard this person use.
+  const heard = Object.entries((S.stats && S.stats.languages) || {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const heardRow = heard.length
+    ? h(
+        'div',
+        { class: 'heard' },
+        h('span', { text: 'Heard in your dictations: ' + heard.map(([c, n]) => `${langName(c).replace(/\s*\(.*\)$/, '')} (${n})`).join(', ') }),
+        !S.settings.languages.length
+          ? h('button', {
+              class: 'btn',
+              type: 'button',
+              text: 'Use these',
+              onclick: async () => {
+                const codes = heard
+                  .slice(0, MAX_LANGS)
+                  .map(([c]) => (window.LANGUAGES.find((x) => x[0].split('-')[0] === c) || [c])[0]);
+                await setLangs(codes);
+                render();
+              },
+            })
+          : null
+      )
+    : null;
+  const langBoxes = h('div', { class: 'lang-picker' }, chips, search, results, heardRow);
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Language' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow('Languages you speak', 'Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.', langBoxes, true),
+        setRow(
+          'Write the result in',
+          'Speak in one language and get another. Banglish writes Bengali in Latin letters.',
+          seg(OUTPUTS, s.outputLanguage, (v) => save({ outputLanguage: v }))
+        ),
+        setRow('Clean up my speech', 'Remove filler words, apply corrections like “no wait, 4 PM”, fix punctuation.', sw(s.cleanup, (v) => save({ cleanup: v }), 'Clean up my speech'))
+      )
+    )
+  );
+
+  // Shortcuts
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Shortcuts' }), h('span', { class: 'hint', text: 'Click a shortcut to change it' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow('Dictate', 'Hold, speak, release.', hotkeyButton('dictate')),
+        setRow('Hands-free', 'Or double-tap the Dictate shortcut. Press Dictate once to stop.', hotkeyButton('handsFree')),
+        setRow('Command', 'Edit selected text or write something new by voice.', hotkeyButton('command')),
+        setRow('Paste last dictation', 'Types your last dictation again wherever the cursor is.', h('span', { class: 'kbd-static', text: 'Alt + Shift + Z' }))
+      )
+    )
+  );
+
+  // Microphone & behaviour
+  const mic = h('select', { class: 'select' }, h('option', { value: 'default', text: 'System default' }));
+  mic.value = s.micDeviceId;
+  mic.onchange = () => save({ micDeviceId: mic.value });
+  api
+    .mics()
+    .then((names) => {
+      for (const n of names) mic.append(h('option', { value: n, text: n }));
+      mic.value = s.micDeviceId;
+      if (mic.value !== s.micDeviceId) mic.value = 'default';
+    })
+    .catch(() => {});
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Dictation' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow('Microphone', null, mic),
+        setRow(
+          'Voice check',
+          'Read two short paragraphs, one Bangla and one English. Vocalis checks your microphone and language, and remembers words it got wrong.',
+          h('button', { class: 'btn', type: 'button', text: 'Start voice check', onclick: () => api.openSetup() })
+        ),
+        setRow('Show words while I speak', 'A small caption above the recording pill.', sw(s.livePreview, (v) => save({ livePreview: v }), 'Show words while I speak')),
+        setRow(
+          'Type while I speak',
+          'Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.',
+          sw(s.streamTyping, (v) => save({ streamTyping: v }), 'Type while I speak')
+        ),
+        setRow('Sound cues', 'A soft tick when recording starts and stops.', sw(s.sounds, (v) => save({ sounds: v }), 'Sound cues')),
+        setRow('Mute other sound while I dictate', 'Silences music and videos while recording, so they do not end up in your text.', sw(s.muteAudio, (v) => save({ muteAudio: v }), 'Mute other sound while I dictate')),
+        setRow('Add a space after each dictation', 'So the next sentence does not run into this one.', sw(s.trailingSpace, (v) => save({ trailingSpace: v }), 'Trailing space')),
+        setRow(
+          'Insert text by',
+          'Typing goes straight to the cursor and never touches your clipboard. Pasting is used automatically where typing is blocked, such as apps running as administrator.',
+          seg(
+            [
+              ['type', 'Typing it'],
+              ['paste', 'Pasting it'],
+            ],
+            s.insertMethod,
+            (v) => save({ insertMethod: v })
+          )
+        ),
+        setRow('Restore my clipboard after pasting', 'When Vocalis has to paste, it puts back what you had copied.', sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), 'Restore clipboard')),
+        setRow('Start with Windows', 'Runs quietly in the tray.', sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), 'Start with Windows'))
+      )
+    )
+  );
+
+  // Privacy
+  const retention = h('select', { class: 'select' }, [7, 30, 90, 365, 0].map((d) => h('option', { value: String(d), text: d ? `${d} days` : 'Forever' })));
+  retention.value = String(s.historyRetentionDays);
+  retention.onchange = () => save({ historyRetentionDays: Number(retention.value) });
+  const audioDays = h('select', { class: 'select' }, [1, 3, 7, 14, 30].map((d) => h('option', { value: String(d), text: d === 1 ? '1 day' : `${d} days` })));
+  audioDays.value = String(s.audioRetentionDays);
+  audioDays.onchange = () => save({ audioRetentionDays: Number(audioDays.value) });
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: 'Privacy' })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow(
+          'Keep recordings',
+          'So you can retry a dictation. Encrypted with AES-256 on this PC and never uploaded anywhere except to Gemini when you retry.',
+          seg(
+            [
+              ['all', 'All'],
+              ['failed', 'Failed only'],
+              ['off', 'Off'],
+            ],
+            s.keepAudio,
+            (v) => save({ keepAudio: v })
+          )
+        ),
+        setRow('Delete recordings after', null, audioDays),
+        setRow('Keep history', 'Failed dictations are always kept until you retry or delete them.', sw(s.historyEnabled, (v) => save({ historyEnabled: v }), 'Keep history')),
+        setRow('Delete history after', null, retention),
+        setRow(
+          'Erase all data',
+          'API key, history, recordings, dictionary, snippets and settings.',
+          h('button', {
+            class: 'btn danger',
+            type: 'button',
+            text: 'Erase',
+            onclick: async () => {
+              if (await api.eraseAll()) {
+                modelLists = null;
+                await refreshState();
+                go('home');
+              }
+            },
+          })
+        )
+      )
+    )
+  );
+  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server.` }));
+  return out;
+}
+let desc;
+
+// ---------- boot ----------
+async function refreshState() {
+  S = await api.state();
+  renderChrome();
+  render();
+}
+
+api.onEvent(async (ev) => {
+  if (ev.type === 'status') {
+    S.status = ev.data;
+    renderChrome();
+  } else if (ev.type === 'history') {
+    const fresh = await api.state();
+    S.stats = fresh.stats;
+    S.failedCount = fresh.failedCount;
+    renderChrome();
+    if (current === 'history' && historyReload) historyReload();
+    else if (current === 'home') render();
+  } else if (ev.type === 'settings') {
+    S.settings = ev.data;
+    renderChrome();
+  } else if (ev.type === 'navigate') {
+    go(ev.data);
+  }
+});
+
+refreshState();

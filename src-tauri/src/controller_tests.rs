@@ -1,0 +1,1246 @@
+//! Session lifecycle tests for the controller with the outside world faked:
+//! microphone, typing, Gemini and the Live stream. The store is the real one
+//! on a temporary folder.
+
+use super::*;
+use std::collections::VecDeque;
+use std::sync::atomic::AtomicUsize;
+
+static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+enum Reply {
+    Ok(Detail),
+    Err(GeminiError),
+    Gate(oneshot::Receiver<Detail>),
+}
+
+fn text(t: &str) -> Reply {
+    Reply::Ok(Detail {
+        text: t.into(),
+        ..Default::default()
+    })
+}
+fn detail(t: &str, lang: &str, wrong: bool) -> Reply {
+    Reply::Ok(Detail {
+        text: t.into(),
+        language: lang.into(),
+        wrong_language: wrong,
+    })
+}
+fn err(msg: &str, kind: Kind) -> Reply {
+    Reply::Err(GeminiError::new(msg, kind))
+}
+
+#[derive(Default)]
+struct FakeAi {
+    queue: Mutex<VecDeque<Reply>>,
+    calls: Mutex<Vec<(String, Vec<Value>)>>,
+    live_next: Mutex<VecDeque<String>>,
+    lives: Mutex<Vec<Vec<String>>>,
+    keys: Mutex<Vec<String>>,
+    handles: Mutex<Vec<LiveTranscriber>>,
+}
+
+impl Ai for FakeAi {
+    fn generate(
+        &self,
+        key: String,
+        _model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>> {
+        self.keys.lock().unwrap().push(key);
+        self.calls
+            .lock()
+            .unwrap()
+            .push((req.system.clone(), req.parts.clone()));
+        let reply = self.queue.lock().unwrap().pop_front();
+        Box::pin(async move {
+            match reply {
+                Some(Reply::Ok(d)) => Ok(d),
+                Some(Reply::Err(e)) => Err(e),
+                Some(Reply::Gate(rx)) => tokio::select! {
+                    r = rx => r.map_err(|_| GeminiError::new("gate dropped", Kind::Api)),
+                    _ = cancel.cancelled() => Err(GeminiError::cancelled()),
+                },
+                None => Err(GeminiError::new("no reply queued", Kind::Api)),
+            }
+        })
+    }
+    fn live(
+        &self,
+        _key: &str,
+        _model: &str,
+        _languages: &[String],
+        vocabulary: &[String],
+        _on_text: Box<dyn Fn(String) + Send + Sync>,
+    ) -> LiveTranscriber {
+        self.lives.lock().unwrap().push(vocabulary.to_vec());
+        let t = LiveTranscriber::offline();
+        let next = self
+            .live_next
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_default();
+        if !next.is_empty() {
+            t.feed(
+                &json!({ "serverContent": { "inputTranscription": { "text": next } } }).to_string(),
+            );
+        }
+        self.handles.lock().unwrap().push(t.handle());
+        t
+    }
+}
+
+type ChunkFn = Box<dyn FnMut(Vec<u8>) + Send>;
+
+#[derive(Default)]
+struct FakeNative {
+    app: Mutex<Option<AppInfo>>,
+    inserted: Mutex<Vec<String>>,
+    selection: Mutex<String>,
+    selection_reads: AtomicUsize,
+    holding: AtomicBool,
+    resets: AtomicUsize,
+    undos: AtomicUsize,
+    mic_error: Mutex<Option<String>>,
+    pcm_at_start: Mutex<Vec<u8>>,
+    pcm_at_stop: Mutex<Vec<u8>>,
+    peak: Mutex<f32>,
+    /// A pretend text box: everything typed, minus what was erased.
+    screen: Mutex<String>,
+    erased: AtomicUsize,
+    live_pastes: AtomicUsize,
+    /// Speakers: muted now, and how many times Vocalis muted them.
+    speaker_muted: AtomicBool,
+    mutes: AtomicUsize,
+    methods: Mutex<Vec<String>>,
+}
+
+struct FakeMic {
+    on_chunk: ChunkFn,
+    late: Vec<u8>,
+    peak: f32,
+}
+
+impl Mic for FakeMic {
+    fn stop(mut self: Box<Self>) -> f32 {
+        // The recorder flushes its last buffer while stopping.
+        if !self.late.is_empty() {
+            let late = std::mem::take(&mut self.late);
+            (self.on_chunk)(late);
+        }
+        self.peak
+    }
+}
+
+impl Native for FakeNative {
+    fn active_app(&self) -> Option<AppInfo> {
+        self.app.lock().unwrap().clone()
+    }
+    fn focus_app(&self, _app: &AppInfo) -> bool {
+        true
+    }
+    fn insert_text(&self, text: &str, _restore: bool, method: &str) -> &'static str {
+        self.inserted.lock().unwrap().push(text.to_string());
+        self.methods.lock().unwrap().push(method.to_string());
+        self.screen.lock().unwrap().push_str(text);
+        "typed"
+    }
+    fn capture_selection(&self) -> String {
+        self.selection_reads.fetch_add(1, Ordering::SeqCst);
+        self.selection.lock().unwrap().clone()
+    }
+    fn undo(&self) {
+        self.undos.fetch_add(1, Ordering::SeqCst);
+    }
+    fn type_live(&self, text: &str, paste: bool) -> bool {
+        if paste {
+            self.live_pastes.fetch_add(1, Ordering::SeqCst);
+        }
+        self.screen.lock().unwrap().push_str(text);
+        true
+    }
+    fn mute_speakers(&self) -> bool {
+        if self.speaker_muted.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.mutes.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+    fn unmute_speakers(&self) {
+        self.speaker_muted.store(false, Ordering::SeqCst);
+    }
+    fn erase(&self, chars: usize) -> bool {
+        let mut sc = self.screen.lock().unwrap();
+        let keep = sc.chars().count().saturating_sub(chars);
+        *sc = sc.chars().take(keep).collect();
+        self.erased.fetch_add(chars, Ordering::SeqCst);
+        true
+    }
+    fn holding_keys(&self) -> bool {
+        self.holding.load(Ordering::SeqCst)
+    }
+    fn last_user_key_at(&self) -> i64 {
+        0
+    }
+    fn reset_hotkeys(&self) {
+        self.resets.fetch_add(1, Ordering::SeqCst);
+    }
+    fn start_mic(
+        &self,
+        _device: &str,
+        mut on_chunk: ChunkFn,
+        _on_level: Box<dyn FnMut(f32) + Send>,
+    ) -> Result<Box<dyn Mic>, String> {
+        if let Some(e) = self.mic_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        let pcm = std::mem::take(&mut *self.pcm_at_start.lock().unwrap());
+        for c in pcm.chunks(3200) {
+            on_chunk(c.to_vec());
+        }
+        Ok(Box::new(FakeMic {
+            on_chunk,
+            late: std::mem::take(&mut *self.pcm_at_stop.lock().unwrap()),
+            peak: *self.peak.lock().unwrap(),
+        }))
+    }
+}
+
+#[derive(Default)]
+struct FakeUi {
+    log: Mutex<Vec<String>>,
+    failed: Mutex<Vec<(bool, bool, String)>>, // partial, can_retry, message
+}
+
+impl FakeUi {
+    fn has(&self, s: &str) -> bool {
+        self.log.lock().unwrap().iter().any(|l| l == s)
+    }
+    fn last_flash(&self) -> String {
+        self.log
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|l| l.starts_with("flash:"))
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+impl Ui for FakeUi {
+    fn show(&self) {}
+    fn hide(&self) {
+        self.log.lock().unwrap().push("hide".into());
+    }
+    fn send(&self, _event: &str, _payload: Value) {}
+    fn flash(&self, kind: &str, message: &str) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("flash:{kind}:{message}"));
+    }
+    fn event(&self, e: UiEvent) {
+        let s = match e {
+            UiEvent::History => "history".to_string(),
+            UiEvent::Status(_) => return,
+            UiEvent::NeedKey => "need-key".to_string(),
+            UiEvent::Failed {
+                partial,
+                can_retry,
+                message,
+                ..
+            } => {
+                self.failed
+                    .lock()
+                    .unwrap()
+                    .push((partial, can_retry, message));
+                "failed".to_string()
+            }
+        };
+        self.log.lock().unwrap().push(s);
+    }
+}
+
+struct Rig {
+    c: Arc<Controller>,
+    store: Arc<Mutex<Store>>,
+    ai: Arc<FakeAi>,
+    n: Arc<FakeNative>,
+    ui: Arc<FakeUi>,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn rig(settings: Value) -> Rig {
+    let dir = std::env::temp_dir().join(format!(
+        "vocalis-ctl-{}-{}",
+        std::process::id(),
+        DIRS.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut st = Store::open(dir.clone(), None);
+    st.set_api_key("test-key-0000000000000000000000".into());
+    st.update_settings(&settings);
+    let store = Arc::new(Mutex::new(st));
+    let ai = Arc::new(FakeAi::default());
+    let n = Arc::new(FakeNative::default());
+    *n.app.lock().unwrap() = Some(AppInfo {
+        process: "notepad.exe".into(),
+        title: "Untitled".into(),
+        pid: 100,
+        hwnd: 0,
+    });
+    let ui = Arc::new(FakeUi::default());
+    let c = Controller::new(store.clone(), n.clone(), ai.clone(), ui.clone());
+    Rig {
+        c,
+        store,
+        ai,
+        n,
+        ui,
+        dir,
+    }
+}
+
+const SECOND: usize = 32000;
+
+impl Rig {
+    fn queue(&self, r: Reply) {
+        self.ai.queue.lock().unwrap().push_back(r);
+    }
+    fn live(&self, t: &str) {
+        self.ai.live_next.lock().unwrap().push_back(t.into());
+    }
+    fn arm_mic(&self, bytes: usize, peak: f32) {
+        *self.n.pcm_at_start.lock().unwrap() = vec![1u8; bytes];
+        *self.n.peak.lock().unwrap() = peak;
+    }
+    async fn dictate(&self, mode: &str) {
+        self.dictate_with(SECOND, 0.3, mode).await
+    }
+    async fn dictate_with(&self, bytes: usize, peak: f32, mode: &str) {
+        self.arm_mic(bytes, peak);
+        self.c.start(mode, false);
+        self.c.stop().await;
+    }
+    fn inserted(&self) -> Vec<String> {
+        self.n.inserted.lock().unwrap().clone()
+    }
+    fn history(&self) -> Vec<HistoryEntry> {
+        self.store.lock().unwrap().query_history("", 100)
+    }
+    fn calls(&self) -> Vec<(String, Vec<Value>)> {
+        self.ai.calls.lock().unwrap().clone()
+    }
+}
+
+fn is_audio(part: &Value) -> bool {
+    part.pointer("/inlineData/mimeType").and_then(Value::as_str) == Some("audio/wav")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_api_key_asks_for_one() {
+    let r = rig(json!({}));
+    r.store.lock().unwrap().clear_api_key();
+    r.c.start("dictate", false);
+    assert!(!r.c.is_recording());
+    assert!(r.ui.has("need-key"));
+    assert!(r.ui.last_flash().starts_with("flash:error"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paused_ignores_hotkey() {
+    let r = rig(json!({ "paused": true }));
+    r.c.start("dictate", false);
+    assert!(!r.c.is_recording());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hybrid_cleans_and_types_with_trailing_space() {
+    let r = rig(json!({}));
+    r.live("um so hello world");
+    r.queue(text("So, hello world."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["So, hello world. "]);
+    let h = r.history();
+    assert_eq!(h[0].status, "ok");
+    assert_eq!(h[0].raw, "um so hello world");
+    assert_eq!(r.store.lock().unwrap().stats().words, 3);
+    assert_eq!(r.ui.last_flash(), "flash:done:");
+    assert!(
+        r.calls()[0].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("<transcript>")
+    );
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn short_audio_is_discarded() {
+    let r = rig(json!({}));
+    r.dictate_with(3200, 0.3, "dictate").await;
+    assert!(r.inserted().is_empty());
+    assert!(r.history().is_empty());
+    assert!(r.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silence_makes_no_api_call() {
+    let r = rig(json!({}));
+    r.live("");
+    r.dictate_with(SECOND, 0.001, "dictate").await;
+    assert!(r.inserted().is_empty());
+    assert!(r.calls().is_empty());
+    assert_eq!(r.ui.last_flash(), "flash:info:No speech detected");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cleanup_failure_types_raw_and_offers_retry() {
+    let r = rig(json!({}));
+    r.live("hello there");
+    r.queue(err("Free-tier limit reached", Kind::Quota));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["hello there "]);
+    assert_eq!(r.history()[0].status, "partial");
+    let f = r.ui.failed.lock().unwrap()[0].clone();
+    assert!(f.0 && f.1, "partial and retryable");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn audio_path_failure_saves_recording() {
+    let r = rig(json!({}));
+    r.live("");
+    r.queue(err("No internet connection", Kind::Network));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty());
+    let h = r.history();
+    assert_eq!(h[0].status, "failed");
+    assert!(h[0].has_audio);
+    assert!(
+        r.store
+            .lock()
+            .unwrap()
+            .load_audio(&h[0].id)
+            .is_some_and(|p| p.len() == SECOND)
+    );
+    assert!(r.ui.failed.lock().unwrap()[0].1);
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn engine_audio_never_opens_live() {
+    let r = rig(json!({ "engine": "audio" }));
+    r.queue(detail("From audio.", "en", false));
+    r.dictate("dictate").await;
+    assert!(r.ai.lives.lock().unwrap().is_empty());
+    assert!(is_audio(&r.calls()[0].1[0]));
+    assert_eq!(r.inserted(), vec!["From audio. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_raw_skips_gemini() {
+    let r = rig(json!({ "engine": "live-raw" }));
+    r.live("just this");
+    r.dictate("dictate").await;
+    assert!(r.calls().is_empty());
+    assert_eq!(r.inserted(), vec!["just this "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn snippets_and_multiline() {
+    let r = rig(json!({ "snippets": [{ "trigger": "my address", "text": "12 Road\nDhaka" }] }));
+    r.live("send it to my address");
+    r.queue(text("Send it to my address"));
+    r.dictate("dictate").await;
+    assert_eq!(
+        r.inserted(),
+        vec!["Send it to 12 Road\nDhaka"],
+        "expanded, and no trailing space after multi-line text"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn command_mode_sends_selection_and_instruction() {
+    let r = rig(json!({}));
+    *r.n.selection.lock().unwrap() = "teh cat".into();
+    r.live("fix the spelling");
+    r.queue(text("the cat"));
+    r.dictate("command").await;
+    let call = &r.calls()[0];
+    let user = call.1[0]["text"].as_str().unwrap();
+    assert!(user.contains("teh cat") && user.contains("fix the spelling"));
+    assert_eq!(
+        r.inserted(),
+        vec!["the cat"],
+        "command output gets no trailing space"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn command_mode_never_copies_in_a_terminal() {
+    let r = rig(json!({}));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "windowsterminal.exe".into(),
+        title: "pwsh".into(),
+        pid: 7,
+        hwnd: 0,
+    });
+    *r.n.selection.lock().unwrap() = "SHOULD NOT BE READ".into();
+    r.live("list files");
+    r.queue(text("ls"));
+    r.dictate("command").await;
+    assert_eq!(r.n.selection_reads.load(Ordering::SeqCst), 0);
+    assert!(
+        !r.calls()[0].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("SHOULD NOT BE READ")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn escape_during_processing_types_nothing() {
+    let r = rig(json!({}));
+    let (tx, rx) = oneshot::channel();
+    r.live("hello");
+    r.queue(Reply::Gate(rx));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    let c = r.c.clone();
+    let h = tokio::spawn(async move { c.stop().await });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    r.c.cancel(false);
+    let _ = tx.send(Detail {
+        text: "Hello.".into(),
+        ..Default::default()
+    });
+    h.await.unwrap();
+    assert!(r.inserted().is_empty());
+    assert!(r.history().is_empty());
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_quick_dictations_land_in_spoken_order() {
+    let r = rig(json!({}));
+    let (tx, rx) = oneshot::channel();
+    r.live("first");
+    r.live("second");
+    r.queue(Reply::Gate(rx));
+    r.queue(text("Second."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    let c = r.c.clone();
+    let a = tokio::spawn(async move { c.stop().await });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    assert!(
+        r.c.is_recording(),
+        "a new recording can start while the first is processing"
+    );
+    let c = r.c.clone();
+    let b = tokio::spawn(async move { c.stop().await });
+    tokio::time::sleep(Duration::from_millis(80)).await; // B is ready long before A
+    assert!(r.inserted().is_empty(), "B waits for A");
+    let _ = tx.send(Detail {
+        text: "First.".into(),
+        ..Default::default()
+    });
+    a.await.unwrap();
+    b.await.unwrap();
+    assert_eq!(r.inserted(), vec!["First. ", "Second. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_first_dictation_does_not_block_the_second() {
+    let r = rig(json!({}));
+    r.live("");
+    r.live("second");
+    r.queue(err("boom", Kind::Api));
+    r.queue(text("Second."));
+    r.dictate("dictate").await;
+    tokio::time::timeout(Duration::from_secs(5), r.dictate("dictate"))
+        .await
+        .expect("second dictation not blocked");
+    assert_eq!(r.inserted(), vec!["Second. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mic_error_ends_the_session_and_says_why() {
+    let r = rig(json!({}));
+    *r.n.mic_error.lock().unwrap() = Some("Microphone access is off. Allow desktop apps to use the microphone in Windows Settings > Privacy > Microphone".into());
+    r.c.start("dictate", false);
+    assert!(!r.c.is_recording());
+    assert!(r.n.resets.load(Ordering::SeqCst) > 0);
+    assert!(r.ui.last_flash().contains("Microphone access is off"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn max_duration_stops_by_itself() {
+    let r = rig(json!({ "maxRecordSeconds": 10 }));
+    r.live("long talk");
+    r.queue(text("Long talk."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    // The timer's deadline is the setting; shorten it for the test by stopping
+    // through the same path the timer uses.
+    let t =
+        r.c.state
+            .lock()
+            .unwrap()
+            .current
+            .as_ref()
+            .unwrap()
+            .timer
+            .lock()
+            .unwrap()
+            .is_some();
+    assert!(t, "a max-duration timer is armed");
+    r.c.stop().await;
+    assert!(!r.c.is_recording());
+    assert_eq!(r.inserted(), vec!["Long talk. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_of_failed_entry_resends_audio() {
+    let r = rig(json!({}));
+    r.live("");
+    r.queue(err("No internet connection", Kind::Network));
+    r.dictate("dictate").await;
+    let id = r.history()[0].id.clone();
+    r.queue(detail("Recovered text.", "en", false));
+    let out = r.c.retry_entry(&id).await;
+    assert_eq!(out["ok"], json!(true));
+    assert!(is_audio(&r.calls().last().unwrap().1[0]));
+    assert_eq!(r.inserted(), vec!["Recovered text. "]);
+    let h = r.history();
+    assert_eq!(h[0].status, "ok");
+    assert_eq!(h[0].text, "Recovered text.");
+    assert!(h[0].retried_at.is_some());
+    assert_eq!(
+        r.store.lock().unwrap().stats().words,
+        2,
+        "a failed entry counts once it succeeds"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_without_recording_or_entry_explains() {
+    let r = rig(json!({ "keepAudio": "off" }));
+    r.live("");
+    r.queue(err("offline", Kind::Network));
+    r.dictate("dictate").await;
+    let id = r.history()[0].id.clone();
+    assert_eq!(
+        r.c.retry_entry(&id).await["error"],
+        json!("The recording for this dictation was not kept")
+    );
+    assert_eq!(
+        r.c.retry_entry("nope123").await["error"],
+        json!("This dictation no longer exists")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retry_that_fails_again_reports_the_error() {
+    let r = rig(json!({}));
+    r.live("");
+    r.queue(err("offline", Kind::Network));
+    r.dictate("dictate").await;
+    let id = r.history()[0].id.clone();
+    r.queue(err("Free-tier limit reached", Kind::Quota));
+    let out = r.c.retry_entry(&id).await;
+    assert_eq!(
+        out,
+        json!({ "ok": false, "error": "Free-tier limit reached" })
+    );
+    let h = r.history();
+    assert_eq!(h[0].status, "failed");
+    assert_eq!(h[0].error, "Free-tier limit reached");
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hindi_letters_from_a_bengali_speaker_trigger_audio_check() {
+    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
+    r.live("मेरा नाम साकिबुल इस्लाम है");
+    r.queue(detail("আমার নাম মারিয়ানা লোপেজ।", "bn", false));
+    r.dictate("dictate").await;
+    let (system, parts) = r.calls()[0].clone();
+    assert!(is_audio(&parts[0]), "audio is sent");
+    assert!(
+        parts[1]["text"].as_str().unwrap().contains("मेरा"),
+        "transcript goes along as a hint"
+    );
+    assert!(system.contains("hint only"));
+    assert_eq!(r.inserted(), vec!["আমার নাম মারিয়ানা লোপেজ। "]);
+    assert_eq!(r.history()[0].engine, "audio-check");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_language_flag_triggers_second_pass() {
+    let r = rig(json!({}));
+    r.live("Kay tal estas");
+    r.queue(detail("Kay tal estas.", "es", true));
+    r.queue(detail("¿Qué tal estás?", "es", false));
+    r.dictate("dictate").await;
+    assert_eq!(r.calls().len(), 2);
+    assert!(is_audio(&r.calls()[1].1[0]));
+    assert_eq!(r.inserted(), vec!["¿Qué tal estás? "]);
+    assert_eq!(r.history()[0].engine, "audio-check");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn second_pass_failure_keeps_first_cleanup() {
+    let r = rig(json!({}));
+    r.live("Kay tal estas");
+    r.queue(detail("Kay tal estas.", "es", true));
+    r.queue(err("offline", Kind::Network));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Kay tal estas. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detected_language_is_learned_and_used_as_hint() {
+    let r = rig(json!({}));
+    for _ in 0..3 {
+        r.live("hello");
+        r.queue(detail("Hello.", "en-US", false));
+        r.dictate("dictate").await;
+    }
+    assert_eq!(
+        r.store.lock().unwrap().stats().languages.get("en"),
+        Some(&json!(3))
+    );
+    r.live("hello");
+    r.queue(detail("Hello.", "en", false));
+    r.dictate("dictate").await;
+    assert!(r.calls().last().unwrap().0.contains("English"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn broken_live_stream_uses_the_recording() {
+    let r = rig(json!({}));
+    r.live("first half only");
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    r.c.state
+        .lock()
+        .unwrap()
+        .current
+        .as_ref()
+        .unwrap()
+        .live
+        .as_ref()
+        .unwrap()
+        .break_with("Live connection closed (1011)");
+    r.queue(detail("First half and the second half.", "en", false));
+    r.c.stop().await;
+    let (_, parts) = r.calls()[0].clone();
+    assert!(is_audio(&parts[0]));
+    assert!(
+        parts[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("first half only"),
+        "the partial transcript is a hint"
+    );
+    assert_eq!(r.inserted(), vec!["First half and the second half. "]);
+    assert_eq!(r.history()[0].status, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn corrections_are_applied_and_sent_as_hints() {
+    let r = rig(json!({ "corrections": [{ "from": "Maria", "to": "Mariana" }] }));
+    r.live("my name is maria");
+    r.queue(text("My name is Maria."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["My name is Mariana. "]);
+    assert!(r.ai.lives.lock().unwrap()[0].contains(&"Mariana".to_string()));
+    assert!(r.calls()[0].0.contains("\"Maria\" -> \"Mariana\""));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn audio_flushed_during_stop_is_kept() {
+    let r = rig(json!({ "engine": "audio" }));
+    r.queue(text("Full sentence."));
+    r.arm_mic(SECOND, 0.3);
+    *r.n.pcm_at_stop.lock().unwrap() = vec![1u8; 3200];
+    r.c.start("dictate", false);
+    r.c.stop().await;
+    let h = r.history();
+    assert_eq!(h[0].duration_ms, ((SECOND + 3200) / BYTES_PER_MS) as u64);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oversize_and_late_chunks_are_ignored() {
+    let r = rig(json!({}));
+    let s = Arc::new(Session::new(1, "dictate", None, None, None, 0.0));
+    s.on_chunk(vec![0u8; 70000]);
+    s.on_chunk(vec![]);
+    assert_eq!(s.chunks.lock().unwrap().len(), 0);
+    s.on_chunk(vec![1u8; 3200]);
+    s.audio_done.store(true, Ordering::SeqCst);
+    s.on_chunk(vec![1u8; 3200]);
+    assert_eq!(s.chunks.lock().unwrap().len(), 3200);
+    drop(r);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn typing_waits_while_the_next_shortcut_is_held() {
+    let r = rig(json!({}));
+    r.n.holding.store(true, Ordering::SeqCst);
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    let c = r.c.clone();
+    let h = tokio::spawn(async move { c.stop().await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(r.inserted().is_empty());
+    r.n.holding.store(false, Ordering::SeqCst);
+    h.await.unwrap();
+    assert_eq!(r.inserted(), vec!["Hello. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn escape_cancels_a_tray_started_recording() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", true);
+    assert!(r.c.is_recording());
+    r.c.on_escape();
+    assert!(!r.c.is_recording());
+    assert_eq!(r.ui.last_flash(), "flash:info:Cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restart_from_the_pill_throws_away_the_take() {
+    // Cancel + start, as the pill's "Start over" button does.
+    let r = rig(json!({}));
+    r.live("wrong words");
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    r.c.cancel(true);
+    r.live("right words");
+    r.queue(text("Right words."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", true);
+    r.c.stop().await;
+    assert_eq!(r.inserted(), vec!["Right words. "]);
+    assert_eq!(
+        r.calls().len(),
+        1,
+        "the thrown-away take never reached Gemini"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paste_last_types_the_last_text_again() {
+    let r = rig(json!({}));
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.dictate("dictate").await;
+    r.c.paste_last().await;
+    assert_eq!(
+        r.inserted(),
+        vec!["Hello. ", "Hello."],
+        "paste mode adds no trailing space"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn out_of_quota_key_hands_the_request_to_the_next_key() {
+    let r = rig(json!({}));
+    {
+        let mut st = r.store.lock().unwrap();
+        st.add_api_key("second-key-111111111111111111111".into());
+        st.add_api_key("third-key-2222222222222222222222".into());
+    }
+    r.live("hello world");
+    r.queue(Reply::Err(GeminiError::new("quota", Kind::Quota)));
+    r.queue(Reply::Err(GeminiError::new(
+        "API key not valid",
+        Kind::Auth,
+    )));
+    r.queue(text("Hello world."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hello world. "]);
+    assert_eq!(
+        *r.ai.keys.lock().unwrap(),
+        vec![
+            "test-key-0000000000000000000000",
+            "second-key-111111111111111111111",
+            "third-key-2222222222222222222222"
+        ]
+    );
+    // The key that worked stays in use.
+    assert_eq!(
+        r.store.lock().unwrap().api_key(),
+        "third-key-2222222222222222222222"
+    );
+
+    // Every key out of quota: one try each, then the usual failure handling.
+    r.live("again");
+    for _ in 0..3 {
+        r.queue(Reply::Err(GeminiError::new("quota", Kind::Quota)));
+    }
+    r.dictate("dictate").await;
+    assert_eq!(r.ai.keys.lock().unwrap().len(), 6);
+    assert_eq!(
+        r.history()[0].status,
+        "partial",
+        "raw transcript typed, kept for retry"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn other_errors_do_not_switch_keys() {
+    let r = rig(json!({}));
+    r.store
+        .lock()
+        .unwrap()
+        .add_api_key("second-key-111111111111111111111".into());
+    r.live("hello world");
+    r.queue(Reply::Err(GeminiError::new("bad gateway", Kind::Network)));
+    r.dictate("dictate").await;
+    assert_eq!(r.ai.keys.lock().unwrap().len(), 1);
+    assert_eq!(
+        r.store.lock().unwrap().api_key(),
+        "test-key-0000000000000000000000"
+    );
+}
+
+// ---------- hands-free streaming ----------
+
+fn final_phrase(t: &str) -> String {
+    json!({ "serverContent": { "inputTranscription": { "text": t } } }).to_string()
+}
+fn interim_phrase(t: &str) -> String {
+    json!({ "serverContent": { "interimInputTranscription": { "text": t } } }).to_string()
+}
+fn speech_starts() -> String {
+    json!({ "voiceActivity": { "type": "ACTIVITY_START" } }).to_string()
+}
+
+impl Rig {
+    fn live_handle(&self) -> LiveTranscriber {
+        self.ai.handles.lock().unwrap().last().unwrap().handle()
+    }
+}
+
+impl Rig {
+    fn screen(&self) -> String {
+        self.n.screen.lock().unwrap().clone()
+    }
+    async fn wait_screen(&self, want: &str) {
+        let t0 = std::time::Instant::now();
+        while self.screen() != want && t0.elapsed() < Duration::from_secs(3) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(self.screen(), want);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_types_word_by_word_and_corrects_each_phrase_in_place() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND * 3, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("my name"));
+    live.feed(&interim_phrase("my name is sak"));
+    // The last word may still be growing, so it waits.
+    r.wait_screen("my name is ").await;
+    assert!(r.c.is_recording(), "typed while still recording");
+
+    r.queue(text("My name is Maria."));
+    live.feed(&final_phrase("my name is maria"));
+    r.wait_screen("My name is Maria. ").await;
+
+    live.feed(&speech_starts());
+    live.feed(&interim_phrase("i live in dha"));
+    r.wait_screen("My name is Maria. i live in ").await;
+
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
+    assert!(
+        r.inserted().is_empty(),
+        "never pasted: typed and corrected in place"
+    );
+    let h = r.history();
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0].text, "My name is Maria. I live in Dhaka.");
+    assert_eq!(h[0].engine, "stream");
+    assert_eq!(r.calls().len(), 2, "one cleanup per phrase");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_word_the_recognizer_changes_is_retyped() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND * 3, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("I scream for you"));
+    r.wait_screen("I scream for ").await;
+    live.feed(&interim_phrase("ice cream for you all"));
+    r.wait_screen("ice cream for you ").await;
+    r.queue(text("Ice cream for you all."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "Ice cream for you all. ");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_to_talk_does_not_stream() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND * 2, 0.3);
+    r.c.start("dictate", false);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("hello there my"));
+    live.feed(&final_phrase("hello there"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.screen(), "", "never types while the keys are held");
+    r.queue(text("Hello there."));
+    r.c.stop().await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_script_words_are_taken_back_and_the_rest_comes_from_the_recording() {
+    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
+    r.arm_mic(SECOND * 3, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    r.queue(text("আমার নাম মারিয়া।"));
+    live.feed(&final_phrase("আমার নাম মারিয়া"));
+    r.wait_screen("আমার নাম মারিয়া। ").await;
+    // Bengali speech written in Hindi letters by the recognizer.
+    live.feed(&speech_starts());
+    live.feed(&interim_phrase("मैं ढाका में रहता हूँ"));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        r.screen(),
+        "আমার নাম মারিয়া। ",
+        "the doubtful words are not left on screen"
+    );
+    r.queue(text("আমি ঢাকায় থাকি।"));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "আমার নাম মারিয়া। আমি ঢাকায় থাকি। ");
+    let last = r.calls().last().unwrap().1.clone();
+    assert!(
+        last[0].get("inlineData").is_some(),
+        "the rest is taken from the recording"
+    );
+    assert!(
+        last.last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("আমার নাম মারিয়া।"),
+        "and told what was already typed"
+    );
+    assert_eq!(r.history()[0].engine, "stream+audio");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn streaming_stops_touching_the_screen_when_focus_moves() {
+    let r = rig(json!({}));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        pid: 7,
+        process: "notepad.exe".into(),
+        ..Default::default()
+    });
+    r.arm_mic(SECOND * 3, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("one two three"));
+    r.wait_screen("one two ").await;
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        pid: 9,
+        process: "chrome.exe".into(),
+        ..Default::default()
+    });
+    live.feed(&interim_phrase("one two three four five"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    r.queue(text("One, two, three, four, five."));
+    r.c.stop().await;
+    assert_eq!(
+        r.n.erased.load(Ordering::SeqCst),
+        0,
+        "nothing erased in another window"
+    );
+    assert_eq!(
+        r.inserted(),
+        vec!["three four five "],
+        "only the words not typed yet, as heard"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stream_typing_can_be_turned_off() {
+    let r = rig(json!({ "streamTyping": false }));
+    r.arm_mic(SECOND * 2, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("hello there my"));
+    live.feed(&final_phrase("hello there"));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.screen(), "");
+    r.queue(text("Hello there."));
+    r.c.stop().await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn notepad_gets_pasted_text_because_it_garbles_typed_keys() {
+    let r = rig(json!({}));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        pid: 3,
+        process: "notepad.exe".into(),
+        ..Default::default()
+    });
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.methods.lock().unwrap().clone(), vec!["paste"]);
+
+    r.arm_mic(SECOND * 3, 0.3);
+    r.c.start("dictate", true);
+    let live = r.live_handle();
+    live.feed(&interim_phrase("one two three"));
+    r.wait_screen("Hello there. one two ").await;
+    assert!(
+        r.n.live_pastes.load(Ordering::SeqCst) > 0,
+        "streamed words are pasted too"
+    );
+    r.queue(text("One two three."));
+    r.c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn english_words_in_bengali_letters_go_back_to_english_before_cleanup() {
+    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
+    r.live("আজকে মিটিংটা ক্যান্সেল হয়ে গেছে");
+    r.queue(text("আজকে meeting টা cancel হয়ে গেছে"));
+    r.queue(text("আজকে meeting টা cancel হয়ে গেছে।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["আজকে meeting টা cancel হয়ে গেছে। "]);
+    let calls = r.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(
+        calls[0].0.contains("English letters"),
+        "the focused step runs first"
+    );
+    assert!(
+        calls[1].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("meeting টা"),
+        "cleanup sees English letters"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rewrite_that_translates_everything_is_ignored() {
+    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
+    r.live("আমি কালকে অফিসে যাবো");
+    r.queue(text("I will go to the office tomorrow"));
+    r.queue(text("আমি কালকে অফিসে যাবো।"));
+    r.dictate("dictate").await;
+    assert!(
+        r.calls()[1].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("আমি কালকে অফিসে যাবো")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_english_step_is_skipped_without_english_or_native_script() {
+    let r = rig(json!({ "languages": ["bn-BD"] }));
+    r.live("আমি কালকে যাবো");
+    r.queue(text("আমি কালকে যাবো।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.calls().len(), 1);
+    let r = rig(json!({ "languages": ["en-US"] }));
+    r.live("see you tomorrow");
+    r.queue(text("See you tomorrow."));
+    r.dictate("dictate").await;
+    assert_eq!(r.calls().len(), 1);
+}
+
+#[test]
+fn bengali_digits_survive_the_english_step() {
+    assert_eq!(
+        keep_native_digits("২০২০ সালে ইউনিভার্সিটিতে", "2020 সালে university তে"),
+        "২০২০ সালে university তে"
+    );
+    assert_eq!(keep_native_digits("2020 সালে", "2020 সালে"), "2020 সালে");
+    assert_eq!(keep_native_digits("কোনো সংখ্যা নেই", "COVID 19"), "COVID 19");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn speakers_are_muted_while_recording_and_restored_after() {
+    let r = rig(json!({ "muteAudio": true }));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(
+        r.n.speaker_muted.load(Ordering::SeqCst),
+        "muted after the start chime"
+    );
+    r.queue(text("Hi."));
+    r.c.stop().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !r.n.speaker_muted.load(Ordering::SeqCst),
+        "unmuted when the recording stops"
+    );
+
+    // Cancelled too.
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    r.c.cancel(true);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!r.n.speaker_muted.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn speakers_the_user_muted_stay_muted() {
+    let r = rig(json!({ "muteAudio": true }));
+    r.n.speaker_muted.store(true, Ordering::SeqCst);
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    r.queue(text("Hi."));
+    r.c.stop().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        r.n.speaker_muted.load(Ordering::SeqCst),
+        "never unmuted what we did not mute"
+    );
+    assert_eq!(r.n.mutes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn speakers_are_left_alone_by_default() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    r.queue(text("Hi."));
+    r.c.stop().await;
+    assert_eq!(r.n.mutes.load(Ordering::SeqCst), 0);
+}

@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to Vocalis are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/): MAJOR for breaking changes,
+MINOR for new features, PATCH for fixes.
+
+## [Unreleased]
+
+## [1.1.0] - 2026-12-10
+
+### Added
+- Word-by-word typing in hands-free mode: words appear at the cursor while you
+  speak, and each sentence is cleaned up in place when you pause
+  (Settings > "Type while I speak").
+- Several Gemini API keys with automatic round-robin: when a key runs out of
+  quota or stops working, the request moves to the next key.
+- `Alt + Shift + Z` pastes the last dictation again wherever the cursor is.
+- "Mute other sound while I dictate": silences music and videos during a
+  recording and restores them afterwards (off by default).
+- History > Export saves every dictation as a Markdown file.
+- Voice check: tolerant word matching (spelling and script variants, words
+  heard as two) and live word highlighting while you read.
+
+### Changed
+- English words spoken inside Bangla or Hindi are written in English letters
+  (a small focused step fixes the recognizer's spelling before cleanup).
+- The voice dictionary no longer pulls similar-sounding words toward your
+  dictionary entries.
+- Shorter phrase pause (700 ms) so hands-free text arrives sooner.
+
+### Fixed
+- Windows 11 Notepad dropped and repeated characters of typed text; Vocalis
+  now pastes there.
+- Stopping while a phrase was being typed could type the end twice.
+
+## [1.0.0] - 2026-12-10
+
+### Added
+- First release of the native Windows app (Rust + Tauri 2): hold-to-talk and
+  hands-free dictation into any app, live captions, AI cleanup, command mode,
+  100+ languages, personal dictionary, snippets, per-app styles, encrypted
+  history with retry, and a signed-ready NSIS installer.
+
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/vocalis-labs/vocalis/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/vocalis-labs/vocalis/releases/tag/v1.0.0

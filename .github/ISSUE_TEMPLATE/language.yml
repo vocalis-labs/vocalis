@@ -1,0 +1,31 @@
+name: Recognition problem in my language
+description: Vocalis writes the wrong words, script or language.
+labels: ["language", "needs triage"]
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language(s)
+      placeholder: Bangla with English words
+    validations:
+      required: true
+  - type: textarea
+    id: said
+    attributes:
+      label: What you said
+    validations:
+      required: true
+  - type: textarea
+    id: typed
+    attributes:
+      label: What Vocalis typed
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Often
+        - Sometimes

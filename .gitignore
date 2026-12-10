@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Logs, local data and secrets
+*.log
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Local tools
+.claude/

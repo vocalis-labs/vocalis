@@ -1,0 +1,2005 @@
+//! Session orchestration: hotkey -> record -> live transcript -> Gemini
+//! cleanup -> type at the cursor. A new dictation can start while the
+//! previous one is still being processed; every dictation takes a place in
+//! the insertion line when it stops, so text always lands in spoken order.
+
+use crate::active_app::friendly_name;
+use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
+use crate::live::LiveTranscriber;
+use crate::store::Store;
+use crate::types::*;
+use crate::{lang, memory, prompts, wav};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+use tauri::async_runtime::{self as rt, JoinHandle};
+use tokio::sync::oneshot;
+
+pub const BYTES_PER_MS: usize = 32; // 16 kHz * 2 bytes
+const MIN_SPEECH_MS: usize = 300;
+const SILENCE_PEAK: f32 = 0.012;
+const MAX_BYTES: usize = 360 * 1000 * BYTES_PER_MS;
+/// Apps that garble simulated keystrokes (Windows 11 Notepad drops and repeats
+/// characters of any fast key input): text is pasted there instead.
+const PASTE_ONLY: [&str; 1] = ["notepad.exe"];
+
+/// The text has words in a non-Latin script and the speaker may mix in English.
+pub fn may_hold_english_in_native_script(text: &str, expected: &[String]) -> bool {
+    let native = lang::script_counts(text)
+        .iter()
+        .any(|(n, k)| *n != "latin" && *k > 0);
+    native
+        && (expected.is_empty()
+            || expected
+                .iter()
+                .any(|l| l.to_ascii_lowercase().starts_with("en")))
+}
+
+/// The rewrite must keep the text: same native script mostly, similar length.
+fn english_rewrite_is_sane(before: &str, after: &str) -> bool {
+    let native = |t: &str| {
+        lang::script_counts(t)
+            .iter()
+            .filter(|(n, _)| *n != "latin")
+            .map(|(_, k)| k)
+            .sum::<usize>()
+    };
+    let (b, a) = (
+        before.chars().count().max(1) as f64,
+        after.chars().count() as f64,
+    );
+    !after.trim().is_empty() && a / b > 0.6 && a / b < 1.5 && native(after) * 2 >= native(before)
+}
+
+/// Bengali digits stay Bengali when the transcript had no Latin digits.
+pub fn keep_native_digits(before: &str, after: &str) -> String {
+    let bengali = before
+        .chars()
+        .any(|c| ('\u{09E6}'..='\u{09EF}').contains(&c));
+    if !bengali || before.chars().any(|c| c.is_ascii_digit()) {
+        return after.to_string();
+    }
+    after
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                char::from_u32(0x09E6 + c as u32 - '0' as u32).unwrap()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn paste_only(app: Option<&AppInfo>) -> bool {
+    app.is_some_and(|a| PASTE_ONLY.contains(&a.process.as_str()))
+}
+
+// Windows terminals: Ctrl+C there interrupts the running program instead of copying.
+const TERMINALS: [&str; 11] = [
+    "windowsterminal.exe",
+    "wt.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "conhost.exe",
+    "mintty.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "hyper.exe",
+    "tabby.exe",
+];
+const AUDIO_INSTRUCTION: &str = "Transcribe this dictation in the language(s) actually spoken, then apply every rule above. Remove fillers and keep only the corrected version of anything the speaker corrected.";
+
+pub type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+// ---------- the outside world, behind traits so tests can fake it ----------
+
+#[derive(Clone)]
+pub struct AiRequest {
+    pub system: String,
+    pub parts: Vec<Value>,
+    pub thinking: &'static str,
+    pub timeout: Duration,
+    pub temperature: f64,
+    pub detail: bool,
+}
+
+pub trait Ai: Send + Sync {
+    fn generate(
+        &self,
+        key: String,
+        model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>>;
+    fn live(
+        &self,
+        key: &str,
+        model: &str,
+        languages: &[String],
+        vocabulary: &[String],
+        on_text: Box<dyn Fn(String) + Send + Sync>,
+    ) -> LiveTranscriber;
+}
+
+pub struct GeminiAi;
+
+impl Ai for GeminiAi {
+    fn generate(
+        &self,
+        key: String,
+        model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>> {
+        Box::pin(async move {
+            let o = GenOpts {
+                system: &req.system,
+                parts: req.parts,
+                thinking: req.thinking,
+                timeout: req.timeout,
+                cancel: Some(&cancel),
+                temperature: req.temperature,
+            };
+            if req.detail {
+                gemini::generate_detail(&key, &model, o).await
+            } else {
+                gemini::generate(&key, &model, o).await.map(|text| Detail {
+                    text,
+                    ..Default::default()
+                })
+            }
+        })
+    }
+    fn live(
+        &self,
+        key: &str,
+        model: &str,
+        languages: &[String],
+        vocabulary: &[String],
+        on_text: Box<dyn Fn(String) + Send + Sync>,
+    ) -> LiveTranscriber {
+        LiveTranscriber::connect(key, model, languages, vocabulary, on_text)
+    }
+}
+
+pub trait Mic: Send {
+    /// Stops recording after the last samples were delivered; returns the peak level.
+    fn stop(self: Box<Self>) -> f32;
+}
+
+pub trait Native: Send + Sync {
+    fn active_app(&self) -> Option<AppInfo>;
+    fn focus_app(&self, app: &AppInfo) -> bool;
+    /// Blocking. Returns "typed" | "pasted" | "failed".
+    fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
+    /// Blocking.
+    fn capture_selection(&self) -> String;
+    fn undo(&self);
+    /// Blocking. Types a few words while the person speaks; with `paste`
+    /// they are pasted (and the clipboard restored). False if it failed.
+    fn type_live(&self, text: &str, paste: bool) -> bool;
+    /// Mutes the speakers; true if they were playing and the caller must unmute.
+    fn mute_speakers(&self) -> bool;
+    fn unmute_speakers(&self);
+    /// Blocking. Deletes the last `chars` characters typed (Backspace).
+    fn erase(&self, chars: usize) -> bool;
+    fn holding_keys(&self) -> bool;
+    fn last_user_key_at(&self) -> i64;
+    fn reset_hotkeys(&self);
+    fn start_mic(
+        &self,
+        device: &str,
+        on_chunk: Box<dyn FnMut(Vec<u8>) + Send>,
+        on_level: Box<dyn FnMut(f32) + Send>,
+    ) -> Result<Box<dyn Mic>, String>;
+}
+
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // rare, short-lived events
+pub enum UiEvent {
+    History,
+    Status(&'static str),
+    Failed {
+        entry: Option<HistoryEntry>,
+        message: String,
+        partial: bool,
+        can_retry: bool,
+    },
+    NeedKey,
+}
+
+pub trait Ui: Send + Sync {
+    fn show(&self);
+    fn hide(&self);
+    fn send(&self, event: &str, payload: Value);
+    fn flash(&self, kind: &str, message: &str);
+    fn event(&self, e: UiEvent);
+}
+
+// ---------- sessions ----------
+
+struct Session {
+    id: u64,
+    mode: Mutex<String>,
+    hands_free: AtomicBool,
+    app: Option<AppInfo>,
+    focus_first: Option<AppInfo>,
+    chunks: Mutex<Vec<u8>>,
+    audio_done: AtomicBool,
+    cancel: Cancel,
+    live: Option<LiveTranscriber>,
+    mic: Mutex<Option<Box<dyn Mic>>>,
+    peak: Mutex<f32>,
+    live_text: Mutex<String>,
+    turn: Mutex<Option<oneshot::Receiver<()>>>,
+    release: Mutex<Option<oneshot::Sender<()>>>,
+    reserved: AtomicBool,
+    timer: Mutex<Option<JoinHandle<()>>>,
+    /// Hands-free streaming: phrases already typed while recording.
+    stream: Mutex<Stream>,
+    streamer: Mutex<Option<JoinHandle<()>>>,
+    /// Vocalis muted the speakers for this recording.
+    muted: AtomicBool,
+}
+
+#[derive(Default)]
+struct Stream {
+    /// Live segments whose cleaned text is on screen for good.
+    segs: usize,
+    /// The cleaned text of those segments, in order.
+    typed: Vec<String>,
+    /// Raw words of the later segments typed so far, each followed by a space.
+    shown: Vec<String>,
+    /// The stable words seen at the previous look (a word must hold still once).
+    prev: Vec<String>,
+    /// A phrase looked like the wrong language: stop, finish from the recording.
+    paused: bool,
+    /// Focus moved or typing was blocked: leave the screen alone from here on.
+    frozen: bool,
+}
+
+impl Session {
+    fn new(
+        id: u64,
+        mode: &str,
+        app: Option<AppInfo>,
+        focus_first: Option<AppInfo>,
+        live: Option<LiveTranscriber>,
+        peak: f32,
+    ) -> Session {
+        Session {
+            id,
+            mode: Mutex::new(mode.to_string()),
+            hands_free: AtomicBool::new(false),
+            app,
+            focus_first,
+            chunks: Mutex::new(Vec::new()),
+            audio_done: AtomicBool::new(false),
+            cancel: Cancel::default(),
+            live,
+            mic: Mutex::new(None),
+            peak: Mutex::new(peak),
+            live_text: Mutex::new(String::new()),
+            stream: Mutex::new(Stream::default()),
+            streamer: Mutex::new(None),
+            muted: AtomicBool::new(false),
+            turn: Mutex::new(None),
+            release: Mutex::new(None),
+            reserved: AtomicBool::new(false),
+            timer: Mutex::new(None),
+        }
+    }
+    fn mode(&self) -> String {
+        self.mode.lock().unwrap().clone()
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+    fn on_chunk(&self, data: Vec<u8>) {
+        // Chunks keep arriving for a moment after the key is released (the
+        // recorder flushes its last buffer), so a stopped session still takes
+        // audio until the recorder says it has ended.
+        if self.audio_done.load(Ordering::SeqCst)
+            || self.cancelled()
+            || data.is_empty()
+            || data.len() > 64000
+        {
+            return;
+        }
+        let mut c = self.chunks.lock().unwrap();
+        if c.len() > MAX_BYTES {
+            return;
+        }
+        c.extend_from_slice(&data);
+        drop(c);
+        if let Some(l) = &self.live {
+            l.push(&data);
+        }
+    }
+    fn release(&self) {
+        if let Some(tx) = self.release.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+    }
+    fn close_live(&self) {
+        if let Some(l) = &self.live {
+            l.close();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct LastAudio {
+    pcm: Arc<Vec<u8>>,
+    mode: String,
+    app: Option<AppInfo>,
+}
+
+#[derive(Clone, Debug)]
+struct LastInsert {
+    id: String,
+    pid: u32,
+    how: &'static str,
+    at: i64,
+}
+
+#[derive(Default)]
+struct State {
+    current: Option<Arc<Session>>,
+    processing: Vec<Arc<Session>>,
+    queue_tail: Option<oneshot::Receiver<()>>,
+    last_audio: Option<LastAudio>,
+    last_text: String,
+    last_target: Option<AppInfo>,
+    last_insert: Option<LastInsert>,
+}
+
+struct Outcome {
+    text: String,
+    language: String,
+    engine: &'static str,
+    warning: Option<String>,
+    style: String,
+}
+
+pub struct Controller {
+    store: Arc<Mutex<Store>>,
+    native: Arc<dyn Native>,
+    ai: Arc<dyn Ai>,
+    ui: Arc<dyn Ui>,
+    state: Mutex<State>,
+    seq: AtomicU64,
+    me: Weak<Controller>,
+}
+
+fn sleep(ms: u64) -> tokio::time::Sleep {
+    tokio::time::sleep(Duration::from_millis(ms))
+}
+
+fn wav_part(pcm: &[u8]) -> Value {
+    json!({ "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(wav::pcm16_to_wav(pcm)) } })
+}
+
+impl Controller {
+    pub fn new(
+        store: Arc<Mutex<Store>>,
+        native: Arc<dyn Native>,
+        ai: Arc<dyn Ai>,
+        ui: Arc<dyn Ui>,
+    ) -> Arc<Controller> {
+        Arc::new_cyclic(|me| Controller {
+            store,
+            native,
+            ai,
+            ui,
+            state: Mutex::new(State::default()),
+            seq: AtomicU64::new(0),
+            me: me.clone(),
+        })
+    }
+
+    fn arc(&self) -> Arc<Controller> {
+        self.me.upgrade().expect("controller alive")
+    }
+
+    fn settings(&self) -> Settings {
+        self.store.lock().unwrap().settings().clone()
+    }
+
+    fn api_key(&self) -> String {
+        self.store.lock().unwrap().api_key().to_string()
+    }
+
+    /// Asks Gemini. When the key is out of quota or rejected and other keys
+    /// are saved, the same request goes to the next key, round robin, and that
+    /// key stays in use for the following dictations.
+    async fn ask_ai(
+        &self,
+        key: String,
+        model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> Result<Detail, GeminiError> {
+        let tries = self.store.lock().unwrap().key_count().max(1);
+        let mut key = key;
+        let mut attempt = 1;
+        loop {
+            match self
+                .ai
+                .generate(key.clone(), model.clone(), req.clone(), cancel.clone())
+                .await
+            {
+                Err(e)
+                    if attempt < tries
+                        && matches!(e.kind, Kind::Auth | Kind::Quota)
+                        && !cancel.is_cancelled() =>
+                {
+                    let next = self.store.lock().unwrap().next_api_key(&key);
+                    match next {
+                        Some(k) if k != key => {
+                            key = k;
+                            attempt += 1;
+                        }
+                        _ => return Err(e),
+                    }
+                }
+                r => return r,
+            }
+        }
+    }
+
+    pub fn status(&self) -> &'static str {
+        let st = self.state.lock().unwrap();
+        if st.current.is_some() {
+            "recording"
+        } else if !st.processing.is_empty() {
+            "processing"
+        } else {
+            "idle"
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        let st = self.state.lock().unwrap();
+        st.current.is_some() || !st.processing.is_empty()
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.state.lock().unwrap().current.is_some()
+    }
+
+    pub fn has_last_audio(&self) -> bool {
+        self.state.lock().unwrap().last_audio.is_some()
+    }
+
+    pub fn last_text(&self) -> String {
+        self.state.lock().unwrap().last_text.clone()
+    }
+
+    /// Forgets everything kept in memory (used by "Erase all data").
+    pub fn forget(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.last_audio = None;
+        st.last_text.clear();
+        st.last_target = None;
+        st.last_insert = None;
+    }
+
+    fn notify(&self) {
+        self.ui.event(UiEvent::Status(self.status()));
+    }
+
+    fn current_id(&self) -> Option<u64> {
+        self.state.lock().unwrap().current.as_ref().map(|s| s.id)
+    }
+
+    // ---------- hotkey events ----------
+
+    pub fn on_lock(&self) {
+        let st = self.state.lock().unwrap();
+        if let Some(s) = &st.current {
+            s.hands_free.store(true, Ordering::SeqCst);
+            self.ui.send(
+                "ov:state",
+                json!({ "state": "recording", "mode": s.mode(), "handsFree": true }),
+            );
+        }
+    }
+
+    pub fn on_mode(&self, mode: &str) {
+        let st = self.state.lock().unwrap();
+        if let Some(s) = &st.current {
+            *s.mode.lock().unwrap() = mode.to_string();
+            self.ui.send("ov:state", json!({ "state": "recording", "mode": mode, "handsFree": s.hands_free.load(Ordering::SeqCst) }));
+        }
+    }
+
+    pub fn on_escape(&self) {
+        if self.is_recording() {
+            self.cancel(false);
+        }
+    }
+
+    // ---------- recording ----------
+
+    pub fn start(&self, mode: &str, hands_free: bool) {
+        let settings = self.settings();
+        if self.is_recording() || settings.paused {
+            if !self.is_recording() {
+                self.native.reset_hotkeys();
+            }
+            return;
+        }
+        let key = self.api_key();
+        if key.is_empty() {
+            self.native.reset_hotkeys();
+            self.ui
+                .flash("error", "Add your Gemini API key to start dictating");
+            self.ui.event(UiEvent::NeedKey);
+            return;
+        }
+        let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let live = (settings.engine != "audio").then(|| {
+            let me = self.me.clone();
+            let preview = settings.live_preview;
+            let vocab: Vec<String> = settings
+                .dictionary
+                .iter()
+                .cloned()
+                .chain(settings.corrections.iter().map(|c| c.to.clone()))
+                .collect();
+            self.ai.live(
+                &key,
+                &settings.live_model,
+                &settings.languages,
+                &vocab,
+                Box::new(move |t| {
+                    if let Some(c) = me.upgrade()
+                        && preview
+                        && c.current_id() == Some(id)
+                    {
+                        c.ui.send("ov:live", json!(t));
+                    }
+                }),
+            )
+        });
+        let s = Arc::new(Session::new(
+            id,
+            mode,
+            self.native.active_app(),
+            None,
+            live,
+            0.0,
+        ));
+        s.hands_free.store(hands_free, Ordering::SeqCst);
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.current.is_some() {
+                return;
+            }
+            st.current = Some(s.clone());
+        }
+        self.ui.show();
+        self.ui.send(
+            "ov:start",
+            json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" }),
+        );
+        let weak = Arc::downgrade(&s);
+        let ui = self.ui.clone();
+        let started = self.native.start_mic(
+            &settings.mic_device_id,
+            Box::new(move |data| {
+                if let Some(s) = weak.upgrade() {
+                    s.on_chunk(data);
+                }
+            }),
+            Box::new(move |rms| ui.send("ov:level", json!(rms))),
+        );
+        match started {
+            Ok(m) => *s.mic.lock().unwrap() = Some(m),
+            Err(message) => return self.on_mic_error(&s, &message),
+        }
+        if mode == "dictate" && settings.stream_typing && s.live.is_some() {
+            self.spawn_streamer(&s);
+        }
+        if settings.mute_audio {
+            // After the start chime has played.
+            let me = self.me.clone();
+            let weak = Arc::downgrade(&s);
+            rt::spawn(async move {
+                sleep(400).await;
+                let (Some(c), Some(s)) = (me.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                if c.current_id() == Some(s.id) && !s.cancelled() {
+                    let n = c.native.clone();
+                    let muted = rt::spawn_blocking(move || n.mute_speakers())
+                        .await
+                        .unwrap_or(false);
+                    s.muted.store(muted, Ordering::SeqCst);
+                    // Stopped while muting: undo at once.
+                    if muted && c.current_id() != Some(s.id) {
+                        c.restore_speakers(&s);
+                    }
+                }
+            });
+        }
+        let me = self.me.clone();
+        let max = Duration::from_secs(settings.max_record_seconds.max(1) as u64);
+        *s.timer.lock().unwrap() = Some(rt::spawn(async move {
+            tokio::time::sleep(max).await;
+            if let Some(c) = me.upgrade()
+                && c.current_id() == Some(id)
+            {
+                c.stop().await;
+            }
+        }));
+        self.notify();
+    }
+
+    /// Unmutes the speakers if this recording muted them.
+    fn restore_speakers(&self, s: &Session) {
+        if s.muted.swap(false, Ordering::SeqCst) {
+            let n = self.native.clone();
+            rt::spawn_blocking(move || n.unmute_speakers());
+        }
+    }
+
+    fn on_mic_error(&self, s: &Arc<Session>, message: &str) {
+        self.restore_speakers(s);
+        s.cancel.cancel();
+        s.close_live();
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.current.as_ref().is_some_and(|c| c.id == s.id) {
+                st.current = None;
+            }
+        }
+        self.native.reset_hotkeys();
+        self.ui.flash("error", message);
+        self.notify();
+    }
+
+    /// Takes the next place in the insertion line. A place is free once every
+    /// earlier place is free and its own session released it (or ended).
+    fn reserve_slot(&self, s: &Session) {
+        let (tx_turn, rx_turn) = oneshot::channel::<()>();
+        let (tx_rel, rx_rel) = oneshot::channel::<()>();
+        let (tx_done, rx_done) = oneshot::channel::<()>();
+        let prev = self.state.lock().unwrap().queue_tail.replace(rx_done);
+        rt::spawn(async move {
+            if let Some(p) = prev {
+                let _ = p.await;
+            }
+            let _ = tx_turn.send(());
+            let _ = rx_rel.await;
+            let _ = tx_done.send(());
+        });
+        *s.turn.lock().unwrap() = Some(rx_turn);
+        *s.release.lock().unwrap() = Some(tx_rel);
+        s.reserved.store(true, Ordering::SeqCst);
+    }
+
+    async fn wait_turn(s: &Session) {
+        let t = s.turn.lock().unwrap().take();
+        if let Some(rx) = t {
+            let _ = rx.await;
+        }
+    }
+
+    fn finish_session(&self, s: &Arc<Session>) {
+        self.restore_speakers(s);
+        s.close_live();
+        s.release();
+        self.state
+            .lock()
+            .unwrap()
+            .processing
+            .retain(|p| p.id != s.id);
+        self.notify();
+    }
+
+    pub async fn stop(&self) {
+        let s = match self.state.lock().unwrap().current.take() {
+            Some(s) => s,
+            None => return,
+        };
+        self.restore_speakers(&s);
+        if let Some(t) = s.timer.lock().unwrap().take() {
+            t.abort();
+        }
+        self.native.reset_hotkeys();
+        self.state.lock().unwrap().processing.push(s.clone());
+        if !s.reserved.load(Ordering::SeqCst) {
+            self.reserve_slot(&s);
+        }
+        self.ui.send("ov:stop", json!({ "id": s.id }));
+        self.ui.send(
+            "ov:state",
+            json!({ "state": "processing", "mode": s.mode() }),
+        );
+        self.notify();
+
+        let mic = s.mic.lock().unwrap().take();
+        if let Some(m) = mic {
+            let h = rt::spawn_blocking(move || m.stop());
+            *s.peak.lock().unwrap() =
+                match tokio::time::timeout(Duration::from_millis(1500), h).await {
+                    Ok(Ok(p)) => p,
+                    _ => 1.0,
+                };
+        }
+        s.audio_done.store(true, Ordering::SeqCst);
+        // A phrase being typed right now finishes first.
+        let streamer = s.streamer.lock().unwrap().take();
+        if let Some(mut h) = streamer
+            && tokio::time::timeout(Duration::from_secs(20), &mut h)
+                .await
+                .is_err()
+        {
+            h.abort();
+        }
+        if !s.cancelled() {
+            let pcm = std::mem::take(&mut *s.chunks.lock().unwrap());
+            if let Err(e) = self.process(&s, &pcm, false).await
+                && !s.cancelled()
+                && e.kind != Kind::Cancelled
+            {
+                self.record_failure(&s, Some(&pcm), &e);
+            }
+        }
+        self.finish_session(&s);
+    }
+
+    /// Saves a failed dictation (with its encrypted recording) and offers a retry.
+    fn record_failure(&self, s: &Session, pcm: Option<&[u8]>, err: &GeminiError) {
+        let message = if err.message.is_empty() {
+            "Something went wrong".to_string()
+        } else {
+            err.message.clone()
+        };
+        if std::env::var_os("VOCALIS_VERBOSE").is_some() {
+            eprintln!(
+                "[vocalis] failed kind={:?} status={} message={}",
+                err.kind, err.status, message
+            );
+        }
+        let entry = HistoryEntry {
+            status: "failed".into(),
+            error: message.clone(),
+            mode: s.mode(),
+            app: friendly_name(s.app.as_ref()),
+            raw: s.live_text.lock().unwrap().clone(),
+            duration_ms: pcm.map(|p| (p.len() / BYTES_PER_MS) as u64).unwrap_or(0),
+            ..Default::default()
+        };
+        let entry = self.store.lock().unwrap().add_history(entry, pcm);
+        self.ui.event(UiEvent::History);
+        if !self.is_recording() {
+            self.ui.hide();
+        }
+        let can_retry = entry.as_ref().is_some_and(|e| e.has_audio) || self.has_last_audio();
+        self.ui.event(UiEvent::Failed {
+            entry,
+            message,
+            partial: false,
+            can_retry,
+        });
+    }
+
+    /// Pastes the last dictation again at the cursor of the app in front (Alt+Shift+Z).
+    pub async fn paste_last_here(&self) {
+        if self.is_recording() {
+            return;
+        }
+        let text = self.state.lock().unwrap().last_text.clone();
+        if text.is_empty() {
+            self.ui.flash("info", "Nothing dictated yet");
+            return;
+        }
+        let settings = self.settings();
+        let n = self.native.clone();
+        let method = if paste_only(n.active_app().as_ref()) {
+            "paste".to_string()
+        } else {
+            settings.insert_method.clone()
+        };
+        let restore = settings.restore_clipboard;
+        let how = rt::spawn_blocking(move || n.insert_text(&text, restore, &method))
+            .await
+            .unwrap_or("failed");
+        if how == "failed" {
+            self.ui.flash("error", "Could not paste here");
+        }
+    }
+
+    pub fn cancel(&self, silent: bool) {
+        let s = {
+            let mut st = self.state.lock().unwrap();
+            match st.current.take() {
+                Some(s) => Some(s),
+                None => st.processing.last().cloned(),
+            }
+        };
+        let Some(s) = s else { return };
+        s.cancel.cancel();
+        self.restore_speakers(&s);
+        if let Some(t) = s.timer.lock().unwrap().take() {
+            t.abort();
+        }
+        s.close_live();
+        // A recording that is cancelled stops the microphone without waiting.
+        let mic = s.mic.lock().unwrap().take();
+        if let Some(m) = mic {
+            rt::spawn_blocking(move || m.stop());
+        }
+        self.native.reset_hotkeys();
+        self.ui.send("ov:cancel", json!({ "id": s.id }));
+        if silent {
+            self.ui.hide();
+        } else {
+            self.ui.flash("info", "Cancelled");
+        }
+        self.notify();
+    }
+
+    // ---------- processing ----------
+
+    async fn process(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        force_audio: bool,
+    ) -> Result<(), GeminiError> {
+        let duration_ms = pcm.len() / BYTES_PER_MS;
+        if duration_ms < MIN_SPEECH_MS {
+            s.close_live();
+            self.show_result("hide", "");
+            return Ok(());
+        }
+        let live_text = match (&s.live, force_audio) {
+            (Some(l), false) => l.finish(Duration::from_millis(2500)).await,
+            _ => String::new(),
+        };
+        *s.live_text.lock().unwrap() = live_text.clone();
+        if s.cancelled() {
+            return Ok(());
+        }
+        if live_text.is_empty() && *s.peak.lock().unwrap() < SILENCE_PEAK {
+            self.show_result("info", "No speech detected");
+            return Ok(());
+        }
+        self.state.lock().unwrap().last_audio = Some(LastAudio {
+            pcm: Arc::new(pcm.to_vec()),
+            mode: s.mode(),
+            app: s.app.clone(),
+        });
+
+        let streamed = !force_audio && {
+            let st = s.stream.lock().unwrap();
+            !st.typed.is_empty() || !st.shown.is_empty()
+        };
+        if streamed {
+            return self.finish_streamed(s, pcm, &live_text).await;
+        }
+        let result = self.transform(s, pcm, &live_text, force_audio).await?;
+        if s.cancelled() {
+            return Ok(());
+        }
+        let text = result.text.trim().to_string();
+        if std::env::var_os("VOCALIS_VERBOSE").is_some() {
+            // Development trace: engine and errors only, never the words.
+            eprintln!(
+                "[vocalis] engine={} language={} warning={:?} live_error={:?}",
+                result.engine,
+                result.language,
+                result.warning,
+                s.live.as_ref().and_then(|l| l.error())
+            );
+        }
+        if text.is_empty() {
+            self.show_result("info", "No speech detected");
+            return Ok(());
+        }
+        let settings = self.settings();
+        let how = self.deliver(s, &text, &settings, None).await;
+        if s.cancelled() {
+            return Ok(());
+        }
+        let words = prompts::count_words(&text);
+        let entry = {
+            let mut store = self.store.lock().unwrap();
+            store.add_stats(words, duration_ms as u64);
+            if result.warning.is_none() && !result.language.is_empty() {
+                store.note_language(&lang::clean_code(&result.language));
+            }
+            store.add_history(
+                HistoryEntry {
+                    status: if result.warning.is_some() {
+                        "partial"
+                    } else {
+                        "ok"
+                    }
+                    .into(),
+                    error: result.warning.clone().unwrap_or_default(),
+                    mode: s.mode(),
+                    app: friendly_name(s.app.as_ref()),
+                    raw: live_text,
+                    text,
+                    words,
+                    duration_ms: duration_ms as u64,
+                    engine: result.engine.into(),
+                    style: Some(result.style.clone()),
+                    ..Default::default()
+                },
+                Some(pcm),
+            )
+        };
+        self.state.lock().unwrap().last_insert = entry.as_ref().map(|e| LastInsert {
+            id: e.id.clone(),
+            pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
+            how: how.unwrap_or("failed"),
+            at: now_ms(),
+        });
+        self.ui.event(UiEvent::History);
+        match result.warning {
+            Some(message) => {
+                self.show_result("hide", "");
+                let can_retry = entry.as_ref().is_some_and(|e| e.has_audio);
+                self.ui.event(UiEvent::Failed {
+                    entry,
+                    message,
+                    partial: true,
+                    can_retry,
+                });
+            }
+            None => self.show_result("done", ""),
+        }
+        Ok(())
+    }
+
+    // ---------- streaming (hands-free) ----------
+
+    fn dictation_opts(
+        &self,
+        s: &Session,
+        settings: &Settings,
+    ) -> (prompts::DictationOpts, Vec<String>) {
+        let usual = if settings.languages.is_empty() {
+            lang::usual_languages(&self.store.lock().unwrap().stats().languages)
+        } else {
+            vec![]
+        };
+        let style = prompts::resolve_style(
+            s.app.as_ref(),
+            &settings.app_styles,
+            &settings.default_style,
+        );
+        let opts = prompts::DictationOpts {
+            style: if settings.cleanup {
+                style
+            } else {
+                "verbatim".into()
+            },
+            output_language: settings.output_language.clone(),
+            dictionary: settings.dictionary.clone(),
+            corrections: settings.corrections.clone(),
+            languages: settings.languages.clone(),
+            usual: usual.clone(),
+            app_name: friendly_name(s.app.as_ref()),
+            from_audio: false,
+            with_hint: false,
+            detail: true,
+        };
+        let expected = if settings.languages.is_empty() {
+            usual
+        } else {
+            settings.languages.clone()
+        };
+        (opts, expected)
+    }
+
+    /// English words the recognizer wrote in Bengali (or another script's)
+    /// letters go back to English letters. Any failure keeps the text.
+    async fn english_in_latin(
+        &self,
+        s: &Session,
+        text: &str,
+        settings: &Settings,
+        expected: &[String],
+    ) -> String {
+        let on = settings.output_language == "as-spoken" && settings.engine == "hybrid";
+        if !on || !may_hold_english_in_native_script(text, expected) {
+            return text.to_string();
+        }
+        let req = AiRequest {
+            system: prompts::ENGLISH_IN_LATIN.to_string(),
+            parts: vec![json!({ "text": prompts::dictation_user_text(text) })],
+            thinking: "minimal",
+            timeout: Duration::from_millis(6000),
+            temperature: 0.0,
+            detail: false,
+        };
+        match self
+            .ask_ai(
+                self.api_key(),
+                settings.text_model.clone(),
+                req,
+                s.cancel.clone(),
+            )
+            .await
+        {
+            Ok(d) if english_rewrite_is_sane(text, &d.text) => {
+                keep_native_digits(text, d.text.trim())
+            }
+            _ => text.to_string(),
+        }
+    }
+
+    /// Cleans one finished phrase. Errors other than cancel give the raw phrase back.
+    async fn clean_phrase(
+        &self,
+        s: &Session,
+        raw: &str,
+        settings: &Settings,
+    ) -> Result<Detail, GeminiError> {
+        let needs_ai = settings.engine == "hybrid"
+            && (settings.cleanup || settings.output_language != "as-spoken");
+        if !needs_ai {
+            return Ok(Detail {
+                text: raw.to_string(),
+                ..Default::default()
+            });
+        }
+        let (opts, expected) = self.dictation_opts(s, settings);
+        let raw = &self.english_in_latin(s, raw, settings, &expected).await;
+        let req = AiRequest {
+            system: prompts::dictation_system(&opts),
+            parts: vec![json!({ "text": prompts::dictation_user_text(raw) })],
+            thinking: "minimal",
+            timeout: Duration::from_millis(12000),
+            temperature: 0.1,
+            detail: true,
+        };
+        match self
+            .ask_ai(
+                self.api_key(),
+                settings.text_model.clone(),
+                req,
+                s.cancel.clone(),
+            )
+            .await
+        {
+            Err(e) if e.kind != Kind::Cancelled && !s.cancelled() => Ok(Detail {
+                text: raw.to_string(),
+                ..Default::default()
+            }),
+            r => r,
+        }
+    }
+
+    /// Typing at the cursor is only safe while the app the dictation started
+    /// in is still in front (Backspace must hit our own words).
+    fn same_window(&self, s: &Session) -> bool {
+        match (&s.app, self.native.active_app()) {
+            (Some(a), Some(b)) => a.pid == b.pid,
+            (None, _) => true,
+            _ => false,
+        }
+    }
+
+    /// Changes the words typed after the committed text from `old` to `new`:
+    /// erases only what differs and types the rest. Blocking.
+    async fn rewrite(&self, s: &Session, old: &str, new: &str) -> bool {
+        let same = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let erase = old.chars().count() - same;
+        let add: String = new.chars().skip(same).collect();
+        let n = self.native.clone();
+        let paste = paste_only(s.app.as_ref());
+        rt::spawn_blocking(move || {
+            (erase == 0 || n.erase(erase)) && (add.is_empty() || n.type_live(&add, paste))
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// While a hands-free dictation runs, words are typed as the recognizer
+    /// hears them (a word is typed once it held still for one look and is not
+    /// the last, possibly unfinished, word). When a phrase ends at a pause it
+    /// is cleaned up and its typed words are corrected in place.
+    fn spawn_streamer(&self, s: &Arc<Session>) {
+        let me = self.me.clone();
+        let weak = Arc::downgrade(s);
+        let h = rt::spawn(async move {
+            let t0 = Instant::now();
+            let mut last_shape = String::new();
+            loop {
+                sleep(150).await;
+                let (Some(c), Some(s)) = (me.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                if s.cancelled() || c.current_id() != Some(s.id) {
+                    return;
+                }
+                let Some(live) = s.live.as_ref() else { return };
+                {
+                    let st = s.stream.lock().unwrap();
+                    if !s.hands_free.load(Ordering::SeqCst) || st.paused || st.frozen {
+                        continue;
+                    }
+                }
+                if c.native.holding_keys() {
+                    continue;
+                }
+                let (n, texts) = live.settled();
+                let (segs, shown, prev) = {
+                    let st = s.stream.lock().unwrap();
+                    (st.segs, st.shown.clone(), st.prev.clone())
+                };
+                if std::env::var_os("VOCALIS_VERBOSE").is_some() {
+                    let shape = live.shape();
+                    if last_shape != shape {
+                        eprintln!(
+                            "[vocalis] stream {:.1}s segments={shape} committed={segs} shown_words={}",
+                            t0.elapsed().as_secs_f32(),
+                            shown.len()
+                        );
+                        last_shape = shape;
+                    }
+                }
+                let settings = c.settings();
+                let (_, expected) = c.dictation_opts(&s, &settings);
+                let settled_raw = texts
+                    .get(segs..n)
+                    .map(|t| {
+                        t.iter()
+                            .filter(|x| !x.is_empty())
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+                let open = live.text_from(n);
+                let mut open_words: Vec<String> =
+                    open.split_whitespace().map(String::from).collect();
+                open_words.pop();
+                let words: Vec<String> = settled_raw
+                    .split_whitespace()
+                    .map(String::from)
+                    .chain(open_words)
+                    .collect();
+
+                if !c.same_window(&s) {
+                    s.stream.lock().unwrap().frozen = true;
+                    continue;
+                }
+                if !s.reserved.load(Ordering::SeqCst) {
+                    c.reserve_slot(&s);
+                }
+                Self::wait_turn(&s).await;
+                if s.cancelled() {
+                    return;
+                }
+                let screen = |w: &[String]| w.iter().map(|x| format!("{x} ")).collect::<String>();
+
+                // Wrong script for the speaker: take the words back, finish from the recording.
+                let check = if n > segs {
+                    settled_raw.clone()
+                } else {
+                    words.join(" ")
+                };
+                if settings.engine == "hybrid"
+                    && !check.is_empty()
+                    && lang::needs_audio_check(&check, &expected)
+                {
+                    c.rewrite(&s, &screen(&shown), "").await;
+                    let mut st = s.stream.lock().unwrap();
+                    st.shown.clear();
+                    st.paused = true;
+                    continue;
+                }
+
+                if n > segs && !settled_raw.is_empty() {
+                    // A phrase ended: clean it up and correct its words in place.
+                    let d = match c.clean_phrase(&s, &settled_raw, &settings).await {
+                        Ok(d) => d,
+                        Err(_) => return,
+                    };
+                    if s.cancelled() {
+                        return;
+                    }
+                    if d.wrong_language {
+                        c.rewrite(&s, &screen(&shown), "").await;
+                        let mut st = s.stream.lock().unwrap();
+                        st.shown.clear();
+                        st.paused = true;
+                        continue;
+                    }
+                    let clean = prompts::apply_snippets(
+                        &memory::apply_corrections(d.text.trim(), &settings.corrections),
+                        &settings.snippets,
+                    );
+                    let settled_count = settled_raw.split_whitespace().count();
+                    let extra: Vec<String> = shown
+                        .get(settled_count..)
+                        .map(|x| x.to_vec())
+                        .unwrap_or_default();
+                    let target = if clean.is_empty() {
+                        screen(&extra)
+                    } else {
+                        format!("{clean} {}", screen(&extra))
+                    };
+                    if !c.same_window(&s) {
+                        s.stream.lock().unwrap().frozen = true;
+                        continue;
+                    }
+                    let ok = c.rewrite(&s, &screen(&shown), &target).await;
+                    let mut st = s.stream.lock().unwrap();
+                    if !ok {
+                        st.frozen = true;
+                        continue;
+                    }
+                    st.segs = n;
+                    if !clean.is_empty() {
+                        st.typed.push(clean);
+                    }
+                    st.prev = extra.clone();
+                    st.shown = extra;
+                    continue;
+                }
+                if n > segs {
+                    s.stream.lock().unwrap().segs = n;
+                    continue;
+                }
+
+                // Words that held still since the last look.
+                let stable = words
+                    .iter()
+                    .zip(prev.iter())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                s.stream.lock().unwrap().prev = words.clone();
+                let want = &words[..stable];
+                if want.len() <= shown.len() && shown.starts_with(want) {
+                    continue; // nothing new (a word is never taken back just for being unstable)
+                }
+                let ok = c.rewrite(&s, &screen(&shown), &screen(want)).await;
+                let mut st = s.stream.lock().unwrap();
+                if ok {
+                    st.shown = want.to_vec();
+                } else {
+                    st.frozen = true;
+                }
+            }
+        });
+        *s.streamer.lock().unwrap() = Some(h);
+    }
+
+    /// End of a streamed dictation: the words typed for the unfinished phrase
+    /// are replaced by its cleaned text, and the dictation is saved.
+    async fn finish_streamed(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        live_text: &str,
+    ) -> Result<(), GeminiError> {
+        let settings = self.settings();
+        let (typed, segs, shown, paused, frozen) = {
+            let st = s.stream.lock().unwrap();
+            (
+                st.typed.clone(),
+                st.segs,
+                st.shown.clone(),
+                st.paused,
+                st.frozen,
+            )
+        };
+        let rest_raw = s
+            .live
+            .as_ref()
+            .map(|l| l.text_from(segs))
+            .unwrap_or_default();
+        let live_broken = s.live.as_ref().is_some_and(|l| l.error().is_some());
+        let mut warning = None;
+        let mut engine = "stream";
+        let screen: String = shown.iter().map(|x| format!("{x} ")).collect();
+        let rest = if frozen {
+            // The screen may have changed: type only the words not shown yet, as heard.
+            rest_raw
+                .split_whitespace()
+                .skip(shown.len())
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else if rest_raw.is_empty() && !paused && !live_broken {
+            String::new()
+        } else if paused || live_broken {
+            // Take the rest from the recording; the typed part must not repeat.
+            engine = "stream+audio";
+            let (opts, _) = self.dictation_opts(s, &settings);
+            let o = prompts::DictationOpts {
+                from_audio: true,
+                with_hint: !rest_raw.is_empty(),
+                ..opts
+            };
+            let mut parts = vec![wav_part(pcm)];
+            if !rest_raw.is_empty() {
+                parts.push(json!({ "text": prompts::dictation_user_text(&rest_raw) }));
+            }
+            parts.push(json!({ "text": format!("{AUDIO_INSTRUCTION}\nThis text was already typed from the start of the recording; write ONLY what was said after it, without repeating any of it:\n{}", prompts::fence(&typed.join(" "))) }));
+            let req = AiRequest {
+                system: prompts::dictation_system(&o),
+                parts,
+                thinking: "minimal",
+                timeout: Duration::from_millis(30000),
+                temperature: 0.1,
+                detail: true,
+            };
+            match self
+                .ask_ai(
+                    self.api_key(),
+                    settings.text_model.clone(),
+                    req,
+                    s.cancel.clone(),
+                )
+                .await
+            {
+                Ok(d) => d.text,
+                Err(e) if e.kind == Kind::Cancelled || s.cancelled() => return Ok(()),
+                Err(e) => {
+                    warning = Some(format!(
+                        "{}. Inserted the raw transcript for the end",
+                        e.message
+                    ));
+                    rest_raw.clone()
+                }
+            }
+        } else {
+            self.clean_phrase(s, &rest_raw, &settings).await?.text
+        };
+        if s.cancelled() {
+            return Ok(());
+        }
+        let rest = if frozen {
+            rest
+        } else {
+            prompts::apply_snippets(
+                &memory::apply_corrections(rest.trim(), &settings.corrections),
+                &settings.snippets,
+            )
+        };
+        let how = if frozen || screen.is_empty() {
+            if rest.is_empty() {
+                s.release();
+                Some("typed")
+            } else {
+                self.deliver(s, &rest, &settings, None).await
+            }
+        } else {
+            // Correct the words already typed into the final text.
+            Self::wait_turn(s).await;
+            let target = if rest.is_empty() {
+                String::new()
+            } else if settings.trailing_space {
+                format!("{rest} ")
+            } else {
+                rest.clone()
+            };
+            let ok = self.same_window(s) && self.rewrite(s, &screen, &target).await;
+            s.release();
+            Some(if ok { "typed" } else { "failed" })
+        };
+        if s.cancelled() {
+            return Ok(());
+        }
+        let text = typed
+            .iter()
+            .map(String::as_str)
+            .chain((!rest.is_empty()).then_some(rest.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.state.lock().unwrap().last_text = text.clone();
+        let words = prompts::count_words(&text);
+        let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;
+        let entry = {
+            let mut store = self.store.lock().unwrap();
+            store.add_stats(words, duration_ms);
+            store.add_history(
+                HistoryEntry {
+                    status: if warning.is_some() { "partial" } else { "ok" }.into(),
+                    error: warning.clone().unwrap_or_default(),
+                    mode: s.mode(),
+                    app: friendly_name(s.app.as_ref()),
+                    raw: live_text.to_string(),
+                    text,
+                    words,
+                    duration_ms,
+                    engine: engine.into(),
+                    style: Some(prompts::resolve_style(
+                        s.app.as_ref(),
+                        &settings.app_styles,
+                        &settings.default_style,
+                    )),
+                    ..Default::default()
+                },
+                Some(pcm),
+            )
+        };
+        self.state.lock().unwrap().last_insert = entry.as_ref().map(|e| LastInsert {
+            id: e.id.clone(),
+            pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
+            how: how.unwrap_or("failed"),
+            at: now_ms(),
+        });
+        self.ui.event(UiEvent::History);
+        match warning {
+            Some(message) => {
+                self.show_result("hide", "");
+                let can_retry = entry.as_ref().is_some_and(|e| e.has_audio);
+                self.ui.event(UiEvent::Failed {
+                    entry,
+                    message,
+                    partial: true,
+                    can_retry,
+                });
+            }
+            None => self.show_result("done", ""),
+        }
+        Ok(())
+    }
+
+    /// Speech -> final text (no side effects besides reading the selection in command mode).
+    async fn transform(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        live_text: &str,
+        force_audio: bool,
+    ) -> Result<Outcome, GeminiError> {
+        let settings = self.settings();
+        let app_name = friendly_name(s.app.as_ref());
+        if s.mode() == "command" {
+            // Read the selection only when every earlier dictation has been
+            // typed, so our Ctrl+C can never interleave with their typing.
+            Self::wait_turn(s).await;
+            let terminal = s
+                .app
+                .as_ref()
+                .is_some_and(|a| TERMINALS.contains(&a.process.as_str()));
+            let selection = if terminal {
+                String::new()
+            } else {
+                let n = self.native.clone();
+                rt::spawn_blocking(move || n.capture_selection())
+                    .await
+                    .unwrap_or_default()
+            };
+            if s.cancelled() {
+                return Ok(Outcome {
+                    text: String::new(),
+                    language: String::new(),
+                    engine: "",
+                    warning: None,
+                    style: "command".into(),
+                });
+            }
+            let (text, engine) = self
+                .run_command(s, pcm, live_text, &selection, &settings, &app_name)
+                .await?;
+            return Ok(Outcome {
+                text,
+                language: String::new(),
+                engine,
+                warning: None,
+                style: "command".into(),
+            });
+        }
+        let style = prompts::resolve_style(
+            s.app.as_ref(),
+            &settings.app_styles,
+            &settings.default_style,
+        );
+        let mut r = self
+            .run_dictation(s, pcm, live_text, &settings, &style, &app_name, force_audio)
+            .await?;
+        r.text = prompts::apply_snippets(
+            &memory::apply_corrections(&r.text, &settings.corrections),
+            &settings.snippets,
+        );
+        r.style = style;
+        Ok(r)
+    }
+
+    /// Speech -> clean text. Hybrid (default):
+    ///  1. If the live transcript is in a script that does not fit the
+    ///     speaker's languages, Gemini listens to the recording (transcript as a hint).
+    ///  2. Otherwise the transcript is cleaned up; the model also says which
+    ///     language was spoken and whether the transcript looks like the wrong
+    ///     language. If it does, Gemini listens to the recording.
+    ///  3. If the live stream broke during recording, its transcript may be
+    ///     missing the end, so the recording is used.
+    ///
+    /// Any AI failure falls back to the raw transcript, marked for retry.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_dictation(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        live_text: &str,
+        settings: &Settings,
+        style: &str,
+        app_name: &str,
+        force_audio: bool,
+    ) -> Result<Outcome, GeminiError> {
+        let key = self.api_key();
+        let usual = if settings.languages.is_empty() {
+            lang::usual_languages(&self.store.lock().unwrap().stats().languages)
+        } else {
+            vec![]
+        };
+        let opts = prompts::DictationOpts {
+            style: if settings.cleanup {
+                style.to_string()
+            } else {
+                "verbatim".into()
+            },
+            output_language: settings.output_language.clone(),
+            dictionary: settings.dictionary.clone(),
+            corrections: settings.corrections.clone(),
+            languages: settings.languages.clone(),
+            usual: usual.clone(),
+            app_name: app_name.to_string(),
+            from_audio: false,
+            with_hint: false,
+            detail: true,
+        };
+        let ask = |o: prompts::DictationOpts, parts: Vec<Value>, timeout_ms: u64| {
+            let req = AiRequest {
+                system: prompts::dictation_system(&o),
+                parts,
+                thinking: "minimal",
+                timeout: Duration::from_millis(timeout_ms),
+                temperature: 0.1,
+                detail: true,
+            };
+            self.ask_ai(
+                key.clone(),
+                settings.text_model.clone(),
+                req,
+                s.cancel.clone(),
+            )
+        };
+        let listen = |hint: &str, timeout_ms: u64| {
+            let o = prompts::DictationOpts {
+                from_audio: true,
+                with_hint: !hint.is_empty(),
+                ..opts.clone()
+            };
+            let parts = if hint.is_empty() {
+                vec![wav_part(pcm), json!({ "text": AUDIO_INSTRUCTION })]
+            } else {
+                vec![
+                    wav_part(pcm),
+                    json!({ "text": prompts::dictation_user_text(hint) }),
+                    json!({ "text": AUDIO_INSTRUCTION }),
+                ]
+            };
+            ask(o, parts, timeout_ms)
+        };
+        let mixed = std::sync::OnceLock::<String>::new();
+        let cleanup = || {
+            ask(
+                opts.clone(),
+                vec![
+                    json!({ "text": prompts::dictation_user_text(mixed.get().map(String::as_str).unwrap_or(live_text)) }),
+                ],
+                15000,
+            )
+        };
+        let out = |d: Detail, engine: &'static str| Outcome {
+            text: d.text,
+            language: d.language,
+            engine,
+            warning: None,
+            style: String::new(),
+        };
+        let raw_with_warning = |e: &GeminiError| Outcome {
+            text: live_text.to_string(),
+            language: String::new(),
+            engine: "live",
+            warning: Some(format!("{}. Inserted the raw transcript", e.message)),
+            style: String::new(),
+        };
+        let rethrow = |e: GeminiError| -> Result<GeminiError, GeminiError> {
+            if e.kind == Kind::Cancelled || s.cancelled() {
+                Err(e)
+            } else {
+                Ok(e)
+            }
+        };
+
+        let needs_ai = settings.cleanup || settings.output_language != "as-spoken";
+        let live_broken = s.live.as_ref().is_some_and(|l| l.error().is_some());
+
+        if !force_audio
+            && !live_text.is_empty()
+            && !live_broken
+            && (settings.engine == "live-raw" || !needs_ai)
+        {
+            return Ok(Outcome {
+                text: live_text.to_string(),
+                language: String::new(),
+                engine: "live",
+                warning: None,
+                style: String::new(),
+            });
+        }
+        if !force_audio && !live_text.is_empty() && !live_broken && settings.engine == "hybrid" {
+            // Without a chosen list, the languages learned from past dictations
+            // stand in, so a Bengali speaker is not rechecked every time.
+            let expected = if settings.languages.is_empty() {
+                &usual
+            } else {
+                &settings.languages
+            };
+            if !lang::needs_audio_check(live_text, expected) {
+                let _ = mixed.set(
+                    self.english_in_latin(s, live_text, settings, expected)
+                        .await,
+                );
+            }
+            if lang::needs_audio_check(live_text, expected) {
+                match listen(live_text, 20000).await {
+                    Ok(d) => return Ok(out(d, "audio-check")),
+                    Err(e) => {
+                        rethrow(e)?;
+                    }
+                }
+                return match cleanup().await {
+                    Ok(d) => Ok(out(d, "hybrid")),
+                    Err(e) => Ok(raw_with_warning(&rethrow(e)?)),
+                };
+            }
+            let r = match cleanup().await {
+                Ok(d) => d,
+                Err(e) => return Ok(raw_with_warning(&rethrow(e)?)),
+            };
+            if !r.wrong_language {
+                return Ok(out(r, "hybrid"));
+            }
+            return match listen(live_text, 20000).await {
+                Ok(d) => Ok(out(d, "audio-check")),
+                Err(e) => {
+                    rethrow(e)?;
+                    Ok(out(r, "hybrid"))
+                }
+            };
+        }
+        // Audio path: engine "audio", a retry, an empty transcript, or a live
+        // stream that broke part way.
+        match listen(if live_broken { live_text } else { "" }, 45000).await {
+            Ok(d) => Ok(out(d, "audio")),
+            Err(e) => {
+                let mut e = rethrow(e)?;
+                if !live_text.is_empty() {
+                    return Ok(raw_with_warning(&e));
+                }
+                if let Some(le) = s.live.as_ref().and_then(|l| l.error()) {
+                    e.message = format!("{} (live: {le})", e.message);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    async fn run_command(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        live_text: &str,
+        selection: &str,
+        settings: &Settings,
+        app_name: &str,
+    ) -> Result<(String, &'static str), GeminiError> {
+        let from_audio = live_text.is_empty();
+        let parts = if from_audio {
+            vec![
+                wav_part(pcm),
+                json!({ "text": prompts::command_user_text(None, selection) }),
+            ]
+        } else {
+            vec![json!({ "text": prompts::command_user_text(Some(live_text), selection) })]
+        };
+        let req = AiRequest {
+            system: prompts::command_system(app_name, &settings.dictionary, from_audio),
+            parts,
+            thinking: "low",
+            timeout: Duration::from_millis(45000),
+            temperature: 0.4,
+            detail: false,
+        };
+        let d = self
+            .ask_ai(
+                self.api_key(),
+                settings.text_model.clone(),
+                req,
+                s.cancel.clone(),
+            )
+            .await?;
+        Ok((d.text, if from_audio { "audio" } else { "hybrid" }))
+    }
+
+    /// Types at the cursor once every earlier dictation has been typed.
+    /// `undo_first` runs at the last moment; if it returns true, Ctrl+Z is
+    /// sent first (inside the same turn, so it can only undo our own last paste).
+    async fn deliver(
+        &self,
+        s: &Arc<Session>,
+        text: &str,
+        settings: &Settings,
+        undo_first: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    ) -> Option<&'static str> {
+        let insert = if s.mode() == "dictate" && settings.trailing_space && !text.contains('\n') {
+            format!("{text} ")
+        } else {
+            text.to_string()
+        };
+        if !s.reserved.load(Ordering::SeqCst) {
+            self.reserve_slot(s);
+        }
+        Self::wait_turn(s).await;
+        // Never type while the person holds keys (for example the shortcut of
+        // their next dictation): injected text would combine with them.
+        let t0 = Instant::now();
+        while self.native.holding_keys() && !s.cancelled() && t0.elapsed() < Duration::from_secs(30)
+        {
+            sleep(40).await;
+        }
+        if s.cancelled() {
+            s.release();
+            return None;
+        }
+        if let Some(f) = &s.focus_first
+            && self.native.focus_app(f)
+        {
+            sleep(150).await;
+        }
+        if let Some(u) = undo_first
+            && u()
+        {
+            self.native.undo();
+            sleep(80).await;
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            st.last_text = text.to_string();
+            st.last_target = s.focus_first.clone().or_else(|| s.app.clone());
+        }
+        let n = self.native.clone();
+        let target = s.focus_first.as_ref().or(s.app.as_ref());
+        let method = if paste_only(target) {
+            "paste".to_string()
+        } else {
+            settings.insert_method.clone()
+        };
+        let restore = settings.restore_clipboard;
+        let how = rt::spawn_blocking(move || n.insert_text(&insert, restore, &method))
+            .await
+            .unwrap_or("failed");
+        s.release();
+        Some(how)
+    }
+
+    fn show_result(&self, kind: &str, message: &str) {
+        // Never cover a newer recording with the result of an older one.
+        if self.is_recording() {
+            return;
+        }
+        if kind == "hide" {
+            self.ui.hide();
+        } else {
+            self.ui.flash(kind, message);
+        }
+    }
+
+    // ---------- tray actions ----------
+
+    pub async fn toggle_hands_free(&self) {
+        if self.is_recording() {
+            self.stop().await;
+        } else {
+            self.start("dictate", true);
+        }
+    }
+
+    pub async fn retry_last(&self) {
+        let la = self.state.lock().unwrap().last_audio.clone();
+        let Some(la) = la else { return };
+        if self.busy() {
+            return;
+        }
+        let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let s = Arc::new(Session::new(
+            id,
+            &la.mode,
+            la.app.clone(),
+            la.app.clone(),
+            None,
+            1.0,
+        ));
+        self.state.lock().unwrap().processing.push(s.clone());
+        self.reserve_slot(&s);
+        self.ui.show();
+        self.ui.send(
+            "ov:state",
+            json!({ "state": "processing", "mode": la.mode }),
+        );
+        self.notify();
+        if let Err(e) = self.process(&s, &la.pcm, true).await
+            && e.kind != Kind::Cancelled
+        {
+            self.record_failure(&s, Some(&la.pcm), &e);
+        }
+        self.finish_session(&s);
+    }
+
+    /// Re-runs a saved recording through the audio pipeline and types the
+    /// result at the cursor of the focused app. If the raw transcript of this
+    /// same dictation was the last thing inserted and that app still has
+    /// focus, it is undone first so the cleaned text replaces it.
+    pub async fn retry_entry(&self, id: &str) -> Value {
+        let (entry, pcm) = {
+            let store = self.store.lock().unwrap();
+            let Some(e) = store.get_history(id).cloned() else {
+                return json!({ "ok": false, "error": "This dictation no longer exists" });
+            };
+            let pcm = if e.has_audio {
+                store.load_audio(id)
+            } else {
+                None
+            };
+            (e, pcm)
+        };
+        let Some(pcm) = pcm else {
+            return json!({ "ok": false, "error": "The recording for this dictation was not kept" });
+        };
+        let target = self.native.active_app();
+        let sid = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let mode = if entry.mode.is_empty() {
+            "dictate".to_string()
+        } else {
+            entry.mode.clone()
+        };
+        let s = Arc::new(Session::new(sid, &mode, target.clone(), None, None, 1.0));
+        self.state.lock().unwrap().processing.push(s.clone());
+        self.reserve_slot(&s);
+        if !self.is_recording() {
+            self.ui.show();
+            self.ui
+                .send("ov:state", json!({ "state": "processing", "mode": mode }));
+        }
+        self.notify();
+        let result = async {
+            let r = self.transform(&s, &pcm, "", true).await?;
+            let text = r.text.trim().to_string();
+            if text.is_empty() {
+                return Err(GeminiError::new(
+                    "No speech detected in the recording",
+                    Kind::Empty,
+                ));
+            }
+            let settings = self.settings();
+            let replaced = AtomicBool::new(false);
+            let now_pid = Mutex::new(None::<u32>);
+            // Replace the raw transcript only if it was our last paste, the same
+            // app still has focus and the person has not typed since.
+            let check = || {
+                let now = self.native.active_app();
+                *now_pid.lock().unwrap() = now.as_ref().map(|a| a.pid);
+                let li = self.state.lock().unwrap().last_insert.clone();
+                let ok = entry.status == "partial"
+                    && li.as_ref().is_some_and(|li| {
+                        li.id == id
+                            && li.how == "pasted"
+                            && now.as_ref().is_some_and(|n| {
+                                n.pid == li.pid && Some(n.pid) == target.as_ref().map(|t| t.pid)
+                            })
+                            && self.native.last_user_key_at() <= li.at
+                    });
+                replaced.store(ok, Ordering::SeqCst);
+                ok
+            };
+            let how = self.deliver(&s, &text, &settings, Some(&check)).await;
+            let pid = now_pid
+                .lock()
+                .unwrap()
+                .or(target.as_ref().map(|t| t.pid))
+                .unwrap_or(0);
+            self.state.lock().unwrap().last_insert = Some(LastInsert {
+                id: id.to_string(),
+                pid,
+                how: how.unwrap_or("failed"),
+                at: now_ms(),
+            });
+            let words = prompts::count_words(&text);
+            {
+                let mut store = self.store.lock().unwrap();
+                if entry.status == "failed" {
+                    store.add_stats(words, entry.duration_ms);
+                }
+                let (t2, engine) = (text.clone(), r.engine.to_string());
+                store.update_history(id, move |h| {
+                    h.status = "ok".into();
+                    h.error.clear();
+                    h.text = t2;
+                    h.words = words;
+                    h.engine = engine;
+                    h.retried_at = Some(now_ms());
+                });
+            }
+            self.ui.event(UiEvent::History);
+            self.show_result("done", "");
+            Ok(json!({ "ok": true, "text": text, "replaced": replaced.load(Ordering::SeqCst) }))
+        }
+        .await;
+        let out = match result {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = if e.message.is_empty() {
+                    "Retry failed".to_string()
+                } else {
+                    e.message
+                };
+                let m2 = msg.clone();
+                self.store
+                    .lock()
+                    .unwrap()
+                    .update_history(id, move |h| h.error = m2);
+                self.ui.event(UiEvent::History);
+                if !self.is_recording() {
+                    self.ui.hide();
+                }
+                json!({ "ok": false, "error": msg })
+            }
+        };
+        self.finish_session(&s);
+        out
+    }
+
+    pub async fn paste_last(&self) {
+        let (text, target) = {
+            let st = self.state.lock().unwrap();
+            (st.last_text.clone(), st.last_target.clone())
+        };
+        if text.is_empty() {
+            return;
+        }
+        let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let s = Arc::new(Session::new(id, "paste", None, target, None, 1.0));
+        let settings = self.settings();
+        self.deliver(&s, &text, &settings, None).await;
+    }
+
+    /// Runs `f` on the runtime with a strong reference (for callers that only hold &self).
+    pub fn spawn<F, Fut>(&self, f: F)
+    where
+        F: FnOnce(Arc<Controller>) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let me = self.arc();
+        rt::spawn(async move { f(me).await });
+    }
+}
+
+#[cfg(test)]
+#[path = "controller_tests.rs"]
+mod tests;

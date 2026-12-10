@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vocalis overlay</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="overlay.css" />
+  </head>
+  <body>
+    <div class="stage" id="stage" data-state="hidden">
+      <p class="live" id="live" aria-live="polite"></p>
+      <div class="pill" id="pill" role="status">
+        <button class="pill-btn" type="button" data-action="cancel" title="Cancel (Esc)" aria-label="Cancel"></button>
+        <span class="tally" id="tally"></span>
+        <canvas class="wave" id="wave" width="248" height="56"></canvas>
+        <span class="tag" id="tag"></span>
+        <span class="msg" id="msg"></span>
+        <button class="pill-btn" type="button" data-action="restart" title="Start over" aria-label="Start over"></button>
+        <button class="pill-btn done" type="button" data-action="done" title="Done, type it" aria-label="Done"></button>
+      </div>
+    </div>
+    <script src="../shared/bridge.js"></script>
+    <script src="../shared/icons.js"></script>
+    <script src="overlay.js"></script>
+  </body>
+</html>

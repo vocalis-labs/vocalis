@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vocalis</title>
+    <link rel="stylesheet" href="../shared/base.css" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="side">
+        <div class="brand">
+          <svg class="logo" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="7.5" fill="currentColor" />
+            <rect x="9.4" y="13" width="3.2" height="8" rx="1.6" class="logo-bar" />
+            <rect x="14.4" y="8" width="3.2" height="16" rx="1.6" class="logo-bar" />
+            <rect x="19.4" y="12" width="3.2" height="11" rx="1.6" class="logo-bar" />
+            <circle cx="24.5" cy="7.5" r="2" class="logo-dot" />
+          </svg>
+          <span>Vocalis</span>
+        </div>
+        <nav id="nav" aria-label="Sections"></nav>
+        <div class="side-foot">
+          <div class="status" id="status"><span class="dot"></span><span class="status-text"></span></div>
+          <button class="ghost small" id="pause" type="button"></button>
+        </div>
+      </aside>
+      <main class="main">
+        <div class="topbar"></div>
+        <div class="scroll" id="scroll">
+          <div class="view" id="view"></div>
+        </div>
+      </main>
+    </div>
+    <div class="note" id="note" role="status" aria-live="polite"></div>
+    <script src="../shared/bridge.js"></script>
+    <script src="../shared/icons.js"></script>
+    <script src="../shared/languages.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,2383 @@
+//! Persistent storage (port of src/main/store.js).
+//!
+//! Settings and stats are plain JSON. The API key, the personal settings
+//! (dictionary, snippets, corrections) and the dictation history are
+//! encrypted at rest with Windows DPAPI; recordings are AES-256-GCM with a
+//! random data key that lives in the encrypted secrets file. Nothing
+//! sensitive is ever logged.
+//!
+//! All file writes and deletes go through one background writer thread, so
+//! the app mutex around [`Store`] is held only briefly, writes to one file
+//! land in call order and a delete queued after a write wins.
+//!
+//! Files in the data folder:
+//! - `settings.json`  public settings, pretty JSON
+//! - `stats.json`     usage counters, JSON
+//! - `secrets.bin`    `{"apiKey","apiKeys","dataKey"}` encrypted (format below)
+//! - `private.bin`    `{"dictionary","snippets","corrections"}` encrypted
+//! - `history.bin`    JSON array of history entries, encrypted
+//! - `audio/<id>.vca` recording: iv(12) | tag(16) | AES-256-GCM ciphertext
+//! - `legacy-migrated` empty marker: the Electron data was already imported
+//!
+//! Encrypted file = `"VCL" 0x01` | DPAPI blob (user scope, UI forbidden,
+//! app-specific entropy) of the UTF-8 JSON.
+
+use crate::dpapi;
+use crate::types::*;
+
+use aes_gcm::Aes256Gcm;
+use aes_gcm::aead::{AeadInOut, KeyInit, Nonce, Tag};
+use base64::Engine as _;
+use rand::RngCore;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+
+pub const ENGINES: &[&str] = &["hybrid", "audio", "live-raw"];
+pub const OUTPUT_LANGUAGES: &[&str] = &["as-spoken", "en", "bn", "banglish"];
+pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "verbatim"];
+pub const KEEP_AUDIO: &[&str] = &["all", "failed", "off"];
+pub const INSERT_METHODS: &[&str] = &["type", "paste"];
+pub const MAX_HISTORY: usize = 5000;
+
+const SETTINGS_FILE: &str = "settings.json";
+const STATS_FILE: &str = "stats.json";
+const SECRETS_FILE: &str = "secrets.bin";
+const PRIVATE_FILE: &str = "private.bin";
+const HISTORY_FILE: &str = "history.bin";
+const AUDIO_DIR: &str = "audio";
+const MIGRATED_MARKER: &str = "legacy-migrated";
+
+/// Header of every DPAPI-protected file: "VCL" + format version 1.
+const MAGIC: &[u8; 4] = b"VCL\x01";
+/// Extra DPAPI secret so other programs running as the same user cannot
+/// decrypt our files with a plain CryptUnprotectData call.
+const ENTROPY: &[u8] = b"app.vocalis.desktop/store/v1";
+
+/// Settings that hold personal data live in the encrypted file, not settings.json.
+/// Most Gemini keys kept for rotation.
+pub const MAX_KEYS: usize = 10;
+const PRIVATE_KEYS: [&str; 3] = ["dictionary", "snippets", "corrections"];
+
+const DAY_MS: i64 = 86_400_000;
+
+// ---------- defaults ----------
+
+pub fn defaults() -> Settings {
+    let combo = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    let rule = |m: &str, f: &str, s: &str| AppStyleRule {
+        match_: m.into(),
+        field: f.into(),
+        style: s.into(),
+    };
+    Settings {
+        hotkeys: HotkeyCombos {
+            dictate: combo(&["Ctrl", "Meta"]),
+            hands_free: combo(&["Ctrl", "Meta", "Space"]),
+            command: combo(&["Ctrl", "Meta", "Alt"]),
+        },
+        engine: "hybrid".into(),
+        live_model: "gemini-3.5-transcribe-live".into(),
+        text_model: "gemini-3.5-flash-lite".into(),
+        languages: vec![],
+        output_language: "as-spoken".into(),
+        cleanup: true,
+        default_style: "auto".into(),
+        app_styles: vec![
+            rule("outlook.exe", "process", "formal"),
+            rule("olk.exe", "process", "formal"),
+            rule("thunderbird.exe", "process", "formal"),
+            rule("winword.exe", "process", "formal"),
+            rule("Gmail", "title", "formal"),
+            rule("slack.exe", "process", "casual"),
+            rule("discord.exe", "process", "casual"),
+            rule("whatsapp", "process", "casual"),
+            rule("telegram.exe", "process", "casual"),
+            rule("ms-teams.exe", "process", "casual"),
+            rule("Messenger", "title", "casual"),
+            rule("code.exe", "process", "code"),
+            rule("cursor.exe", "process", "code"),
+            rule("windowsterminal.exe", "process", "code"),
+            rule("idea64.exe", "process", "code"),
+            rule("pycharm64.exe", "process", "code"),
+        ],
+        dictionary: vec![],
+        snippets: vec![],
+        corrections: vec![],
+        learn_from_edits: true,
+        history_enabled: true,
+        history_retention_days: 30,
+        keep_audio: "all".into(),
+        audio_retention_days: 7,
+        insert_method: "type".into(),
+        restore_clipboard: true,
+        trailing_space: true,
+        sounds: true,
+        live_preview: true,
+        stream_typing: true,
+        mute_audio: false,
+        mic_device_id: "default".into(),
+        launch_at_login: false,
+        max_record_seconds: 360,
+        paused: false,
+    }
+}
+
+// ---------- sanitize helpers (JS semantics) ----------
+
+/// JS `typeof v === 'string' && v.length <= max` (length in UTF-16 units).
+fn js_str(v: Option<&Value>, max: usize) -> Option<&str> {
+    let s = v?.as_str()?;
+    (s.len() <= max || s.encode_utf16().count() <= max).then_some(s)
+}
+
+/// JS `String.prototype.trim` (JS whitespace differs from Rust's in U+0085 and U+FEFF).
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
+}
+
+/// JS `Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : dflt`.
+fn clamp_int(v: &Value, min: i64, max: i64, dflt: i64) -> i64 {
+    if let Some(n) = v.as_i64() {
+        return n.clamp(min, max);
+    }
+    if v.as_u64().is_some() {
+        return max; // larger than i64::MAX
+    }
+    match v.as_f64() {
+        Some(f) if f.is_finite() && f.fract() == 0.0 => f.clamp(min as f64, max as f64) as i64,
+        _ => dflt,
+    }
+}
+
+fn clean_combo(v: &Value, dflt: &[String]) -> Vec<String> {
+    let Some(arr) = v.as_array() else {
+        return dflt.to_vec();
+    };
+    if arr.is_empty() || arr.len() > 4 {
+        return dflt.to_vec();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for k in arr {
+        match js_str(Some(k), 20) {
+            Some(k) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+                if !out.iter().any(|o| o == k) {
+                    out.push(k.to_string());
+                }
+            }
+            _ => return dflt.to_vec(),
+        }
+    }
+    out
+}
+
+/// `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`
+fn valid_lang_tag(c: &str) -> bool {
+    let mut parts = c.split('-');
+    let first = parts.next().unwrap_or("");
+    (2..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|p| (2..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// `^[a-z0-9.\-]+$` (case-insensitive)
+fn valid_model(m: &str) -> bool {
+    !m.is_empty()
+        && m.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+fn one_of(v: Option<&Value>, list: &[&str]) -> Option<String> {
+    let s = v?.as_str()?;
+    list.contains(&s).then(|| s.to_string())
+}
+
+/// Validates an untrusted partial settings object from a page (exact port of sanitize()).
+pub fn sanitize(input: &Value, current: &Settings) -> Settings {
+    let mut s = current.clone();
+    let Some(i) = input.as_object() else { return s };
+
+    if let Some(h) = i.get("hotkeys").and_then(Value::as_object) {
+        if let Some(v) = h.get("dictate") {
+            s.hotkeys.dictate = clean_combo(v, &s.hotkeys.dictate);
+        }
+        if let Some(v) = h.get("handsFree") {
+            s.hotkeys.hands_free = clean_combo(v, &s.hotkeys.hands_free);
+        }
+        if let Some(v) = h.get("command") {
+            s.hotkeys.command = clean_combo(v, &s.hotkeys.command);
+        }
+    }
+    if let Some(v) = one_of(i.get("engine"), ENGINES) {
+        s.engine = v;
+    }
+    if let Some(v) = one_of(i.get("outputLanguage"), OUTPUT_LANGUAGES) {
+        s.output_language = v;
+    }
+    if let Some(v) = one_of(i.get("defaultStyle"), STYLES) {
+        s.default_style = v;
+    }
+    if let Some(m) = js_str(i.get("liveModel"), 100).filter(|m| valid_model(m)) {
+        s.live_model = m.to_string();
+    }
+    if let Some(m) = js_str(i.get("textModel"), 100).filter(|m| valid_model(m)) {
+        s.text_model = m.to_string();
+    }
+    if let Some(arr) = i.get("languages").and_then(Value::as_array) {
+        s.languages = arr
+            .iter()
+            .take(20)
+            .filter_map(|c| js_str(Some(c), 20).filter(|c| valid_lang_tag(c)))
+            .take(8)
+            .map(str::to_string)
+            .collect();
+    }
+    let bools: [(&str, &mut bool); 11] = [
+        ("cleanup", &mut s.cleanup),
+        ("restoreClipboard", &mut s.restore_clipboard),
+        ("trailingSpace", &mut s.trailing_space),
+        ("sounds", &mut s.sounds),
+        ("livePreview", &mut s.live_preview),
+        ("streamTyping", &mut s.stream_typing),
+        ("muteAudio", &mut s.mute_audio),
+        ("launchAtLogin", &mut s.launch_at_login),
+        ("historyEnabled", &mut s.history_enabled),
+        ("paused", &mut s.paused),
+        ("learnFromEdits", &mut s.learn_from_edits),
+    ];
+    for (k, field) in bools {
+        if let Some(b) = i.get(k).and_then(Value::as_bool) {
+            *field = b;
+        }
+    }
+    if let Some(m) = js_str(i.get("micDeviceId"), 300) {
+        s.mic_device_id = m.to_string();
+    }
+    if let Some(v) = one_of(i.get("keepAudio"), KEEP_AUDIO) {
+        s.keep_audio = v;
+    }
+    if let Some(v) = one_of(i.get("insertMethod"), INSERT_METHODS) {
+        s.insert_method = v;
+    }
+    if let Some(v) = i.get("audioRetentionDays") {
+        s.audio_retention_days = clamp_int(v, 1, 90, s.audio_retention_days);
+    }
+    if let Some(v) = i.get("historyRetentionDays") {
+        s.history_retention_days = clamp_int(v, 0, 3650, s.history_retention_days);
+    }
+    if let Some(v) = i.get("maxRecordSeconds") {
+        s.max_record_seconds = clamp_int(v, 10, 360, s.max_record_seconds);
+    }
+
+    if let Some(arr) = i.get("dictionary").and_then(Value::as_array) {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        for w in arr.iter().take(1000) {
+            let Some(w) = js_str(Some(w), 80) else {
+                continue;
+            };
+            let w = js_trim(w);
+            if !w.is_empty() && seen.insert(w) {
+                out.push(w.to_string());
+            }
+        }
+        out.truncate(500);
+        s.dictionary = out;
+    }
+    if let Some(arr) = i.get("snippets").and_then(Value::as_array) {
+        s.snippets = arr
+            .iter()
+            .take(600)
+            .filter_map(|x| {
+                let o = x.as_object()?;
+                let trigger = js_str(o.get("trigger"), 80)?;
+                let text = js_str(o.get("text"), 5000)?;
+                let trigger = js_trim(trigger);
+                (!trigger.is_empty() && !text.is_empty()).then(|| Snippet {
+                    trigger: trigger.to_string(),
+                    text: text.to_string(),
+                })
+            })
+            .take(300)
+            .collect();
+    }
+    if let Some(arr) = i.get("corrections").and_then(Value::as_array) {
+        let mut seen = HashSet::new();
+        s.corrections = Vec::new();
+        for x in arr.iter().take(600) {
+            let Some(o) = x.as_object() else { continue };
+            let (Some(from), Some(to)) = (js_str(o.get("from"), 80), js_str(o.get("to"), 200))
+            else {
+                continue;
+            };
+            let (from, to) = (js_trim(from), js_trim(to));
+            if from.is_empty() || to.is_empty() || from == to || seen.contains(&from.to_lowercase())
+            {
+                continue;
+            }
+            seen.insert(from.to_lowercase());
+            s.corrections.push(Correction {
+                from: from.to_string(),
+                to: to.to_string(),
+            });
+            if s.corrections.len() >= 300 {
+                break;
+            }
+        }
+    }
+    if let Some(arr) = i.get("appStyles").and_then(Value::as_array) {
+        s.app_styles = arr
+            .iter()
+            .take(400)
+            .filter_map(|x| {
+                let o = x.as_object()?;
+                let m = js_trim(js_str(o.get("match"), 120)?);
+                let field = one_of(o.get("field"), &["process", "title"])?;
+                let style = one_of(o.get("style"), STYLES)?;
+                (!m.is_empty()).then(|| AppStyleRule {
+                    match_: m.to_string(),
+                    field,
+                    style,
+                })
+            })
+            .take(200)
+            .collect();
+    }
+    s
+}
+
+// ---------- file helpers ----------
+
+fn write_atomic(target: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, target).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn read_json(path: &Path) -> Value {
+    fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn seal(json: &[u8]) -> Option<Vec<u8>> {
+    let blob = dpapi::protect(json, ENTROPY)?;
+    let mut out = Vec::with_capacity(MAGIC.len() + blob.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&blob);
+    Some(out)
+}
+
+fn unseal(file: &[u8]) -> Option<Vec<u8>> {
+    dpapi::unprotect(file.strip_prefix(MAGIC.as_slice())?, ENTROPY)
+}
+
+fn encryption_available() -> bool {
+    dpapi::protect(b"probe", ENTROPY)
+        .and_then(|b| dpapi::unprotect(&b, ENTROPY))
+        .as_deref()
+        == Some(b"probe")
+}
+
+enum Loaded {
+    Ok(Value),
+    Missing,
+    Failed,
+}
+
+/// Reads an encrypted JSON file. A file that exists but cannot be decrypted
+/// (Windows password reset by an admin, profile copied to another PC) is
+/// moved aside, never overwritten, so it can still be recovered.
+fn read_encrypted(path: &Path) -> Loaded {
+    let buf = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Loaded::Missing,
+        Err(_) => return Loaded::Failed,
+    };
+    if let Some(v) = unseal(&buf).and_then(|p| serde_json::from_slice::<Value>(&p).ok()) {
+        return Loaded::Ok(v);
+    }
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".unreadable-{}", now_ms()));
+    let _ = fs::rename(path, PathBuf::from(aside));
+    Loaded::Failed
+}
+
+/// `^[a-z0-9]{6,24}$`: checked before an id is ever used in a path.
+fn valid_id(id: &str) -> bool {
+    (6..=24).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Same format as the JS newId(): base-36 milliseconds + 8 hex digits.
+fn new_id() -> String {
+    let mut ms = now_ms().max(0) as u64;
+    let mut b36 = Vec::new();
+    loop {
+        b36.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(ms % 36) as usize]);
+        ms /= 36;
+        if ms == 0 {
+            break;
+        }
+    }
+    b36.reverse();
+    let mut rnd = [0u8; 4];
+    rand::rngs::OsRng.fill_bytes(&mut rnd);
+    let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}{hex}", String::from_utf8_lossy(&b36))
+}
+
+fn random_key() -> [u8; 32] {
+    let mut k = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut k);
+    k
+}
+
+/// AES-256-GCM, file = iv(12) | tag(16) | ciphertext.
+fn encrypt_audio(key: &[u8; 32], pcm: &[u8]) -> Option<Vec<u8>> {
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    let mut iv = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut iv);
+    let mut body = pcm.to_vec();
+    let nonce = Nonce::<Aes256Gcm>::try_from(&iv[..]).ok()?;
+    let tag = cipher
+        .encrypt_inout_detached(&nonce, b"", body.as_mut_slice().into())
+        .ok()?;
+    let mut out = Vec::with_capacity(28 + body.len());
+    out.extend_from_slice(&iv);
+    out.extend_from_slice(&tag);
+    out.extend_from_slice(&body);
+    Some(out)
+}
+
+fn decrypt_audio(key: &[u8; 32], f: &[u8]) -> Option<Vec<u8>> {
+    if f.len() < 28 {
+        return None;
+    }
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    let nonce = Nonce::<Aes256Gcm>::try_from(&f[..12]).ok()?;
+    let tag = Tag::<Aes256Gcm>::try_from(&f[12..28]).ok()?;
+    let mut body = f[28..].to_vec();
+    cipher
+        .decrypt_inout_detached(&nonce, b"", body.as_mut_slice().into(), &tag)
+        .ok()?;
+    Some(body)
+}
+
+// ---------- tolerant loading of saved data ----------
+
+fn num_u64(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0)
+            .map(|f| f.round() as u64)
+    })
+}
+
+fn num_i64(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.is_finite())
+            .map(|f| f.round() as i64)
+    })
+}
+
+fn load_stats(v: &Value) -> Stats {
+    let mut s = Stats {
+        words: 0,
+        sessions: 0,
+        speaking_ms: 0,
+        since: now_ms(),
+        languages: Map::new(),
+    };
+    if let Some(o) = v.as_object() {
+        if let Some(n) = o.get("words").and_then(num_u64) {
+            s.words = n;
+        }
+        if let Some(n) = o.get("sessions").and_then(num_u64) {
+            s.sessions = n;
+        }
+        if let Some(n) = o.get("speakingMs").and_then(num_u64) {
+            s.speaking_ms = n;
+        }
+        if let Some(n) = o.get("since").and_then(num_i64) {
+            s.since = n;
+        }
+        if let Some(l) = o.get("languages").and_then(Value::as_object) {
+            s.languages = l.clone();
+        }
+    }
+    s
+}
+
+/// One saved history entry. Values of the wrong type (e.g. `null` from an
+/// older version, a fractional number) are coerced instead of dropping the
+/// whole history; an entry without a usable id is skipped.
+fn entry_from_value(mut v: Value) -> Option<HistoryEntry> {
+    let o = v.as_object_mut()?;
+    if !o.get("id").is_some_and(Value::is_string) {
+        return None;
+    }
+    let ts = o.get("ts").and_then(num_i64).unwrap_or(0);
+    o.insert("ts".into(), ts.into());
+    for k in ["status", "error", "mode", "app", "raw", "text", "engine"] {
+        if o.get(k).is_some_and(|x| !x.is_string()) {
+            o.remove(k);
+        }
+    }
+    for k in ["words", "durationMs"] {
+        match o.get(k).map(num_u64) {
+            Some(Some(n)) => {
+                o.insert(k.into(), n.into());
+            }
+            Some(None) => {
+                o.remove(k);
+            }
+            None => {}
+        }
+    }
+    for k in ["hasAudio", "edited"] {
+        if o.get(k).is_some_and(|x| !x.is_boolean()) {
+            o.remove(k);
+        }
+    }
+    if o.get("style").is_some_and(|x| !x.is_string()) {
+        o.remove("style");
+    }
+    match o.get("retriedAt").map(num_i64) {
+        Some(Some(n)) => {
+            o.insert("retriedAt".into(), n.into());
+        }
+        Some(None) => {
+            o.remove("retriedAt");
+        }
+        None => {}
+    }
+    serde_json::from_value(v).ok()
+}
+
+/// JS `Number(v) || 0`, enough for the language counters.
+fn js_number(v: Option<&Value>) -> f64 {
+    let n = match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Value::String(s)) if js_trim(s).is_empty() => 0.0,
+        Some(Value::String(s)) => js_trim(s).parse::<f64>().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    };
+    if n.is_nan() { 0.0 } else { n }
+}
+
+// ---------- migration from the Electron version ----------
+
+/// Electron 45 `safeStorage.encryptStringAsync` on Windows = Chromium
+/// os_crypt_async with the DPAPI key provider: "v10" | nonce(12) |
+/// AES-256-GCM ciphertext | tag(16), with the AES key in "Local State" at
+/// os_crypt.encrypted_key (base64 of "DPAPI" + DPAPI blob, no entropy).
+fn legacy_key(legacy: &Path) -> Result<[u8; 32], &'static str> {
+    let state = read_json(&legacy.join("Local State"));
+    let b64 = state
+        .pointer("/os_crypt/encrypted_key")
+        .and_then(Value::as_str)
+        .ok_or("Local State has no os_crypt.encrypted_key")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|_| "encrypted_key is not base64")?;
+    let blob = raw
+        .strip_prefix(b"DPAPI".as_slice())
+        .ok_or("encrypted_key has no DPAPI prefix")?;
+    let key = dpapi::unprotect(blob, b"").ok_or("DPAPI could not decrypt the Local State key")?;
+    key.try_into()
+        .map_err(|_| "Local State key is not 32 bytes")
+}
+
+fn legacy_decrypt(key: &[u8; 32], buf: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let rest = buf
+        .strip_prefix(b"v10".as_slice())
+        .ok_or("not in v10 format")?;
+    if rest.len() < 12 + 16 {
+        return Err("file too short");
+    }
+    let (nonce, body) = rest.split_at(12);
+    let (ct, tag) = body.split_at(body.len() - 16);
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| "bad key")?;
+    let nonce = Nonce::<Aes256Gcm>::try_from(nonce).map_err(|_| "bad nonce")?;
+    let tag = Tag::<Aes256Gcm>::try_from(tag).map_err(|_| "bad tag")?;
+    let mut out = ct.to_vec();
+    cipher
+        .decrypt_inout_detached(&nonce, b"", out.as_mut_slice().into(), &tag)
+        .map_err(|_| "authentication failed")?;
+    Ok(out)
+}
+
+fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    write_atomic(to, &fs::read(from)?)
+}
+
+/// Imports the Electron data folder into `dir` the first time `dir` is used.
+/// The legacy folder is only ever read.
+fn migrate_legacy(dir: &Path, legacy: &Path, encryption: bool) {
+    if dir.join(SETTINGS_FILE).exists()
+        || dir.join(SECRETS_FILE).exists()
+        || dir.join(MIGRATED_MARKER).exists()
+    {
+        return;
+    }
+    if !legacy.join(SETTINGS_FILE).is_file() && !legacy.join(SECRETS_FILE).is_file() {
+        return;
+    }
+    let log = |what: &str, why: &str| eprintln!("vocalis store: legacy {what} not migrated: {why}");
+    if fs::create_dir_all(dir).is_err() {
+        return log("data", "cannot create the data folder");
+    }
+    for name in [SETTINGS_FILE, STATS_FILE] {
+        let src = legacy.join(name);
+        if src.is_file() && copy_atomic(&src, &dir.join(name)).is_err() {
+            log(name, "copy failed");
+        }
+    }
+    let bins: Vec<&str> = [SECRETS_FILE, PRIVATE_FILE, HISTORY_FILE]
+        .into_iter()
+        .filter(|n| legacy.join(n).is_file())
+        .collect();
+    let mut secrets_ok = false;
+    if !bins.is_empty() {
+        let key = if encryption {
+            legacy_key(legacy)
+        } else {
+            Err("DPAPI is not available")
+        };
+        for name in bins {
+            let res = key.as_ref().map_err(|e| *e).and_then(|key| {
+                let buf = fs::read(legacy.join(name)).map_err(|_| "read failed")?;
+                let plain = legacy_decrypt(key, &buf)?;
+                serde_json::from_slice::<Value>(&plain)
+                    .map_err(|_| "decrypted data is not JSON")?;
+                let sealed = seal(&plain).ok_or("DPAPI encryption failed")?;
+                write_atomic(&dir.join(name), &sealed).map_err(|_| "write failed")
+            });
+            match res {
+                Ok(()) => secrets_ok |= name == SECRETS_FILE,
+                Err(why) => log(name, why),
+            }
+        }
+    }
+    // Recordings stay readable because the data key moved with secrets.bin.
+    if secrets_ok && let Ok(rd) = fs::read_dir(legacy.join(AUDIO_DIR)) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".vca") else {
+                continue;
+            };
+            if valid_id(id) && copy_atomic(&e.path(), &dir.join(AUDIO_DIR).join(&name)).is_err() {
+                log("recording", "copy failed");
+            }
+        }
+    }
+    if write_atomic(&dir.join(MIGRATED_MARKER), b"").is_err() {
+        log("marker", "write failed");
+    }
+}
+
+// ---------- background writer ----------
+
+enum Payload {
+    Plain(Vec<u8>),
+    /// JSON to protect with DPAPI before writing.
+    Sealed(Vec<u8>),
+    Audio {
+        key: [u8; 32],
+        pcm: Arc<Vec<u8>>,
+    },
+}
+
+enum Op {
+    Write(PathBuf, Payload),
+    Remove(PathBuf),
+    RemoveDir(PathBuf),
+    /// Delete every file in the folder whose id is not in `keep`.
+    Sweep {
+        dir: PathBuf,
+        keep: HashSet<String>,
+    },
+    Flush(mpsc::Sender<()>),
+}
+
+struct Job {
+    op: Op,
+    /// Recordings whose pending state this job settles: (id, generation).
+    settle: Vec<(String, u64)>,
+}
+
+/// Recordings queued but maybe not on disk yet: id -> (generation, Some(pcm)
+/// for a queued write, None for a queued delete). Lets load_audio answer
+/// right away without waiting for the writer.
+type Pending = Arc<Mutex<HashMap<String, (u64, Option<Arc<Vec<u8>>>)>>>;
+
+fn run_op(op: Op) {
+    match op {
+        Op::Write(path, payload) => {
+            let data = match payload {
+                Payload::Plain(d) => Some(d),
+                Payload::Sealed(json) => seal(&json),
+                Payload::Audio { key, pcm } => encrypt_audio(&key, &pcm),
+            };
+            match data {
+                Some(d) => {
+                    if write_atomic(&path, &d).is_err() {
+                        eprintln!(
+                            "vocalis store: could not write {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        );
+                    }
+                }
+                None => eprintln!("vocalis store: encryption failed, file not written"),
+            }
+        }
+        Op::Remove(path) => {
+            let _ = fs::remove_file(path);
+        }
+        Op::RemoveDir(path) => {
+            let _ = fs::remove_dir_all(path);
+        }
+        Op::Sweep { dir, keep } => {
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let id = name.strip_suffix(".vca").unwrap_or(&name);
+                    if !keep.contains(id) {
+                        let _ = fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+        Op::Flush(done) => {
+            let _ = done.send(());
+        }
+    }
+}
+
+fn run_job(pending: &Pending, job: Job) {
+    run_op(job.op);
+    if !job.settle.is_empty() {
+        let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, generation) in job.settle {
+            if p.get(&id).is_some_and(|(g, _)| *g == generation) {
+                p.remove(&id);
+            }
+        }
+    }
+}
+
+fn spawn_writer(pending: Pending) -> (mpsc::Sender<Job>, Option<JoinHandle<()>>) {
+    let (tx, rx) = mpsc::channel::<Job>();
+    let handle = std::thread::Builder::new()
+        .name("vocalis-store-writer".into())
+        .spawn(move || {
+            for job in rx {
+                run_job(&pending, job);
+            }
+        })
+        .ok();
+    (tx, handle)
+}
+
+// ---------- store ----------
+
+pub struct Store {
+    dir: PathBuf,
+    settings: Settings,
+    stats: Stats,
+    encryption: bool,
+    /// Gemini keys in the order the user added them; `key_index` is the one in use.
+    api_keys: Vec<String>,
+    key_index: usize,
+    data_key: [u8; 32],
+    history: Vec<HistoryEntry>,
+    /// Orphan recordings are only swept when history really loaded.
+    history_loaded: bool,
+    /// Recordings kept in memory when there is no encryption.
+    memory_audio: HashMap<String, Vec<u8>>,
+    pending: Pending,
+    generation: u64,
+    tx: Option<mpsc::Sender<Job>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+impl Store {
+    /// Loads everything from `dir` (migrating from the Electron folder
+    /// `legacy_dir` if `dir` was never used), then prunes old history and audio.
+    pub fn open(dir: PathBuf, legacy_dir: Option<PathBuf>) -> Store {
+        let _ = fs::create_dir_all(&dir);
+        let encryption = encryption_available();
+        if let Some(legacy) = legacy_dir.as_deref() {
+            migrate_legacy(&dir, legacy, encryption);
+        }
+        let settings = sanitize(&read_json(&dir.join(SETTINGS_FILE)), &defaults());
+        let stats = load_stats(&read_json(&dir.join(STATS_FILE)));
+        let pending: Pending = Arc::default();
+        let (tx, writer) = spawn_writer(pending.clone());
+        let mut st = Store {
+            dir,
+            settings,
+            stats,
+            encryption,
+            api_keys: Vec::new(),
+            key_index: 0,
+            data_key: random_key(),
+            history: Vec::new(),
+            history_loaded: false,
+            memory_audio: HashMap::new(),
+            pending,
+            generation: 0,
+            tx: Some(tx),
+            writer,
+        };
+        if !encryption {
+            // Nothing encrypted can be read, so nothing may be cleaned up either.
+            return st;
+        }
+
+        let sec = read_encrypted(&st.file(SECRETS_FILE));
+        let secrets = match &sec {
+            Loaded::Ok(v) => v.clone(),
+            _ => Value::Null,
+        };
+        st.api_keys = match secrets.get("apiKeys").and_then(Value::as_array) {
+            Some(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .filter(|k| !k.is_empty())
+                .take(MAX_KEYS)
+                .collect(),
+            None => secrets
+                .get("apiKey")
+                .and_then(Value::as_str)
+                .filter(|k| !k.is_empty())
+                .map(|k| vec![k.to_string()])
+                .unwrap_or_default(),
+        };
+        st.key_index = secrets
+            .get("keyIndex")
+            .and_then(Value::as_u64)
+            .map(|i| i as usize)
+            .filter(|&i| i < st.api_keys.len())
+            .unwrap_or(0);
+        // Random 256-bit key for recordings, itself protected by DPAPI.
+        let stored_key = secrets
+            .get("dataKey")
+            .and_then(Value::as_str)
+            .and_then(|k| base64::engine::general_purpose::STANDARD.decode(k).ok())
+            .and_then(|k| <[u8; 32]>::try_from(k).ok());
+        match stored_key {
+            Some(k) => st.data_key = k,
+            None => st.save_secrets(),
+        }
+
+        if let Loaded::Ok(v) = read_encrypted(&st.file(PRIVATE_FILE)) {
+            st.settings = sanitize(&v, &st.settings);
+        }
+        st.persist_settings(); // also moves old plain-text values into private.bin
+
+        let hist = read_encrypted(&st.file(HISTORY_FILE));
+        // Only a real list counts as loaded: anything else must never let the
+        // orphan sweep delete recordings.
+        st.history_loaded = matches!(hist, Loaded::Ok(Value::Array(_)))
+            || (matches!(hist, Loaded::Missing) && matches!(sec, Loaded::Ok(_)));
+        if let Loaded::Ok(Value::Array(items)) = hist {
+            st.history = items.into_iter().filter_map(entry_from_value).collect();
+        }
+        st.prune_history();
+        st.prune_audio();
+        st
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn queue(&self, op: Op, settle: Vec<(String, u64)>) {
+        let job = Job { op, settle };
+        let job = match &self.tx {
+            Some(tx) => match tx.send(job) {
+                Ok(()) => return,
+                Err(mpsc::SendError(job)) => job,
+            },
+            None => job,
+        };
+        // No writer thread: do it inline rather than lose data.
+        run_job(&self.pending, job);
+    }
+
+    /// Blocks until every queued write is on disk.
+    pub fn flush(&self) {
+        let (done_tx, done_rx) = mpsc::channel();
+        if let Some(tx) = &self.tx
+            && tx
+                .send(Job {
+                    op: Op::Flush(done_tx),
+                    settle: vec![],
+                })
+                .is_ok()
+        {
+            let _ = done_rx.recv();
+        }
+    }
+
+    pub fn encryption(&self) -> bool {
+        self.encryption
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn persist_settings(&self) {
+        let mut public = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        if self.encryption {
+            let mut private = Map::new();
+            if let Some(o) = public.as_object_mut() {
+                for k in PRIVATE_KEYS {
+                    private.insert(k.into(), o.remove(k).unwrap_or(Value::Null));
+                }
+            }
+            self.write_sealed(PRIVATE_FILE, &Value::Object(private));
+        }
+        self.write_plain(
+            SETTINGS_FILE,
+            serde_json::to_vec_pretty(&public).unwrap_or_default(),
+        );
+    }
+
+    fn write_plain(&self, name: &str, data: Vec<u8>) {
+        self.queue(Op::Write(self.file(name), Payload::Plain(data)), vec![]);
+    }
+
+    fn write_sealed(&self, name: &str, value: &Value) {
+        let json = serde_json::to_vec(value).unwrap_or_default();
+        self.queue(Op::Write(self.file(name), Payload::Sealed(json)), vec![]);
+    }
+
+    /// Deletes a file after any write already queued for it, so it cannot come back.
+    fn remove_queued(&self, name: &str) {
+        self.queue(Op::Remove(self.file(name)), vec![]);
+    }
+
+    pub fn update_settings(&mut self, partial: &Value) -> Settings {
+        self.settings = sanitize(partial, &self.settings);
+        self.persist_settings();
+        if !self.settings.history_enabled && self.history.iter().any(|h| h.status == "ok") {
+            let ids: Vec<String> = self
+                .history
+                .iter()
+                .filter(|h| h.status == "ok")
+                .map(|h| h.id.clone())
+                .collect();
+            for id in &ids {
+                self.delete_audio(id);
+            }
+            self.history.retain(|h| h.status != "ok");
+            self.save_history();
+        }
+        self.prune_history();
+        self.prune_audio();
+        self.settings.clone()
+    }
+
+    // ---------- secrets ----------
+
+    fn save_secrets(&self) {
+        if !self.encryption {
+            return;
+        }
+        let data_key = base64::engine::general_purpose::STANDARD.encode(self.data_key);
+        // "apiKey" keeps older builds working with the first key.
+        let first = self.api_keys.first().cloned().unwrap_or_default();
+        self.write_sealed(SECRETS_FILE, &json!({ "apiKey": first, "apiKeys": self.api_keys, "keyIndex": self.key_index, "dataKey": data_key }));
+    }
+
+    /// The key in use. Kept in memory only, never sent to a page.
+    pub fn api_key(&self) -> &str {
+        self.api_keys
+            .get(self.key_index)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn key_count(&self) -> usize {
+        self.api_keys.len()
+    }
+
+    fn hint(key: &str) -> String {
+        let chars: Vec<char> = key.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(4)..].iter().collect();
+        format!("••••{tail}")
+    }
+
+    pub fn key_hint(&self) -> String {
+        if self.api_keys.is_empty() {
+            String::new()
+        } else {
+            Self::hint(self.api_key())
+        }
+    }
+
+    /// Every key as a hint, in order, with the one in use marked.
+    pub fn key_hints(&self) -> Vec<(String, bool)> {
+        self.api_keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (Self::hint(k), i == self.key_index))
+            .collect()
+    }
+
+    /// Adds a key (or finds it if already there) and makes it the one in use.
+    /// Without OS encryption the keys stay in memory for this session only.
+    pub fn set_api_key(&mut self, key: String) {
+        match self.api_keys.iter().position(|k| *k == key) {
+            Some(i) => self.key_index = i,
+            None => {
+                if self.api_keys.len() >= MAX_KEYS {
+                    self.api_keys.remove(0);
+                }
+                self.api_keys.push(key);
+                self.key_index = self.api_keys.len() - 1;
+            }
+        }
+        self.save_secrets();
+    }
+
+    /// Adds a key as a fallback, keeping the one in use. False if full or a duplicate.
+    pub fn add_api_key(&mut self, key: String) -> bool {
+        if self.api_keys.len() >= MAX_KEYS || self.api_keys.contains(&key) {
+            return false;
+        }
+        self.api_keys.push(key);
+        self.save_secrets();
+        true
+    }
+
+    pub fn remove_api_key(&mut self, index: usize) -> bool {
+        if index >= self.api_keys.len() {
+            return false;
+        }
+        self.api_keys.remove(index);
+        if self.key_index > index || self.key_index >= self.api_keys.len() {
+            self.key_index = self
+                .key_index
+                .saturating_sub(1)
+                .min(self.api_keys.len().saturating_sub(1));
+        }
+        self.save_secrets();
+        true
+    }
+
+    /// Round robin: when `failed` (the key a request used) ran out of quota or
+    /// stopped working, moves on to the next key and returns it. Returns None
+    /// with a single key. If another request already moved on, returns the
+    /// current key without moving again.
+    pub fn next_api_key(&mut self, failed: &str) -> Option<String> {
+        if self.api_keys.len() < 2 {
+            return None;
+        }
+        if self.api_key() == failed {
+            self.key_index = (self.key_index + 1) % self.api_keys.len();
+            self.save_secrets();
+        }
+        Some(self.api_key().to_string())
+    }
+
+    pub fn clear_api_key(&mut self) {
+        self.api_keys.clear();
+        self.key_index = 0;
+        self.save_secrets();
+    }
+
+    // ---------- recordings ----------
+
+    fn audio_path(&self, id: &str) -> Option<PathBuf> {
+        valid_id(id).then(|| self.dir.join(AUDIO_DIR).join(format!("{id}.vca")))
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    fn set_pending(&self, id: &str, generation: u64, pcm: Option<Arc<Vec<u8>>>) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), (generation, pcm));
+    }
+
+    fn save_audio(&mut self, id: &str, pcm: &[u8]) -> bool {
+        if !self.encryption {
+            self.memory_audio.insert(id.to_string(), pcm.to_vec());
+            return true;
+        }
+        let Some(path) = self.audio_path(id) else {
+            return false;
+        };
+        let generation = self.next_generation();
+        let pcm = Arc::new(pcm.to_vec());
+        self.set_pending(id, generation, Some(pcm.clone()));
+        self.queue(
+            Op::Write(
+                path,
+                Payload::Audio {
+                    key: self.data_key,
+                    pcm,
+                },
+            ),
+            vec![(id.to_string(), generation)],
+        );
+        true
+    }
+
+    /// Decrypted PCM of a recording, or None if missing, tampered or truncated.
+    pub fn load_audio(&self, id: &str) -> Option<Vec<u8>> {
+        if let Some(pcm) = self.memory_audio.get(id) {
+            return Some(pcm.clone());
+        }
+        if let Some((_, queued)) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+        {
+            return queued.as_ref().map(|p| p.as_ref().clone());
+        }
+        let f = fs::read(self.audio_path(id)?).ok()?;
+        decrypt_audio(&self.data_key, &f)
+    }
+
+    fn delete_audio(&mut self, id: &str) {
+        self.memory_audio.remove(id);
+        let Some(path) = self.audio_path(id) else {
+            return;
+        };
+        let generation = self.next_generation();
+        self.set_pending(id, generation, None);
+        self.queue(Op::Remove(path), vec![(id.to_string(), generation)]);
+    }
+
+    pub fn prune_audio(&mut self) {
+        let cutoff = now_ms() - self.settings.audio_retention_days * DAY_MS;
+        let keep = self.settings.keep_audio.clone();
+        let expired: Vec<String> = self
+            .history
+            .iter()
+            .filter(|h| {
+                h.has_audio
+                    && (h.ts < cutoff || keep == "off" || (keep == "failed" && h.status == "ok"))
+            })
+            .map(|h| h.id.clone())
+            .collect();
+        for id in &expired {
+            self.delete_audio(id);
+        }
+        let changed = !expired.is_empty();
+        if changed {
+            let ids: HashSet<&String> = expired.iter().collect();
+            for h in self.history.iter_mut().filter(|h| ids.contains(&h.id)) {
+                h.has_audio = false;
+            }
+        }
+        // Orphans (entry deleted or history disabled).
+        if self.history_loaded {
+            let keep: HashSet<String> = self
+                .history
+                .iter()
+                .filter(|h| h.has_audio)
+                .map(|h| h.id.clone())
+                .collect();
+            self.queue(
+                Op::Sweep {
+                    dir: self.dir.join(AUDIO_DIR),
+                    keep,
+                },
+                vec![],
+            );
+        }
+        if changed {
+            self.save_history();
+        }
+    }
+
+    // ---------- history ----------
+    // Failed dictations are always recorded (even with history off) so they
+    // can be retried; their audio is kept unless keepAudio is "off".
+
+    /// Stores a dictation; the store fills `id`, `ts` and `has_audio`.
+    /// Returns None when history is off and the dictation succeeded.
+    pub fn add_history(&mut self, entry: HistoryEntry, pcm: Option<&[u8]>) -> Option<HistoryEntry> {
+        let failed = entry.status != "ok";
+        if !self.settings.history_enabled && !failed {
+            return None;
+        }
+        let mut item = HistoryEntry {
+            id: new_id(),
+            ts: now_ms(),
+            has_audio: false,
+            ..entry
+        };
+        let keep = self.settings.keep_audio.as_str();
+        if let Some(pcm) = pcm
+            && !pcm.is_empty()
+            && (keep == "all" || (keep == "failed" && failed))
+        {
+            item.has_audio = self.save_audio(&item.id.clone(), pcm);
+        }
+        self.history.insert(0, item.clone());
+        while self.history.len() > MAX_HISTORY {
+            if let Some(old) = self.history.pop()
+                && old.has_audio
+            {
+                self.delete_audio(&old.id);
+            }
+        }
+        self.save_history();
+        Some(item)
+    }
+
+    pub fn get_history(&self, id: &str) -> Option<&HistoryEntry> {
+        self.history.iter().find(|h| h.id == id)
+    }
+
+    pub fn update_history(
+        &mut self,
+        id: &str,
+        patch: impl FnOnce(&mut HistoryEntry),
+    ) -> Option<HistoryEntry> {
+        let keep_failed = self.settings.keep_audio == "failed";
+        let h = self.history.iter_mut().find(|h| h.id == id)?;
+        patch(h);
+        let drop_audio = h.status == "ok" && h.has_audio && keep_failed;
+        if drop_audio {
+            h.has_audio = false;
+        }
+        let out = h.clone();
+        if drop_audio {
+            self.delete_audio(id);
+        }
+        self.save_history();
+        Some(out)
+    }
+
+    fn save_history(&self) {
+        if self.encryption {
+            let json = serde_json::to_vec(&self.history).unwrap_or_default();
+            self.queue(
+                Op::Write(self.file(HISTORY_FILE), Payload::Sealed(json)),
+                vec![],
+            );
+        }
+    }
+
+    pub fn prune_history(&mut self) {
+        let days = self.settings.history_retention_days;
+        if days == 0 {
+            return;
+        }
+        let cutoff = now_ms() - days * DAY_MS;
+        let before = self.history.len();
+        let expired: Vec<String> = self
+            .history
+            .iter()
+            .filter(|h| h.ts < cutoff && h.has_audio)
+            .map(|h| h.id.clone())
+            .collect();
+        for id in &expired {
+            self.delete_audio(id);
+        }
+        self.history.retain(|h| h.ts >= cutoff);
+        if self.history.len() != before {
+            self.save_history();
+        }
+    }
+
+    /// Newest first; `q` matches text or raw, case-insensitive.
+    /// All dictations as Markdown, newest first (History > Export).
+    pub fn history_markdown(&self) -> String {
+        history_markdown(&self.query_history("", usize::MAX))
+    }
+
+    pub fn query_history(&self, q: &str, limit: usize) -> Vec<HistoryEntry> {
+        let needle = if q.len() <= 200 || q.encode_utf16().count() <= 200 {
+            js_trim(q).to_lowercase()
+        } else {
+            String::new()
+        };
+        self.history
+            .iter()
+            .filter(|h| {
+                needle.is_empty()
+                    || h.text.to_lowercase().contains(&needle)
+                    || h.raw.to_lowercase().contains(&needle)
+            })
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    pub fn delete_history(&mut self, id: &str) {
+        self.delete_audio(id);
+        self.history.retain(|h| h.id != id);
+        self.save_history();
+    }
+
+    pub fn clear_history(&mut self) {
+        // Every recording, queued or on disk, is gone once the folder is removed.
+        let mut settle: Vec<(String, u64)> = Vec::new();
+        let mut ids: Vec<String> = self
+            .history
+            .iter()
+            .filter(|h| h.has_audio)
+            .map(|h| h.id.clone())
+            .collect();
+        ids.extend(
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .keys()
+                .cloned(),
+        );
+        for id in ids {
+            let generation = self.next_generation();
+            self.set_pending(&id, generation, None);
+            settle.push((id, generation));
+        }
+        self.history.clear();
+        self.memory_audio.clear();
+        self.remove_queued(HISTORY_FILE);
+        self.queue(Op::RemoveDir(self.dir.join(AUDIO_DIR)), settle);
+    }
+
+    pub fn failed_count(&self) -> usize {
+        self.history.iter().filter(|h| h.status == "failed").count()
+    }
+
+    // ---------- stats ----------
+
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    fn save_stats(&self) {
+        self.write_plain(
+            STATS_FILE,
+            serde_json::to_vec(&self.stats).unwrap_or_default(),
+        );
+    }
+
+    pub fn add_stats(&mut self, words: u64, speaking_ms: u64) {
+        self.stats.words = self.stats.words.saturating_add(words);
+        self.stats.sessions = self.stats.sessions.saturating_add(1);
+        self.stats.speaking_ms = self.stats.speaking_ms.saturating_add(speaking_ms);
+        self.save_stats();
+    }
+
+    /// Counts the language of a finished dictation, to learn which ones this person speaks.
+    pub fn note_language(&mut self, code: &str) {
+        if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
+            return;
+        }
+        let langs = &mut self.stats.languages;
+        let n = (js_number(langs.get(code)) + 1.0).min(1e6);
+        let v = if n.fract() == 0.0 && n.abs() < 9e15 {
+            json!(n as i64)
+        } else {
+            json!(n)
+        };
+        langs.insert(code.to_string(), v);
+        if langs.len() > 60 {
+            // Keep the list small: drop the rarest.
+            let mut keys: Vec<(String, f64)> = langs
+                .iter()
+                .map(|(k, v)| (k.clone(), js_number(Some(v))))
+                .collect();
+            keys.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let excess = keys.len() - 60;
+            for (k, _) in keys.into_iter().take(excess) {
+                langs.remove(&k);
+            }
+        }
+        self.save_stats();
+    }
+
+    // ---------- erase ----------
+
+    /// Removes the key, history, recordings, personal settings and stats,
+    /// and waits until that is on disk.
+    pub fn erase_all(&mut self) {
+        self.clear_history();
+        self.data_key = random_key();
+        self.clear_api_key();
+        self.stats = Stats {
+            words: 0,
+            sessions: 0,
+            speaking_ms: 0,
+            since: now_ms(),
+            languages: Map::new(),
+        };
+        self.settings = defaults();
+        self.remove_queued(SETTINGS_FILE);
+        self.remove_queued(STATS_FILE);
+        self.remove_queued(PRIVATE_FILE);
+        self.flush();
+        // Files set aside earlier because they could not be decrypted may
+        // still hold old history or keys: "erase everything" includes them.
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().contains(".unreadable-") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Store {
+    /// Finishes every queued write before the store goes away.
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(w) = self.writer.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Throwaway data folder under the system temp folder, removed on drop.
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> TempDir {
+            let mut r = [0u8; 6];
+            rand::rngs::OsRng.fill_bytes(&mut r);
+            let hex: String = r.iter().map(|b| format!("{b:02x}")).collect();
+            let p = std::env::temp_dir().join(format!("vocalis-store-{tag}-{hex}"));
+            fs::create_dir_all(&p).unwrap();
+            TempDir(p)
+        }
+        fn path(&self) -> PathBuf {
+            self.0.clone()
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fresh(dir: &TempDir) -> Store {
+        Store::open(dir.path(), None)
+    }
+
+    fn entry(status: &str, text: &str) -> HistoryEntry {
+        HistoryEntry {
+            status: status.into(),
+            error: if status == "ok" {
+                String::new()
+            } else {
+                "x".into()
+            },
+            mode: "dictate".into(),
+            text: text.into(),
+            words: 1,
+            duration_ms: 1000,
+            ..Default::default()
+        }
+    }
+
+    /// Port of test/electron/store.e2e.js (its 19 checks, in order).
+    #[test]
+    fn e2e_port() {
+        let tmp = TempDir::new("e2e");
+        let dir = tmp.path();
+
+        // 1. Personal settings are encrypted, not in settings.json, and survive a restart.
+        let mut st = fresh(&tmp);
+        assert!(st.encryption(), "encryption available");
+        st.update_settings(&json!({
+            "dictionary": ["Mariana Lopez"],
+            "snippets": [{ "trigger": "my phone", "text": "+8801700000000" }],
+            "corrections": [{ "from": "Maria", "to": "Mariana" }],
+            "languages": ["bn-BD", "en-US"],
+        }));
+        st.set_api_key("AIzaFAKEKEYFORTESTS000000000000000000".into());
+        st.flush();
+        let plain = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(
+            !["Maria", "8801700", "my phone"]
+                .iter()
+                .any(|s| plain.contains(s)),
+            "settings.json has no personal data"
+        );
+        assert!(
+            plain.contains("bn-BD"),
+            "settings.json keeps public settings"
+        );
+        let priv_raw = fs::read(dir.join("private.bin")).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&priv_raw).contains("Maria"),
+            "private.bin is not plain text"
+        );
+        drop(st);
+        let st = fresh(&tmp);
+        assert_eq!(
+            st.settings().dictionary.first().map(String::as_str),
+            Some("Mariana Lopez"),
+            "dictionary restored after restart"
+        );
+        assert_eq!(
+            st.settings().corrections.first().map(|c| c.to.as_str()),
+            Some("Mariana"),
+            "corrections restored after restart"
+        );
+        assert_eq!(
+            st.api_key(),
+            "AIzaFAKEKEYFORTESTS000000000000000000",
+            "API key restored after restart"
+        );
+        drop(st);
+
+        // 2. Old plain-text settings are moved into private.bin on start.
+        fs::remove_file(dir.join("private.bin")).unwrap();
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"dictionary":["Legacy Word"],"languages":["hi-IN"]}"#,
+        )
+        .unwrap();
+        let mut st = fresh(&tmp);
+        st.flush();
+        assert!(
+            st.settings().dictionary.iter().any(|w| w == "Legacy Word"),
+            "legacy dictionary migrated"
+        );
+        assert!(
+            !fs::read_to_string(dir.join("settings.json"))
+                .unwrap()
+                .contains("Legacy Word"),
+            "legacy plain text removed"
+        );
+
+        // 3. Recordings: round trip, tamper and truncation are rejected.
+        let pcm = vec![7u8; 32000];
+        let mut failed = entry("failed", "");
+        failed.raw = String::new();
+        failed.words = 0;
+        let e = st.add_history(failed, Some(&pcm)).unwrap();
+        st.flush();
+        assert_eq!(
+            st.load_audio(&e.id).as_deref(),
+            Some(&pcm[..]),
+            "recording round trip"
+        );
+        let vca = dir.join("audio").join(format!("{}.vca", e.id));
+        let good = fs::read(&vca).unwrap();
+        let mut bad = good.clone();
+        bad[40] ^= 1;
+        fs::write(&vca, &bad).unwrap();
+        assert!(
+            st.load_audio(&e.id).is_none(),
+            "tampered recording rejected"
+        );
+        fs::write(&vca, &good[..20]).unwrap();
+        assert!(
+            st.load_audio(&e.id).is_none(),
+            "truncated recording rejected"
+        );
+        fs::write(&vca, &good).unwrap();
+        drop(st);
+
+        // 4. An unreadable history file is kept aside and recordings are not swept.
+        fs::write(dir.join("history.bin"), b"not encrypted data").unwrap();
+        let mut st = fresh(&tmp);
+        st.flush();
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .any(|f| f.starts_with("history.bin.unreadable-")),
+            "unreadable history moved aside"
+        );
+        assert!(
+            vca.exists(),
+            "recordings kept when history could not be read"
+        );
+        assert!(
+            !st.api_key().is_empty(),
+            "API key survives an unreadable history"
+        );
+
+        // 5. Clear history right after a write: it must not come back.
+        st.add_history(entry("ok", "secret words"), None);
+        st.clear_history();
+        st.flush();
+        drop(st);
+        let mut st = fresh(&tmp);
+        assert_eq!(
+            st.query_history("", 300).len(),
+            0,
+            "cleared history stays cleared"
+        );
+
+        // 6. Erase all removes everything personal.
+        st.erase_all();
+        drop(st);
+        let st = fresh(&tmp);
+        assert!(st.api_key().is_empty(), "erase all: key gone");
+        assert!(
+            st.settings().dictionary.is_empty(),
+            "erase all: dictionary gone"
+        );
+        assert!(
+            st.settings().corrections.is_empty() && st.settings().snippets.is_empty(),
+            "erase all: corrections and snippets gone"
+        );
+    }
+
+    #[test]
+    fn defaults_and_sanitize() {
+        let d = defaults();
+        assert_eq!(sanitize(&Value::Null, &d), d);
+        assert_eq!(sanitize(&json!([1, 2]), &d), d);
+        assert_eq!(sanitize(&json!("x"), &d), d);
+        // Settings round-trip through the same JSON shape as the JS version.
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["hotkeys"]["handsFree"], json!(["Ctrl", "Meta", "Space"]));
+        assert_eq!(
+            v["appStyles"][0],
+            json!({ "match": "outlook.exe", "field": "process", "style": "formal" })
+        );
+        assert_eq!(sanitize(&v, &d), d);
+
+        let s = sanitize(
+            &json!({
+                "hotkeys": { "dictate": ["Ctrl", "Ctrl", "A"], "handsFree": ["Bad Key"], "command": [] },
+                "engine": "audio", "outputLanguage": "nope", "defaultStyle": "code",
+                "liveModel": "model-1.2", "textModel": "bad model!",
+                "languages": ["en", "bn-BD", "x", 5, "zh-Hant-TW", "toolongcode"],
+                "cleanup": false, "sounds": "yes", "paused": true,
+                "micDeviceId": "Mic (USB)", "keepAudio": "failed", "insertMethod": "paste",
+                "audioRetentionDays": 500, "historyRetentionDays": 2.5, "maxRecordSeconds": 1.0,
+                "dictionary": ["  a ", "a", "", 3, "b\u{feff}", "x".repeat(81)],
+                "snippets": [{ "trigger": " hi ", "text": "hello" }, { "trigger": "  ", "text": "t" }, { "trigger": "t", "text": "" }, "s"],
+                "corrections": [{ "from": "Foo", "to": "Bar" }, { "from": "foo", "to": "Baz" }, { "from": "same", "to": "same" }, null],
+                "appStyles": [{ "match": " slack.exe ", "field": "process", "style": "casual" }, { "match": "x", "field": "other", "style": "casual" }],
+            }),
+            &d,
+        );
+        assert_eq!(s.hotkeys.dictate, vec!["Ctrl", "A"]);
+        assert_eq!(s.hotkeys.hands_free, d.hotkeys.hands_free);
+        assert_eq!(s.hotkeys.command, d.hotkeys.command);
+        assert_eq!(
+            (
+                s.engine.as_str(),
+                s.output_language.as_str(),
+                s.default_style.as_str()
+            ),
+            ("audio", "as-spoken", "code")
+        );
+        assert_eq!(
+            (s.live_model.as_str(), s.text_model.as_str()),
+            ("model-1.2", d.text_model.as_str())
+        );
+        assert_eq!(s.languages, vec!["en", "bn-BD", "zh-Hant-TW"]);
+        assert!(!s.cleanup && s.sounds && s.paused);
+        assert_eq!(
+            (
+                s.mic_device_id.as_str(),
+                s.keep_audio.as_str(),
+                s.insert_method.as_str()
+            ),
+            ("Mic (USB)", "failed", "paste")
+        );
+        assert_eq!(
+            (
+                s.audio_retention_days,
+                s.history_retention_days,
+                s.max_record_seconds
+            ),
+            (90, 30, 10)
+        );
+        assert_eq!(s.dictionary, vec!["a", "b"]);
+        assert_eq!(
+            s.snippets,
+            vec![Snippet {
+                trigger: "hi".into(),
+                text: "hello".into()
+            }]
+        );
+        assert_eq!(
+            s.corrections,
+            vec![Correction {
+                from: "Foo".into(),
+                to: "Bar".into()
+            }]
+        );
+        assert_eq!(
+            s.app_styles,
+            vec![AppStyleRule {
+                match_: "slack.exe".into(),
+                field: "process".into(),
+                style: "casual".into()
+            }]
+        );
+        // Limits.
+        let many: Vec<String> = (0..30)
+            .map(|i| format!("l{}", char::from(b'a' + (i % 26) as u8)))
+            .collect();
+        assert_eq!(
+            sanitize(&json!({ "languages": many }), &d).languages.len(),
+            8
+        );
+        assert_eq!(
+            sanitize(
+                &json!({ "hotkeys": { "dictate": ["A", "B", "C", "D", "E"] } }),
+                &d
+            )
+            .hotkeys
+            .dictate,
+            d.hotkeys.dictate
+        );
+        assert_eq!(
+            sanitize(&json!({ "historyRetentionDays": 1e300 }), &d).history_retention_days,
+            3650
+        );
+        assert_eq!(
+            sanitize(&json!({ "historyRetentionDays": -4 }), &d).history_retention_days,
+            0
+        );
+        // Length limits count UTF-16 units like JS: 40 emoji = 80 units fits, 41 does not.
+        let w40 = "😀".repeat(40);
+        assert_eq!(
+            sanitize(&json!({ "dictionary": [w40.clone(), "😀".repeat(41)] }), &d).dictionary,
+            vec![w40]
+        );
+    }
+
+    #[test]
+    fn ids_and_paths() {
+        let id = new_id();
+        assert!(valid_id(&id) && (16..=17).contains(&id.len()), "{id}");
+        for bad in [
+            "",
+            "abc",
+            "../../etc",
+            "ABCDEFGH",
+            "abcdef.vca",
+            &"a".repeat(25),
+        ] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+        let tmp = TempDir::new("ids");
+        let st = fresh(&tmp);
+        assert!(st.audio_path("..\\..\\x").is_none());
+        assert!(st.load_audio("../secrets").is_none());
+    }
+
+    #[test]
+    fn history_rules() {
+        let tmp = TempDir::new("hist");
+        let mut st = fresh(&tmp);
+        let pcm = vec![1u8; 100];
+        // Failed dictations are kept with history off; successful ones are not.
+        st.update_settings(&json!({ "historyEnabled": false }));
+        assert!(st.add_history(entry("ok", "a"), Some(&pcm)).is_none());
+        let f = st.add_history(entry("failed", ""), Some(&pcm)).unwrap();
+        assert!(f.has_audio && valid_id(&f.id) && f.ts > 0);
+        assert_eq!(st.failed_count(), 1);
+        // A partial result counts as not ok for the store but not as failed.
+        st.add_history(entry("partial", "p"), None).unwrap();
+        assert_eq!(st.failed_count(), 1);
+
+        // keepAudio "failed": a retried (now ok) entry loses its recording.
+        st.update_settings(&json!({ "historyEnabled": true, "keepAudio": "failed" }));
+        let ok = st.add_history(entry("ok", "b"), Some(&pcm)).unwrap();
+        assert!(!ok.has_audio);
+        let after = st
+            .update_history(&f.id, |h| h.status = "ok".into())
+            .unwrap();
+        assert!(!after.has_audio && st.load_audio(&f.id).is_none());
+        st.flush();
+        assert!(
+            !tmp.path()
+                .join("audio")
+                .join(format!("{}.vca", f.id))
+                .exists()
+        );
+
+        // keepAudio "off": nothing recorded; switching to off drops existing audio.
+        st.update_settings(&json!({ "keepAudio": "all" }));
+        let a = st.add_history(entry("failed", ""), Some(&pcm)).unwrap();
+        assert!(a.has_audio);
+        // Readable at once, before the writer got to it.
+        assert_eq!(st.load_audio(&a.id).as_deref(), Some(&pcm[..]));
+        st.update_settings(&json!({ "keepAudio": "off" }));
+        assert!(!st.get_history(&a.id).unwrap().has_audio);
+        assert!(st.load_audio(&a.id).is_none());
+        assert!(
+            !st.add_history(entry("failed", ""), Some(&pcm))
+                .unwrap()
+                .has_audio
+        );
+
+        // Turning history off drops successful entries only.
+        st.update_settings(&json!({ "historyEnabled": false }));
+        assert!(st.query_history("", 300).iter().all(|h| h.status != "ok"));
+        st.update_settings(&json!({ "historyEnabled": true }));
+
+        // Query: newest first, case-insensitive over text and raw, limit.
+        st.add_history(entry("ok", "Hello World"), None);
+        let mut r = entry("ok", "x");
+        r.raw = "hello raw".into();
+        st.add_history(r, None);
+        let q = st.query_history("  HELLO ", 300);
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].raw, "hello raw");
+        assert_eq!(st.query_history("hello", 1).len(), 1);
+        assert_eq!(
+            st.query_history(&"h".repeat(201), 300).len(),
+            st.query_history("", 300).len()
+        );
+
+        // Delete one entry.
+        let id = q[0].id.clone();
+        st.delete_history(&id);
+        assert!(st.get_history(&id).is_none());
+
+        // Retention: old entries are pruned on open.
+        st.flush();
+        let mut old = entry("ok", "old");
+        old.id = "aaaaaaaaaaaa".into();
+        old.ts = now_ms() - 31 * DAY_MS;
+        st.history.push(old);
+        st.save_history();
+        drop(st);
+        let st = fresh(&tmp);
+        assert!(st.get_history("aaaaaaaaaaaa").is_none());
+        assert!(st.get_history(&id).is_none());
+        assert!(st.query_history("hello", 300).len() == 1);
+    }
+
+    #[test]
+    fn history_max_and_extra_fields() {
+        let tmp = TempDir::new("max");
+        let mut st = fresh(&tmp);
+        let pcm = vec![2u8; 10];
+        let first = st.add_history(entry("failed", ""), Some(&pcm)).unwrap();
+        for i in 0..MAX_HISTORY {
+            st.history.insert(
+                0,
+                HistoryEntry {
+                    id: format!("zz{i:06}"),
+                    ts: now_ms(),
+                    status: "ok".into(),
+                    ..Default::default()
+                },
+            );
+        }
+        st.add_history(entry("ok", "last"), None);
+        assert_eq!(st.history.len(), MAX_HISTORY);
+        assert!(st.get_history(&first.id).is_none());
+        assert!(
+            st.load_audio(&first.id).is_none(),
+            "audio of the dropped entry is deleted"
+        );
+
+        // Unknown fields and loosely typed values survive a reload.
+        st.clear_history();
+        st.flush();
+        let raw = json!([
+            { "id": "abcdefgh1", "ts": 1.0e13, "status": "ok", "text": "t", "durationMs": 1234.6, "app": null, "future": { "x": 1 } },
+            { "ts": 5 },
+        ]);
+        let sealed = seal(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        fs::write(tmp.path().join("history.bin"), sealed).unwrap();
+        drop(st);
+        let st = fresh(&tmp);
+        let h = st.get_history("abcdefgh1").expect("entry kept");
+        assert_eq!((h.duration_ms, h.app.as_str()), (1235, ""));
+        assert_eq!(h.extra.get("future"), Some(&json!({ "x": 1 })));
+        assert_eq!(st.query_history("", 300).len(), 1);
+    }
+
+    #[test]
+    fn write_order_and_delete_wins() {
+        let tmp = TempDir::new("order");
+        let mut st = fresh(&tmp);
+        for i in 0..50u64 {
+            st.add_stats(i, 1);
+        }
+        st.flush();
+        let stats = read_json(&tmp.path().join("stats.json"));
+        assert_eq!(stats["sessions"], json!(50));
+        assert_eq!(stats["words"], json!((0..50u64).sum::<u64>()));
+
+        // Many history writes followed by a clear: the file must stay gone.
+        for i in 0..20 {
+            st.add_history(entry("ok", &format!("w{i}")), Some(&[1u8; 64]));
+        }
+        st.clear_history();
+        st.flush();
+        assert!(!tmp.path().join("history.bin").exists());
+        assert!(!tmp.path().join("audio").exists());
+        // A recording queued before a delete stays deleted.
+        let e = st
+            .add_history(entry("failed", ""), Some(&[3u8; 64]))
+            .unwrap();
+        st.delete_history(&e.id);
+        assert!(st.load_audio(&e.id).is_none());
+        st.flush();
+        assert!(
+            !tmp.path()
+                .join("audio")
+                .join(format!("{}.vca", e.id))
+                .exists()
+        );
+        assert!(st.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn orphans_swept_only_when_history_loaded() {
+        let tmp = TempDir::new("orph");
+        let mut st = fresh(&tmp);
+        let keep = st
+            .add_history(entry("failed", ""), Some(&[5u8; 64]))
+            .unwrap();
+        st.flush();
+        drop(st);
+        let audio = tmp.path().join("audio");
+        fs::write(audio.join("orphan0001.vca"), b"x").unwrap();
+        fs::write(audio.join("stray.tmp"), b"x").unwrap();
+        let st = fresh(&tmp);
+        st.flush();
+        assert!(audio.join(format!("{}.vca", keep.id)).exists());
+        assert!(!audio.join("orphan0001.vca").exists() && !audio.join("stray.tmp").exists());
+        assert_eq!(st.load_audio(&keep.id).as_deref(), Some(&[5u8; 64][..]));
+    }
+
+    #[test]
+    fn unreadable_secrets_never_overwritten() {
+        let tmp = TempDir::new("sec");
+        let st = fresh(&tmp);
+        st.flush();
+        drop(st);
+        fs::write(tmp.path().join("secrets.bin"), b"VCL\x01garbage").unwrap();
+        let st = fresh(&tmp);
+        st.flush();
+        let aside: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("secrets.bin.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(fs::read(aside[0].path()).unwrap(), b"VCL\x01garbage");
+        assert!(st.api_key().is_empty());
+        // A fresh secrets file with a new data key was written.
+        assert!(matches!(
+            read_encrypted(&tmp.path().join("secrets.bin")),
+            Loaded::Ok(_)
+        ));
+    }
+
+    #[test]
+    fn several_keys_rotate_round_robin_and_persist() {
+        let dir = TempDir::new("keys");
+        let mut st = fresh(&dir);
+        st.set_api_key("key-one-0001".into());
+        assert!(st.add_api_key("key-two-0002".into()));
+        assert!(st.add_api_key("key-three-0003".into()));
+        assert!(!st.add_api_key("key-two-0002".into()), "no duplicates");
+        assert_eq!(st.api_key(), "key-one-0001");
+        assert_eq!(
+            st.next_api_key("key-one-0001").as_deref(),
+            Some("key-two-0002")
+        );
+        // A second request that failed on the old key does not skip ahead.
+        assert_eq!(
+            st.next_api_key("key-one-0001").as_deref(),
+            Some("key-two-0002")
+        );
+        assert_eq!(
+            st.next_api_key("key-two-0002").as_deref(),
+            Some("key-three-0003")
+        );
+        assert_eq!(
+            st.next_api_key("key-three-0003").as_deref(),
+            Some("key-one-0001"),
+            "wraps around"
+        );
+        st.next_api_key("key-one-0001");
+        assert_eq!(
+            st.key_hints(),
+            vec![
+                ("••••0001".to_string(), false),
+                ("••••0002".to_string(), true),
+                ("••••0003".to_string(), false)
+            ]
+        );
+        st.flush();
+        drop(st);
+        let mut st = fresh(&dir);
+        assert_eq!(
+            st.api_key(),
+            "key-two-0002",
+            "keys and the one in use survive a restart"
+        );
+        assert!(st.remove_api_key(0));
+        assert_eq!(st.api_key(), "key-two-0002");
+        assert!(st.remove_api_key(0));
+        assert_eq!(st.api_key(), "key-three-0003");
+        assert_eq!(
+            st.next_api_key("key-three-0003"),
+            None,
+            "one key: nothing to rotate to"
+        );
+    }
+
+    #[test]
+    fn api_key_and_languages() {
+        let tmp = TempDir::new("lang");
+        let mut st = fresh(&tmp);
+        assert_eq!(st.key_hint(), "");
+        st.set_api_key("abcdef1234".into());
+        assert_eq!(st.key_hint(), "••••1234");
+        st.clear_api_key();
+        assert_eq!(st.api_key(), "");
+
+        for bad in ["", "e", "EN", "en-US", "abcd", "e1"] {
+            st.note_language(bad);
+        }
+        assert!(st.stats().languages.is_empty());
+        st.note_language("en");
+        st.note_language("en");
+        assert_eq!(st.stats().languages["en"], json!(2));
+        // Cap of 60: the rarest go first.
+        let mut n = 0;
+        'outer: for a in b'a'..=b'z' {
+            for b in b'a'..=b'z' {
+                let code = String::from_utf8(vec![a, b, b'x']).unwrap();
+                st.note_language(&code);
+                n += 1;
+                if n == 80 {
+                    break 'outer;
+                }
+            }
+        }
+        assert_eq!(st.stats().languages.len(), 60);
+        assert_eq!(st.stats().languages["en"], json!(2));
+        st.flush();
+        drop(st);
+        let st = fresh(&tmp);
+        assert_eq!(st.stats().languages.len(), 60);
+        assert_eq!(st.stats().sessions, 0);
+    }
+
+    #[test]
+    fn erase_all_clears_disk() {
+        let tmp = TempDir::new("erase");
+        let mut st = fresh(&tmp);
+        st.set_api_key("k".into());
+        st.update_settings(&json!({ "dictionary": ["w"], "engine": "audio" }));
+        st.add_stats(3, 4);
+        let e = st
+            .add_history(entry("failed", ""), Some(&[1u8; 50]))
+            .unwrap();
+        st.erase_all();
+        let d = tmp.path();
+        assert!(!d.join("settings.json").exists() && !d.join("stats.json").exists());
+        assert!(
+            !d.join("private.bin").exists()
+                && !d.join("history.bin").exists()
+                && !d.join("audio").exists()
+        );
+        assert!(st.load_audio(&e.id).is_none());
+        assert_eq!(st.settings(), &defaults());
+        assert_eq!(st.stats().words, 0);
+        drop(st);
+        let st = fresh(&tmp);
+        assert_eq!(st.settings().engine, "hybrid");
+    }
+
+    // ---------- migration from the Electron version (fake data only) ----------
+
+    fn legacy_encrypt(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
+        let cipher = Aes256Gcm::new_from_slice(key).unwrap();
+        let mut iv = [0u8; 12];
+        rand::rngs::OsRng.fill_bytes(&mut iv);
+        let mut body = plain.to_vec();
+        let nonce = Nonce::<Aes256Gcm>::try_from(&iv[..]).unwrap();
+        let tag = cipher
+            .encrypt_inout_detached(&nonce, b"", body.as_mut_slice().into())
+            .unwrap();
+        [b"v10".as_slice(), &iv, &body, &tag].concat()
+    }
+
+    /// A fake Electron data folder: Local State + safeStorage-format files.
+    fn fake_legacy(dir: &Path, corrupt_history: bool) -> (Vec<u8>, String) {
+        let os_key = random_key();
+        let blob = dpapi::protect(&os_key, b"").unwrap();
+        let enc_key =
+            base64::engine::general_purpose::STANDARD.encode([b"DPAPI".as_slice(), &blob].concat());
+        fs::write(
+            dir.join("Local State"),
+            json!({ "os_crypt": { "audit_enabled": true, "encrypted_key": enc_key } }).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("settings.json"),
+            json!({ "engine": "audio", "languages": ["bn-BD"] }).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("stats.json"),
+            json!({ "words": 12, "sessions": 3, "speakingMs": 999, "since": 1700000000000i64 })
+                .to_string(),
+        )
+        .unwrap();
+        let data_key = random_key();
+        let secrets = json!({ "apiKey": "FAKE-LEGACY-KEY-0000", "dataKey": base64::engine::general_purpose::STANDARD.encode(data_key) });
+        fs::write(
+            dir.join("secrets.bin"),
+            legacy_encrypt(&os_key, secrets.to_string().as_bytes()),
+        )
+        .unwrap();
+        let private = json!({ "dictionary": ["Fakeword"], "snippets": [{ "trigger": "sig", "text": "Fake Sig" }], "corrections": [] });
+        fs::write(
+            dir.join("private.bin"),
+            legacy_encrypt(&os_key, private.to_string().as_bytes()),
+        )
+        .unwrap();
+        let id = format!("{}abcd1234", "mfake0001");
+        let history = json!([{ "id": id, "ts": now_ms(), "hasAudio": true, "status": "failed", "error": "x", "mode": "dictate", "app": "Notepad", "raw": "", "text": "", "words": 0, "durationMs": 1000, "engine": "" }]);
+        let mut hist = legacy_encrypt(&os_key, history.to_string().as_bytes());
+        if corrupt_history {
+            let n = hist.len();
+            hist[n - 1] ^= 0xff;
+        }
+        fs::write(dir.join("history.bin"), hist).unwrap();
+        let pcm: Vec<u8> = (0..4000u32).map(|i| (i % 251) as u8).collect();
+        fs::create_dir_all(dir.join("audio")).unwrap();
+        fs::write(
+            dir.join("audio").join(format!("{id}.vca")),
+            encrypt_audio(&data_key, &pcm).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("audio").join("not-an-id.vca"), b"x").unwrap();
+        (pcm, id)
+    }
+
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap().flatten() {
+                if e.path().is_dir() {
+                    stack.push(e.path());
+                } else {
+                    out.push((e.path(), fs::read(e.path()).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn migrates_from_electron() {
+        let legacy = TempDir::new("legacy");
+        let (pcm, id) = fake_legacy(&legacy.path(), false);
+        let before = snapshot(&legacy.path());
+        let new = TempDir::new("new");
+        let target = new.path().join("app.vocalis.desktop");
+        let mut st = Store::open(target.clone(), Some(legacy.path()));
+        assert_eq!(st.api_key(), "FAKE-LEGACY-KEY-0000");
+        assert_eq!(st.settings().dictionary, vec!["Fakeword"]);
+        assert_eq!(st.settings().snippets.len(), 1);
+        assert_eq!(
+            (
+                st.settings().engine.as_str(),
+                st.settings().languages.clone()
+            ),
+            ("audio", vec!["bn-BD".to_string()])
+        );
+        assert_eq!(
+            (st.stats().words, st.stats().sessions, st.stats().since),
+            (12, 3, 1700000000000)
+        );
+        assert_eq!(st.query_history("", 300).len(), 1);
+        assert_eq!(
+            st.load_audio(&id).as_deref(),
+            Some(&pcm[..]),
+            "old recording readable with the moved data key"
+        );
+        assert!(!target.join("audio").join("not-an-id.vca").exists());
+        st.flush();
+        // Re-encrypted in the new format, nothing in plain text.
+        for f in ["secrets.bin", "private.bin", "history.bin"] {
+            let b = fs::read(target.join(f)).unwrap();
+            assert!(b.starts_with(MAGIC), "{f}");
+            assert!(!String::from_utf8_lossy(&b).contains("Fake"), "{f}");
+        }
+        assert!(
+            !fs::read_to_string(target.join("settings.json"))
+                .unwrap()
+                .contains("Fakeword")
+        );
+        // Legacy folder untouched.
+        assert_eq!(snapshot(&legacy.path()), before);
+
+        // Never imported twice, even after everything was erased.
+        st.erase_all();
+        drop(st);
+        let st = Store::open(target.clone(), Some(legacy.path()));
+        assert!(st.api_key().is_empty() && st.settings().dictionary.is_empty());
+        assert_eq!(st.query_history("", 300).len(), 0);
+        assert_eq!(snapshot(&legacy.path()), before);
+    }
+
+    #[test]
+    fn migration_skips_undecryptable_files() {
+        let legacy = TempDir::new("legacy2");
+        let (_, id) = fake_legacy(&legacy.path(), true);
+        let new = TempDir::new("new2");
+        let st = Store::open(new.path(), Some(legacy.path()));
+        assert_eq!(st.api_key(), "FAKE-LEGACY-KEY-0000");
+        assert_eq!(st.settings().dictionary, vec!["Fakeword"]);
+        assert_eq!(st.query_history("", 300).len(), 0);
+        assert!(
+            !new.path().join("history.bin").exists()
+                || matches!(
+                    read_encrypted(&new.path().join("history.bin")),
+                    Loaded::Ok(_)
+                )
+        );
+        // History did not load from disk (missing, secrets ok), so the orphan is swept.
+        st.flush();
+        assert!(!new.path().join("audio").join(format!("{id}.vca")).exists());
+
+        // A wrong Local State key: nothing encrypted migrates, plain files do.
+        let legacy3 = TempDir::new("legacy3");
+        fake_legacy(&legacy3.path(), false);
+        let other = dpapi::protect(&random_key(), b"").unwrap();
+        let enc_key = base64::engine::general_purpose::STANDARD
+            .encode([b"DPAPI".as_slice(), &other].concat());
+        fs::write(
+            legacy3.path().join("Local State"),
+            json!({ "os_crypt": { "encrypted_key": enc_key } }).to_string(),
+        )
+        .unwrap();
+        let new3 = TempDir::new("new3");
+        let st = Store::open(new3.path(), Some(legacy3.path()));
+        assert!(st.api_key().is_empty());
+        assert_eq!(st.settings().engine, "audio");
+        assert!(!new3.path().join("audio").exists());
+    }
+
+    #[test]
+    fn no_legacy_folder() {
+        let new = TempDir::new("nolegacy");
+        let missing = new.path().join("does-not-exist");
+        let st = Store::open(new.path().join("data"), Some(missing));
+        assert!(st.encryption());
+        assert!(!new.path().join("data").join(MIGRATED_MARKER).exists());
+    }
+}
+
+/// "2026-12-10 14:03 UTC" for a time in ms since 1970 (no time-zone database needed).
+pub fn utc_minute(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60
+    )
+}
+
+pub fn history_markdown(entries: &[HistoryEntry]) -> String {
+    let mut out = String::from("# Vocalis history\n");
+    for e in entries.iter().filter(|e| !e.text.trim().is_empty()) {
+        let app = if e.app.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", e.app)
+        };
+        out.push_str(&format!(
+            "\n## {}{app}\n\n{}\n",
+            utc_minute(e.ts),
+            e.text.trim()
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn utc_minutes_are_right() {
+        assert_eq!(utc_minute(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc_minute(1_796_911_380_000), "2026-12-10 14:03 UTC");
+        assert_eq!(utc_minute(951_782_400_000), "2000-02-29 00:00 UTC");
+    }
+
+    #[test]
+    fn markdown_lists_dictations_and_skips_empty_ones() {
+        let e = |ts, app: &str, text: &str| HistoryEntry {
+            ts,
+            app: app.into(),
+            text: text.into(),
+            ..Default::default()
+        };
+        let md = history_markdown(&[
+            e(0, "Notepad", " Hello. "),
+            e(60_000, "", ""),
+            e(120_000, "", "আমি"),
+        ]);
+        assert_eq!(
+            md,
+            "# Vocalis history\n\n## 1970-01-01 00:00 UTC · Notepad\n\nHello.\n\n## 1970-01-01 00:02 UTC\n\nআমি\n"
+        );
+    }
+}

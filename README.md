@@ -1,0 +1,145 @@
+<div align="center">
+
+<img src="assets/icon.png" width="96" alt="Vocalis logo">
+
+# Vocalis
+
+**Speak in any language. Clean text appears at your cursor, in any Windows app.**
+
+Open-source voice typing for Windows: hold a key and talk, or talk hands-free and watch
+the words appear as you speak. Vocalis removes the "um"s, fixes punctuation, understands
+when you mix languages, and types the result where you are writing.
+
+[![CI](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml/badge.svg)](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/vocalis-labs/vocalis?include_prereleases)](https://github.com/vocalis-labs/vocalis/releases)
+
+[Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Why Vocalis
+
+- **Types while you talk.** In hands-free mode every word lands at the cursor as you say it,
+  and each sentence is tidied up in place when you pause.
+- **Made for people who mix languages.** Say "আজকে meeting টা cancel হয়ে গেছে" and get exactly
+  that: Bangla in Bangla letters, English in English letters. Works the same for Hindi,
+  Urdu, Arabic, Spanish and 100+ other languages.
+- **Bring your own key, keep your data.** Vocalis talks only to Google's Gemini API with
+  your own (free) key. There is no Vocalis server and no account. History stays on your
+  PC, encrypted with your Windows login.
+- **Small and fast.** A native Rust app with a 5 MB installer; no Electron, no background services.
+- **Open source** under the MIT license.
+
+## Install
+
+1. Download `Vocalis_x.y.z_x64-setup.exe` from the [latest release](https://github.com/vocalis-labs/vocalis/releases/latest).
+2. Run it. It installs for your user only (no admin rights) and adds Microsoft WebView2 if
+   Windows lacks it.
+3. Setup opens by itself:
+   - Paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+   - Pick the languages you speak.
+   - Read three short paragraphs aloud so Vocalis can check how it hears you.
+
+> **About the Windows warning.** Until the project has a code-signing certificate,
+> SmartScreen may show "Windows protected your PC". Choose *More info* > *Run anyway*.
+> Every release lists the installer's SHA-256 checksum so you can verify the download.
+
+Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
+
+## Use it
+
+| Shortcut | What it does |
+|---|---|
+| Hold `Ctrl` + `Win` | Talk while holding; the text is typed when you let go |
+| Double-tap `Ctrl` + `Win` | Hands-free: words are typed as you speak; press `Ctrl` + `Win` once to stop |
+| Hold `Ctrl` + `Win` + `Alt` | Command mode: select text first, then say what to do with it ("make this more polite", "translate to English") |
+| `Alt` + `Shift` + `Z` | Paste your last dictation again |
+| `Esc` | Cancel |
+
+While recording, the small pill at the bottom of the screen has buttons: **✕** cancel,
+**↺** start over, **✓** finish now. All shortcuts can be changed in Settings.
+
+## Features
+
+**Dictation**
+- Hold-to-talk and hands-free modes, word-by-word streaming, live caption above the pill.
+- AI cleanup: removes fillers and stutters, keeps only your final version when you correct
+  yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
+- Writing styles per app (casual in chat apps, formal in email, exact in code editors).
+- Command mode to rewrite, translate or reply to selected text by voice.
+- Translation: speak one language and type another, or type Bangla as "Banglish".
+
+**Languages**
+- Automatic detection of 100+ languages, or choose up to eight you speak.
+- Catches the recognizer writing a language in the wrong script (for example Bangla in
+  Hindi letters) and rechecks it against the recording.
+- English words inside other languages stay in English letters.
+
+**Learns from you**
+- Personal dictionary for names and terms.
+- Fix a word once in History and Vocalis fixes it from then on.
+- Snippets: say a short trigger ("my address") to type a longer text.
+
+**Reliable**
+- Several API keys with automatic round-robin when one runs out of quota.
+- Every recording is kept (encrypted) until it is typed; a failed dictation can be retried.
+- Works in elevated windows, terminals and editors; pastes where an app mishandles typed keys.
+- Optional: mute music and videos while you dictate.
+
+**Private**
+- Encrypted history with search, edit, retry and export to Markdown; automatic deletion
+  after a period you choose, or no history at all.
+
+## How it works
+
+```
+ microphone ──► Gemini Live (real-time transcript) ──► live caption / hands-free typing
+      │                                   │
+      └──► encrypted recording            └──► Gemini (cleanup, language check) ──► text at your cursor
+                       │
+                       └──► used again only for a retry or when the live transcript looks wrong
+```
+
+The app is written in Rust with [Tauri 2](https://tauri.app). Keyboard hooks, typing,
+clipboard and audio capture use the Windows APIs directly. The screens are plain
+HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+
+## Privacy
+
+- Audio and text go only to Google's Gemini API, using your API key, under
+  [Google's terms](https://ai.google.dev/gemini-api/terms). With a free key Google may use
+  the data to improve its products; use a paid key if that matters to you.
+- Your keys, settings, history and recordings are stored on your PC only, encrypted with
+  Windows DPAPI (tied to your Windows account).
+- Vocalis has no telemetry, no analytics and no server of its own.
+
+## Build from source
+
+You need [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 20 or newer, and
+the [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/).
+
+```powershell
+git clone https://github.com/vocalis-labs/vocalis.git
+cd vocalis
+npm install
+npm run dev     # run a debug build
+npm test        # JavaScript and Rust tests
+npm run build   # release build and installer in src-tauri/target/release/bundle/nsis/
+```
+
+More in [CONTRIBUTING.md](CONTRIBUTING.md): project layout, test tools (a WAV file can act
+as the microphone), code style and the release process.
+
+## Contributing
+
+Bug reports, translations, ideas and pull requests are welcome. Please read
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Security problems: please report them privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Vocalis Labs and contributors.
+Fonts: Instrument Sans and Geist Mono (SIL Open Font License). Icons: Lucide (ISC).

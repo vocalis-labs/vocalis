@@ -1,0 +1,68 @@
+'use strict';
+// Gives each page the same `window.vocalis` API it had before, backed by the
+// Rust core through Tauri commands and events. A page only gets the calls it
+// needs, and the Rust side also checks which window is calling.
+(() => {
+  const T = window.__TAURI__;
+  if (!T || window.vocalis) return;
+  const invoke = T.core.invoke;
+  const win = T.webviewWindow.getCurrentWebviewWindow();
+  const on = (name) => (cb) => {
+    win.listen(name, (e) => cb(e.payload));
+  };
+  const apis = {
+    app: {
+      state: () => invoke('app_state'),
+      saveSettings: (partial) => invoke('save_settings', { partial }),
+      setKey: (key, extra = false) => invoke('set_key', { key, extra }),
+      removeKey: (index) => invoke('remove_key', { index }),
+      clearKey: () => invoke('clear_key'),
+      models: () => invoke('models'),
+      history: (q) => invoke('history', { q: typeof q === 'string' ? q : '' }),
+      deleteHistory: (id) => invoke('delete_history', { id }),
+      clearHistory: () => invoke('clear_history'),
+      exportHistory: () => invoke('export_history'),
+      retryHistory: (id) => invoke('retry_history', { id }),
+      editHistory: (id, text) => invoke('edit_history', { id, text }),
+      copy: (text) => invoke('copy_text', { text }),
+      recordHotkey: () => invoke('record_hotkey'),
+      openExternal: (url) => invoke('open_external', { url }),
+      eraseAll: () => invoke('erase_all'),
+      mics: () => invoke('mics'),
+      openSetup: () => invoke('open_setup'),
+      onEvent: on('app:event'),
+    },
+    overlay: {
+      onStart: on('ov:start'),
+      onStop: on('ov:stop'),
+      onCancel: on('ov:cancel'),
+      onState: on('ov:state'),
+      onLive: on('ov:live'),
+      onLevel: on('ov:level'),
+      action: (name) => invoke('overlay_action', { name }),
+      hitArea: (rects) => invoke('overlay_hit', { rects }),
+    },
+    toast: {
+      onShow: on('toast:show'),
+      onHide: on('toast:hide'),
+      action: (action, id) => invoke('toast_action', { action, id: id ?? null }),
+    },
+    setup: {
+      state: () => invoke('setup_state'),
+      setKey: (key) => invoke('set_key', { key }),
+      saveSettings: (partial) => invoke('save_settings', { partial }),
+      startReading: () => invoke('setup_record', { action: 'start' }),
+      stopReading: (expected) => invoke('setup_record', { action: 'stop', expected }),
+      cancelReading: () => invoke('setup_record', { action: 'cancel' }),
+      learn: (pairs) => invoke('setup_learn', { pairs }),
+      finish: () => invoke('setup_finish'),
+      openExternal: (url) => invoke('open_external', { url }),
+      onLevel: on('setup:level'),
+      onLive: on('setup:live'),
+    },
+  };
+  // Windows draws the title bar, so the page needs no drag strip of its own.
+  document.documentElement.classList.add('native-frame');
+  const api = apis[win.label];
+  if (api) Object.defineProperty(window, 'vocalis', { value: Object.freeze(api) });
+})();

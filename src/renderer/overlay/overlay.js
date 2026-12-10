@@ -1,0 +1,188 @@
+'use strict';
+// Recording pill: owns the microphone while a session is active, streams
+// 100 ms PCM chunks to the main process and draws the level meter.
+
+const api = window.vocalis;
+const stage = document.getElementById('stage');
+const tally = document.getElementById('tally');
+const tag = document.getElementById('tag');
+const msg = document.getElementById('msg');
+const live = document.getElementById('live');
+const canvas = document.getElementById('wave');
+const g = canvas.getContext('2d');
+
+const BARS = 22;
+const levels = new Array(BARS).fill(0);
+let state = 'hidden';
+let rec = null; // { id, sounds }
+let raf = 0;
+let sfx = null;
+
+// ---------- drawing ----------
+function draw(t) {
+  const w = canvas.width;
+  const h = canvas.height;
+  g.clearRect(0, 0, w, h);
+  const gap = 4;
+  const bw = (w - gap * (BARS - 1)) / BARS;
+  for (let i = 0; i < BARS; i++) {
+    let v;
+    if (state === 'processing') {
+      // A slow travelling swell while Gemini works.
+      v = 0.18 + 0.22 * Math.max(0, Math.sin(t / 260 - i * 0.45));
+    } else {
+      v = Math.max(0.08, levels[i]);
+    }
+    const bh = Math.max(4, v * h);
+    const x = i * (bw + gap);
+    const y = (h - bh) / 2;
+    g.fillStyle = `rgba(243, 239, 231, ${state === 'processing' ? 0.55 : 0.92})`;
+    roundRect(x, y, bw, bh, bw / 2);
+  }
+  raf = state === 'recording' || state === 'processing' ? requestAnimationFrame(draw) : 0;
+}
+
+function roundRect(x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.fill();
+}
+
+function pushLevel(rms) {
+  // Speech RMS is small; a soft curve makes quiet voices visible.
+  const v = Math.min(1, Math.pow(rms * 6, 0.7));
+  levels.shift();
+  levels.push(v);
+  tally.style.transform = `scale(${1 + v * 0.5})`;
+}
+
+function setState(next, opts = {}) {
+  state = next;
+  stage.dataset.state = next;
+  if (next === 'recording' || next === 'processing') {
+    if (!raf) raf = requestAnimationFrame(draw);
+  }
+  if (next !== 'recording') tally.style.transform = '';
+  if (opts.mode !== undefined || opts.handsFree !== undefined) {
+    const parts = [];
+    if (opts.mode === 'command') parts.push('Command');
+    if (opts.handsFree) parts.push(window.icon('lock', 12) + 'Hands-free');
+    tag.innerHTML = parts.join(' · ');
+    requestAnimationFrame(reportHitArea);
+  }
+  if (next === 'processing') tag.textContent = '';
+  if (typeof reportHitArea === 'function') reportHitArea();
+}
+
+function showMessage(kind, text) {
+  const icons = { done: 'check', info: 'info', warning: 'circle-alert', error: 'circle-alert' };
+  msg.innerHTML = window.icon(icons[kind] || 'info', 16);
+  const span = document.createElement('span');
+  span.textContent = text || (kind === 'done' ? 'Inserted' : '');
+  msg.appendChild(span);
+  setState(kind);
+}
+
+// ---------- sound cues (quiet, short) ----------
+function cue(freq) {
+  try {
+    sfx = sfx || new AudioContext();
+    const o = sfx.createOscillator();
+    const v = sfx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    v.gain.setValueAtTime(0.0001, sfx.currentTime);
+    v.gain.exponentialRampToValueAtTime(0.05, sfx.currentTime + 0.01);
+    v.gain.exponentialRampToValueAtTime(0.0001, sfx.currentTime + 0.09);
+    o.connect(v).connect(sfx.destination);
+    o.start();
+    o.stop(sfx.currentTime + 0.1);
+  } catch {}
+}
+
+// ---------- recording ----------
+// The microphone lives in the native core; this page only shows the level,
+// the live words and the buttons.
+function start({ id, sounds, mode, handsFree }) {
+  rec = { id, sounds };
+  levels.fill(0);
+  live.textContent = '';
+  setState('recording', { mode, handsFree });
+  if (sounds) cue(740);
+}
+
+function stop({ id }) {
+  if (!rec || rec.id !== id) return;
+  if (rec.sounds) cue(520);
+  rec = null;
+}
+
+function cancel({ id }) {
+  if (rec && rec.id === id) rec = null;
+  live.textContent = '';
+}
+
+// ---------- buttons ----------
+// The window ignores the mouse except over the pill, so it never blocks
+// clicks on the app below. Clicking never takes focus from that app.
+const pill = document.getElementById('pill');
+// The overlay window only exists where something is drawn: the pill (with room
+// for its shadow) and the live-text bubble. Everywhere else clicks go straight
+// to the app underneath. Offsets ignore the stage's scale-in transform.
+function box(el, m) {
+  let x = 0;
+  let y = 0;
+  for (let e = el; e; e = e.offsetParent) {
+    x += e.offsetLeft;
+    y += e.offsetTop;
+  }
+  return { x: x - m, y: y - m, w: el.offsetWidth + 2 * m, h: el.offsetHeight + 2 * m, scale: window.devicePixelRatio || 1 };
+}
+let lastHit = '';
+function reportHitArea() {
+  const rects = [];
+  if (state !== 'hidden') {
+    rects.push(box(pill, 14));
+    if (live.textContent && (state === 'recording' || state === 'processing')) rects.push(box(live, 2));
+  }
+  const key = JSON.stringify(rects);
+  if (key === lastHit) return;
+  lastHit = key;
+  api.hitArea(rects).catch(() => {});
+}
+const hitObserver = new ResizeObserver(reportHitArea);
+hitObserver.observe(pill);
+hitObserver.observe(live);
+stage.addEventListener('transitionend', reportHitArea);
+const BTN_ICONS = { cancel: 'x', restart: 'rotate-ccw', done: 'check' };
+for (const b of document.querySelectorAll('.pill-btn')) {
+  b.innerHTML = window.icon(BTN_ICONS[b.dataset.action], 15);
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  b.addEventListener('click', () => api.action(b.dataset.action).catch(() => {}));
+}
+
+// ---------- wiring ----------
+api.onStart(start);
+api.onStop(stop);
+api.onCancel(cancel);
+api.onLevel((rms) => {
+  if (state === 'recording') pushLevel(rms);
+});
+api.onLive((text) => {
+  // Keep the newest words visible: show the tail of long transcripts.
+  live.textContent = text.length > 180 ? '… ' + text.slice(-180) : text;
+});
+api.onState((s) => {
+  if (s.state === 'hidden') {
+    setState('hidden');
+    live.textContent = '';
+  } else if (s.state === 'recording' || s.state === 'processing') {
+    setState(s.state, s);
+  } else {
+    showMessage(s.state, s.message);
+  }
+});
