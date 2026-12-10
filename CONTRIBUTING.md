@@ -61,10 +61,11 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/input.rs        typing and pasting into other apps
   src/audio.rs        microphone capture
   src/store.rs        encrypted settings and history (DPAPI)
+  src/update.rs       automatic updates from GitHub Releases
   testdata/           golden test cases
   icons/              installer and window icons
 assets/               logo and tray icons (made by `npm run assets`)
-scripts/              version tool, asset builder, signing helper
+scripts/              version tool, asset builder, release notes, updater manifest, signing helper
 test/                 JavaScript tests
 docs/                 design notes
 ```
@@ -346,6 +347,28 @@ portable zip, writes `SHA256SUMS.txt`, and drafts the GitHub release with
 notes taken from CHANGELOG.md (`scripts/release-notes.mjs`). Betas are marked
 *Pre-release* automatically and never become *Latest*. A maintainer reviews
 the draft and publishes it.
+
+### Automatic updates
+
+Installed copies update themselves from the published releases, so every
+release must carry two extra files:
+
+- `Vocalis_<version>_x64-setup.exe.sig`, made by `npm run build:release` when
+  the updater signing key is set. Installed copies refuse an installer
+  without a valid signature, and the signature must name the release's
+  version.
+- `latest.json`, made by
+  `node scripts/updater-manifest.mjs <version> <setup.exe.sig> latest.json`.
+
+The signing key is the project's most sensitive secret: anyone who has it
+can ship code to every installed copy. Only the release team keeps it,
+outside the repository, with a backup offline. The release workflow reads it
+from the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+repository secrets. To build a release by hand, set the same two variables
+(the first may be the key file's path) and run `npm run build:release`.
+If the key is lost, installed copies can no longer update; a new key needs a
+release that people install by hand. `npm run build` makes an unsigned build
+for testing, which never needs the key.
 
 ## Licensing of contributions
 

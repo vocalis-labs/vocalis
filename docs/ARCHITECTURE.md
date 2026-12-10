@@ -58,7 +58,25 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 - The web windows can only call the commands registered in `main.rs`;
   `capabilities/default.json` grants nothing else. The pages run under a
   strict Content Security Policy with local fonts and no remote code.
-- The only network destination is the Gemini API.
+- The only network destinations are the Gemini API and, for updates, the
+  project's GitHub Releases.
+
+## Updates
+
+- `update.rs` uses the Tauri updater. An installed copy checks a minute after
+  it starts and every six hours. Stable versions read `latest.json` from the
+  release marked *Latest*; a beta reads the release list and follows the
+  newest release of either kind.
+- The installer is downloaded only from this repository's releases and must
+  carry a valid signature from the updater key, and the signature must name
+  the same version as the manifest (`requireSignedVersion`), so an old
+  release cannot be passed off as a new one.
+- Vocalis installs the update silently once nothing has been dictated for two
+  checks in a row, saves its data, and lets the installer start it again. A
+  small `updated.json` in the data folder tells the new version to stay in
+  the tray (or reopen the window) and to say what was installed.
+- The portable build (no `uninstall.exe` next to it) and debug builds never
+  replace themselves.
 
 ## Tests
 
