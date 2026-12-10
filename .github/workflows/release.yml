@@ -36,6 +36,10 @@ jobs:
       - name: Tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build
+        # The updater key signs the installer, so installed copies accept it as an update.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build
       - name: Package the release files
         shell: pwsh
@@ -43,6 +47,7 @@ jobs:
           $v = "$env:GITHUB_REF_NAME".Substring(1)
           $out = New-Item -ItemType Directory -Force release
           Copy-Item "src-tauri/target/release/bundle/nsis/Vocalis_${v}_x64-setup.exe" $out
+          node scripts/updater-manifest.mjs $v "src-tauri/target/release/bundle/nsis/Vocalis_${v}_x64-setup.exe.sig" "$out/latest.json"
           $p = New-Item -ItemType Directory -Force portable
           Copy-Item src-tauri/target/release/vocalis.exe "$p/Vocalis.exe"
           Copy-Item LICENSE "$p/LICENSE.txt"
@@ -63,5 +68,5 @@ jobs:
             *-*) channel="--prerelease --latest=false" ;;
             *) channel="--latest" ;;
           esac
-          gh release create "$GITHUB_REF_NAME" Vocalis_* SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" Vocalis_* SHA256SUMS.txt latest.json \
             --draft --verify-tag $channel --title "$(node ../scripts/release-notes.mjs --title "$v")" --notes-file notes.md

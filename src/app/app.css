@@ -994,3 +994,13 @@ p {
 
 .head-actions { display: flex; gap: 8px; }
 .kbd-static { font-family: var(--mono, monospace); font-size: 12px; padding: 4px 8px; border: 1px solid var(--line, #ddd); border-radius: 6px; color: var(--muted, #666); white-space: nowrap; }
+
+/* Updates: status text beside its button */
+.update-ctl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  max-width: 360px;
+  text-align: right;
+}

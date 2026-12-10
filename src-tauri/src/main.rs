@@ -16,6 +16,7 @@ mod prompts;
 mod speaker;
 mod store;
 mod types;
+mod update;
 mod wav;
 mod win;
 
@@ -350,7 +351,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let s = st.store.lock().unwrap().settings().clone();
     let c = &st.controller;
     let label = format!("Dictate: hold {}", hotkeys::combo_label(&s.hotkeys.dictate));
-    Menu::with_items(
+    let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "open", "Open Vocalis", true, None::<&str>)?,
@@ -399,7 +400,16 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             )?,
             &MenuItem::with_id(app, "quit", "Quit Vocalis", true, None::<&str>)?,
         ],
-    )
+    )?;
+    // An update that waits for the person (automatic updates are off).
+    if let Some(v) = update::offer() {
+        menu.insert(
+            &MenuItem::with_id(app, "update", format!("Update to {v}"), true, None::<&str>)?,
+            0,
+        )?;
+        menu.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+    }
+    Ok(menu)
 }
 
 fn refresh_tray(app: &AppHandle) {
@@ -432,6 +442,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             set_paused(app, !paused);
         }
         "quit" => quit(app),
+        "update" => update::install_now(app),
         _ => {}
     }
 }
@@ -455,13 +466,18 @@ fn set_paused(app: &AppHandle, paused: bool) {
 }
 
 fn quit(app: &AppHandle) {
+    before_exit(app);
+    app.exit(0);
+}
+
+/// Stops any dictation, releases the keyboard hook and saves everything.
+fn before_exit(app: &AppHandle) {
     let st = state(app);
     st.controller.cancel(true);
     if let Some(h) = &st.hotkeys {
         h.shutdown();
     }
     st.store.lock().unwrap().flush();
-    app.exit(0);
 }
 
 // ---------- commands ----------
@@ -491,6 +507,7 @@ fn app_state_json(app: &AppHandle) -> Value {
         "versionLabel": channel::version_label(&app.package_info().version),
         "channel": channel::label(&app.package_info().version),
         "failedCount": store.failed_count(),
+        "update": update::status(),
     })
 }
 
@@ -724,6 +741,20 @@ fn allowed_external(url: &str) -> bool {
         && EXTERNAL_HOSTS.contains(&host.to_ascii_lowercase().as_str())
         && url.len() <= 500
         && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    update::check_now(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    update::install_now(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1150,11 +1181,12 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             open_app_window(app, true);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, retry_history, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, open_setup, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, open_setup, update_check, update_install, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1223,14 +1255,47 @@ fn main() {
             set_tray_recording(false);
 
             let has_key = !store.lock().unwrap().api_key().is_empty();
+            // Started again by an update: stay in the tray unless the window
+            // was open, and say what was installed.
+            let updated = update::take_mark(&data_dir, &handle.package_info().version);
             if !data_dir.join(SETUP_MARK).exists() {
                 open_setup_window(&handle);
             } else {
+                let hidden = match &updated {
+                    Some(m) => !m.show,
+                    None => hidden,
+                };
                 let show = !hidden || !has_key;
                 if open_app_window(&handle, show).is_none() {
                     win::error_box("Vocalis could not open its window. Check that Microsoft Edge WebView2 is installed.");
                 }
             }
+
+            if let Some(m) = updated {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    TauriUi.flash("info", &format!("Vocalis updated to {}", channel::version_label(&semver::Version::parse(&m.version).unwrap_or_else(|_| semver::Version::new(0, 0, 0)))));
+                });
+            }
+
+            let (h1, h2, h3, h4) = (handle.clone(), handle.clone(), handle.clone(), handle.clone());
+            update::start(
+                handle.clone(),
+                update::Hooks {
+                    busy: Box::new(move || state(&h1).controller.busy() || h1.get_webview_window("setup").is_some()),
+                    automatic: Box::new(move || state(&h2).store.lock().unwrap().settings().auto_update),
+                    window_open: Box::new(move || h3.get_webview_window("app").and_then(|w| w.is_visible().ok()).unwrap_or(false)),
+                    changed: Box::new(move |s| {
+                        send_app(&h4, "update", serde_json::to_value(s).unwrap_or_default());
+                        refresh_tray(&h4);
+                    }),
+                    before_exit: {
+                        let h = handle.clone();
+                        Arc::new(move || before_exit(&h))
+                    },
+                    data_dir: data_dir.clone(),
+                },
+            );
 
             // Keep history and recordings within their retention periods.
             let s2 = store.clone();

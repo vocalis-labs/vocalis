@@ -122,6 +122,7 @@ pub fn defaults() -> Settings {
         mute_audio: false,
         mic_device_id: "default".into(),
         launch_at_login: false,
+        auto_update: true,
         max_record_seconds: 360,
         paused: false,
     }
@@ -236,7 +237,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 11] = [
+    let bools: [(&str, &mut bool); 12] = [
         ("cleanup", &mut s.cleanup),
         ("restoreClipboard", &mut s.restore_clipboard),
         ("trailingSpace", &mut s.trailing_space),
@@ -245,6 +246,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
         ("streamTyping", &mut s.stream_typing),
         ("muteAudio", &mut s.mute_audio),
         ("launchAtLogin", &mut s.launch_at_login),
+        ("autoUpdate", &mut s.auto_update),
         ("historyEnabled", &mut s.history_enabled),
         ("paused", &mut s.paused),
         ("learnFromEdits", &mut s.learn_from_edits),

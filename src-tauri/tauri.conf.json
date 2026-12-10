@@ -44,6 +44,15 @@
       },
       "digestAlgorithm": "sha256",
       "timestampUrl": "http://timestamp.digicert.com"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCNDgzRDlEOUIwOTQyQkUKUldTK1FnbWJuVDFJbXdsWXgwMW5oK2trVXFFaWpVVW9oMFZCMVNuTHdIMWN3NngrTGNoRTlSWk0K",
+      "endpoints": ["https://github.com/vocalis-labs/vocalis/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "quiet" }
     }
   }
 }

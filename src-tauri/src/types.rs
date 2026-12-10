@@ -68,6 +68,8 @@ pub struct Settings {
     /// Microphone name as Windows reports it, or "default".
     pub mic_device_id: String,
     pub launch_at_login: bool,
+    /// Download and install new releases on their own.
+    pub auto_update: bool,
     pub max_record_seconds: i64,
     pub paused: bool,
 }
