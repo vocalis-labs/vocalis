@@ -1,2 +1,20 @@
-# Every change needs approval from a maintainer.
-* @vocalis-labs/maintainers
+# Who is asked to review what. The last matching line wins.
+# Teams are described in GOVERNANCE.md.
+
+# Everything: a maintainer.
+*                               @vocalis-labs/maintainers
+
+# Security-sensitive: encrypted storage, app permissions, security policy.
+/src-tauri/src/store.rs         @vocalis-labs/security
+/src-tauri/src/dpapi.rs         @vocalis-labs/security
+/src-tauri/capabilities/        @vocalis-labs/security
+/SECURITY.md                    @vocalis-labs/security
+/.github/workflows/security.yml @vocalis-labs/security
+/.github/workflows/codeql.yml   @vocalis-labs/security
+
+# Releases: release workflow, version and signing tools.
+/.github/workflows/release.yml  @vocalis-labs/release
+/scripts/release-notes.mjs      @vocalis-labs/release
+/scripts/set-version.mjs        @vocalis-labs/release
+/scripts/sign.ps1               @vocalis-labs/release
+/scripts/portable-readme.txt    @vocalis-labs/release
