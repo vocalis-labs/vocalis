@@ -19,6 +19,14 @@ const files = {
     get: (t) => /\[package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(t)?.[1],
     set: (t, v) => t.replace(/(\[package\][^[]*?\nversion\s*=\s*")[^"]+(")/, `$1${v}$2`),
   },
+  'README.md': {
+    get: (t) => /badge\/version-(\d+\.\d+\.\d+(?:--[0-9A-Za-z.-]+)?)-/.exec(t)?.[1]?.replace(/--/g, '-'),
+    set: (t, v) =>
+      t.replace(
+        /\[!\[Version [^\]]+\]\(https:\/\/img\.shields\.io\/badge\/version-[^-)]+(?:--[^-)]+)*-/,
+        `[![Version ${v}](https://img.shields.io/badge/version-${v.replace(/-/g, '--')}-`,
+      ),
+  },
   'src-tauri/Cargo.lock': {
     get: (t) => /\[\[package\]\]\nname = "vocalis"\nversion = "([^"]+)"/.exec(t)?.[1],
     set: (t, v) => t.replace(/(\[\[package\]\]\nname = "vocalis"\nversion = ")[^"]+(")/, `$1${v}$2`),
