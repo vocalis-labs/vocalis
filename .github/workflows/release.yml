@@ -37,25 +37,31 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build
         run: npx tauri build
+      - name: Package the release files
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".Substring(1)
+          $out = New-Item -ItemType Directory -Force release
+          Copy-Item "src-tauri/target/release/bundle/nsis/Vocalis_${v}_x64-setup.exe" $out
+          $p = New-Item -ItemType Directory -Force portable
+          Copy-Item src-tauri/target/release/vocalis.exe "$p/Vocalis.exe"
+          Copy-Item LICENSE "$p/LICENSE.txt"
+          (Get-Content scripts/portable-readme.txt -Raw).Replace('{version}', $v) |
+            Set-Content "$p/README.txt" -Encoding utf8
+          Compress-Archive -Path "$p/*" -DestinationPath "$out/Vocalis_${v}_x64_portable.zip"
       - name: Draft the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          dir=src-tauri/target/release/bundle/nsis
-          exe="$dir/Vocalis_${v}_x64-setup.exe"
-          (cd "$dir" && sha256sum "Vocalis_${v}_x64-setup.exe" > "Vocalis_${v}_x64-setup.exe.sha256")
-          node -e '
-            const v = process.argv[1];
-            const text = require("fs").readFileSync("CHANGELOG.md", "utf8");
-            const start = text.indexOf("## [" + v + "]");
-            if (start < 0) { console.error("CHANGELOG.md has no section for " + v); process.exit(1); }
-            const rest = text.slice(start).split("\n").slice(1).join("\n");
-            const end = rest.search(/^## \[|^\[[^\]]+\]: /m);
-            // Release pages keep line breaks, so join the wrapped lines.
-            const notes = (end < 0 ? rest : rest.slice(0, end)).trim().replace(/\n {2,}/g, " ");
-            require("fs").writeFileSync("notes.md", notes + "\n");
-          ' "$v"
-          gh release create "$GITHUB_REF_NAME" "$exe" "$exe.sha256" \
-            --draft --verify-tag --title "Vocalis $v" --notes-file notes.md
+          cd release
+          sha256sum Vocalis_* > SHA256SUMS.txt
+          node ../scripts/release-notes.mjs "$v" SHA256SUMS.txt notes.md
+          # A version like 1.2.0-beta.1 is a pre-release and never "Latest".
+          case "$v" in
+            *-*) channel="--prerelease --latest=false" ;;
+            *) channel="--latest" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" Vocalis_* SHA256SUMS.txt \
+            --draft --verify-tag $channel --title "Vocalis $v" --notes-file notes.md

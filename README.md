@@ -12,7 +12,7 @@ when you mix languages, and types the result where you are writing.
 
 [![CI](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vocalis-labs/vocalis/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
+[![Stable 1.1.0](https://img.shields.io/badge/stable-1.1.0-1f1c18.svg)](https://github.com/vocalis-labs/vocalis/releases/latest)
 
 [Download](#install) · [Features](#features) · [How it works](#how-it-works) · [Privacy](#privacy) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
@@ -48,6 +48,11 @@ when you mix languages, and types the result where you are writing.
 > Every release lists the installer's SHA-256 checksum so you can verify the download.
 
 Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
+
+**Want new features early?** Beta versions (for example `1.2.0-beta.1`) are on the
+[Releases page](https://github.com/vocalis-labs/vocalis/releases), marked *Pre-release*.
+They may have bugs; reports help a lot. To go back, install the latest stable version
+over the beta; your settings and history stay.
 
 ## Use it
 

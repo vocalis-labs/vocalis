@@ -107,13 +107,31 @@ Maintainers squash-merge, so your pull request becomes one commit on `main`.
 
 ## Versions and releases
 
-Vocalis uses [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
+Vocalis uses [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH
+(breaking change, new feature, fix). There are two release channels:
 
-1. `npm run version:set -- 1.2.0` sets the version in every file.
-2. Move the `Unreleased` notes in CHANGELOG.md under the new version.
-3. Merge that pull request, then tag `main`: `git tag v1.2.0 && git push origin v1.2.0`.
-4. The release workflow builds the installer and drafts a GitHub release with
-   its SHA-256 checksum; a maintainer reviews and publishes it.
+| Channel | Version | Where | For |
+|---|---|---|---|
+| **Stable** | `1.2.0` | GitHub release marked *Latest* | Everyone |
+| **Beta** | `1.2.0-beta.1`, `1.2.0-beta.2`, ... | GitHub release marked *Pre-release* | Testers who want changes early |
+
+Every change reaches users as a beta first:
+
+1. Changes are merged into `main` with a line under `## [Unreleased]` in
+   CHANGELOG.md.
+2. **Beta:** `npm run version:set -- 1.2.0-beta.1`, rename `Unreleased` to
+   `## [1.2.0-beta.1] - <date>` (and start a new empty `Unreleased`), merge,
+   then tag `main`: `git tag v1.2.0-beta.1 && git push origin v1.2.0-beta.1`.
+   Fixes found while testing go out as `-beta.2`, `-beta.3` and so on.
+3. **Stable:** when a beta has had no new problems for about a week,
+   `npm run version:set -- 1.2.0`, add a `## [1.2.0]` section that sums up
+   all of its betas, merge, and tag `v1.2.0`.
+
+For each tag the release workflow runs the tests, builds the installer and a
+portable zip, writes `SHA256SUMS.txt`, and drafts the GitHub release with
+notes taken from CHANGELOG.md (`scripts/release-notes.mjs`). Betas are marked
+*Pre-release* automatically and never become *Latest*. A maintainer reviews
+the draft and publishes it.
 
 ## License
 
