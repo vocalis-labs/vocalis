@@ -42,8 +42,15 @@ app shows to users should be short, plain and easy to translate.
 ## Project layout
 
 ```
-src-tauri/            the app (Rust, Tauri 2)
-  src/main.rs         windows, tray, commands, Windows glue
+src/                  the app's screens (plain HTML, CSS, JavaScript)
+  app/                main window: overview, history, settings, ...
+  setup/              first-run setup
+  overlay/            the recording pill
+  toast/              small notices
+  shared/             styles, fonts, icons and the bridge to Rust
+src-tauri/            the app itself (Rust, Tauri 2)
+  src/main.rs         windows, tray and the commands the screens can call
+  src/win.rs          Win32 helpers (window regions, clipboard, dialogs)
   src/controller.rs   one dictation from key press to typed text
   src/live.rs         Gemini Live (real-time transcript)
   src/gemini.rs       Gemini REST calls (cleanup, audio fallback, commands)
@@ -54,8 +61,9 @@ src-tauri/            the app (Rust, Tauri 2)
   src/input.rs        typing and pasting into other apps
   src/audio.rs        microphone capture
   src/store.rs        encrypted settings and history (DPAPI)
-  src/testdata/       golden test cases
-src/renderer/         the app's screens (plain HTML, CSS, JavaScript)
+  testdata/           golden test cases
+  icons/              installer and window icons
+assets/               logo and tray icons (made by `npm run assets`)
 scripts/              version tool, asset builder, signing helper
 test/                 JavaScript tests
 docs/                 design notes
@@ -93,7 +101,7 @@ npm run version:check   # version is the same in every file
   mono WAV as the microphone, for repeatable end-to-end runs.
 - `VOCALIS_VERBOSE=1` prints which engine and fallback ran. It never prints
   transcript text.
-- Golden cases in `src-tauri/src/testdata/golden.json` pin prompts, language
+- Golden cases in `src-tauri/testdata/golden.json` pin prompts, language
   checks and memory behaviour. If you change a prompt on purpose, refresh them
   with `UPDATE_GOLDEN=1 npm run test:rust`, then review the diff.
 - Controller behaviour is tested with fake AI and fake Windows layers in

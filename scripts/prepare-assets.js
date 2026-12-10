@@ -1,5 +1,5 @@
 'use strict';
-// Copies bundled fonts and the Lucide icons we use into the renderer, and
+// Copies bundled fonts and the Lucide icons we use into the app screens, and
 // draws the app/tray icons as PNGs. Run with `npm run assets`.
 // Fonts: Instrument Sans (OFL), Geist Mono (OFL). Icons: Lucide (ISC).
 
@@ -8,7 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 
 const root = path.join(__dirname, '..');
-const shared = path.join(root, 'src', 'renderer', 'shared');
+const shared = path.join(root, 'src', 'shared');
 fs.mkdirSync(path.join(shared, 'fonts'), { recursive: true });
 fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
 

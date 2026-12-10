@@ -65,7 +65,7 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 - `controller_tests.rs` drives the whole dictation flow with fake AI and fake
   Windows layers (hold, hands-free, streaming, retries, focus changes, key
   rotation, speaker muting).
-- `src/testdata/golden.json` holds about 4,600 recorded input/output pairs for
+- `testdata/golden.json` holds about 4,600 recorded input/output pairs for
   prompts, language checks and memory, so behaviour changes are visible in
   review.
 - `test/*.test.js` covers the setup screen's word matching.
