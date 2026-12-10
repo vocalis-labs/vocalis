@@ -18,9 +18,10 @@ when you mix languages, and types the result where you are writing.
 
 <br>
 
-<img src="docs/screenshots/history.png" width="820" alt="Vocalis History page with dictations in English, Bangla and Banglish, each with the app it was typed into, the word count and the length">
+<img src="docs/screenshots/demo.gif" width="560" alt="Vocalis typing into an empty text window while someone speaks: an English sentence, then a Bangla sentence, then a Bangla sentence with English words. A small recording pill with a live caption sits at the bottom.">
 
-<sub>History keeps every dictation with the app it went to. These are example dictations.</sub>
+<sub>Hands-free dictation: the words appear as they are spoken, then each sentence is tidied up.
+The voice is a synthetic sample, played into Vocalis's test microphone.</sub>
 
 Created by [Sakebul Islam](https://github.com/Sakebul-islam) · Built with Rust and Tauri
 
@@ -58,6 +59,10 @@ Created by [Sakebul Islam](https://github.com/Sakebul-islam) · Built with Rust 
 > Every release lists the installer's SHA-256 checksum so you can verify the download.
 
 Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
+
+<img src="docs/screenshots/history.png" width="820" alt="Vocalis History page with dictations in English, Bangla and Banglish, each with the app it was typed into, the word count and the length">
+
+<sub>History keeps every dictation with the app it went to. These are example dictations.</sub>
 
 <table>
   <tr>
