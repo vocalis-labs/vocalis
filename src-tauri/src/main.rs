@@ -1093,9 +1093,16 @@ async fn mic_test(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
             device.clone()
         };
         let a = app.clone();
+        let seen = Arc::new(Mutex::new((0usize, 0usize)));
+        let seen2 = seen.clone();
         let rec = open_mic(
             &device,
-            Box::new(|_| {}),
+            Box::new(move |pcm: Vec<u8>| {
+                let (c, t) = mics::count_clipped(&pcm);
+                let mut g = seen2.lock().unwrap();
+                g.0 += c;
+                g.1 += t;
+            }),
             Box::new(move |rms: f32| {
                 let _ = a.emit_to(
                     "app",
@@ -1111,11 +1118,12 @@ async fn mic_test(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
         };
         std::thread::sleep(Duration::from_secs(4));
         let peak = rec.stop();
+        let (clipped, total) = *seen.lock().unwrap();
         json!({
             "ok": true,
             "device": shown,
             "bluetooth": mics::is_bluetooth_headset(&shown),
-            "verdict": mics::verdict(peak),
+            "verdict": mics::verdict(peak, clipped, total),
         })
     })
     .await
