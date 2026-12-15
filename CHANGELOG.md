@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-15
+
 ### Changed
 - Dictations are typed sentence by sentence while you speak, both when
   holding the shortcut and in hands-free mode. Vocalis finds the pauses in
@@ -144,7 +146,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/vocalis-labs/vocalis/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/vocalis-labs/vocalis/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/vocalis-labs/vocalis/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/vocalis-labs/vocalis/compare/v1.4.1...v1.5.0
