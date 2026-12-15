@@ -8,6 +8,12 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Hold-to-talk no longer turns into hands-free by accident. If you pressed
+  Ctrl+Win, let go for a moment and pressed again (a slipped finger), the
+  pill kept listening after you let go, so it looked frozen. Hands-free now
+  needs two quick taps; a second press that you hold stops when you let go.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added
