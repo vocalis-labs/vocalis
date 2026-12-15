@@ -698,6 +698,8 @@ p {
 .lab-table th, .lab-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .lab-table th { font-weight: 600; color: var(--text-2); }
 .lab-table tr.best td:nth-child(2) { color: var(--ok); font-weight: 600; }
+/* .btn sets display, which would beat the browser's hidden rule. */
+.btn[hidden] { display: none; }
 .btn-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .mic-box { display: grid; gap: 8px; min-width: 0; }
 .mic-order { display: grid; gap: 6px; }
