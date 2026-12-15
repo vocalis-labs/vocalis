@@ -19,6 +19,7 @@ mod speaker;
 mod store;
 mod types;
 mod update;
+mod variables;
 mod voice;
 mod wav;
 mod win;
@@ -1210,7 +1211,15 @@ impl Native for RealNative {
         active_app::focus_app(app)
     }
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str {
-        input::insert_text(text, restore_clipboard, method)
+        let (text, back) = variables::split_cursor(text);
+        let how = input::insert_text(&text, restore_clipboard, method);
+        if how != "failed" {
+            input::caret_left(back);
+        }
+        how
+    }
+    fn clipboard_text(&self) -> String {
+        input::clipboard_text()
     }
     fn capture_selection(&self) -> String {
         input::capture_selection()
@@ -1219,12 +1228,18 @@ impl Native for RealNative {
         input::tap(0x5A, &[0x11]);
     }
     fn type_live(&self, text: &str, paste: bool) -> bool {
+        let (text, back) = variables::split_cursor(text);
         let go = || {
-            if paste {
-                return input::insert_text(text, true, "paste") != "failed";
+            let ok = if paste {
+                input::insert_text(&text, true, "paste") != "failed"
+            } else {
+                input::wait_modifiers_released(std::time::Duration::from_millis(1500));
+                input::type_text(&text).ok
+            };
+            if ok {
+                input::caret_left(back);
             }
-            input::wait_modifiers_released(std::time::Duration::from_millis(1500));
-            input::type_text(text).ok
+            ok
         };
         // Hold-to-talk: the shortcut is still down while a sentence goes in.
         match &self.hotkeys {

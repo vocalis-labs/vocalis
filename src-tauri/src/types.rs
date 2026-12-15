@@ -50,6 +50,8 @@ pub struct Settings {
     pub app_styles: Vec<AppStyleRule>,
     pub dictionary: Vec<String>,
     pub snippets: Vec<Snippet>,
+    /// Write `{date}` and `{time}` in snippets in Bangla.
+    pub bangla_dates: bool,
     pub corrections: Vec<Correction>,
     pub learn_from_edits: bool,
     pub history_enabled: bool,
