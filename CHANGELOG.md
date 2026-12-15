@@ -8,6 +8,15 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Text appears sooner after a dictation ends. Since 1.5.1, English
+  dictations whose live transcript used Bengali letters were sent to
+  Gemini a second time before typing, so longer dictations waited longer.
+- Long dictations no longer lose sentences. When Gemini's live
+  transcription stops listening for a while or falls behind, Vocalis now
+  notices the missed speech and writes the whole dictation from the
+  recording.
+
 ## [1.5.1] - 2026-12-15
 
 ### Fixed
