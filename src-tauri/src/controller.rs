@@ -7,6 +7,7 @@ use crate::active_app::friendly_name;
 use crate::diagnostics::{Timing, Timings};
 use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
 use crate::live::LiveTranscriber;
+use crate::providers::{self, Provider};
 use crate::store::Store;
 use crate::types::*;
 use crate::variables::{self, Clock, Vars};
@@ -270,6 +271,13 @@ pub trait Ai: Send + Sync {
         req: AiRequest,
         cancel: Cancel,
     ) -> BoxFut<Result<Detail, GeminiError>>;
+    /// The same request sent to another provider the person chose.
+    fn generate_with(
+        &self,
+        provider: Provider,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>>;
     fn live(
         &self,
         key: &str,
@@ -307,6 +315,24 @@ impl Ai for GeminiAi {
                     ..Default::default()
                 })
             }
+        })
+    }
+    fn generate_with(
+        &self,
+        provider: Provider,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>> {
+        Box::pin(async move {
+            let o = GenOpts {
+                system: &req.system,
+                parts: req.parts,
+                thinking: req.thinking,
+                timeout: req.timeout,
+                cancel: Some(&cancel),
+                temperature: req.temperature,
+            };
+            providers::generate(&provider, o, req.detail).await
         })
     }
     fn live(
@@ -578,9 +604,12 @@ impl Controller {
         self.store.lock().unwrap().api_key().to_string()
     }
 
-    /// Asks Gemini. When the key is out of quota or rejected and other keys
-    /// are saved, the same request goes to the next key, round robin, and that
-    /// key stays in use for the following dictations.
+    /// Asks Gemini, or the provider the person chose for writing requests
+    /// (see [`providers::route`]). When a Gemini key is out of quota or
+    /// rejected and other keys are saved, the same request goes to the next
+    /// key, round robin, and that key stays in use for the following
+    /// dictations. Another provider's errors come back as they are: the
+    /// request never moves to Gemini on its own.
     async fn ask_ai(
         &self,
         key: String,
@@ -588,6 +617,17 @@ impl Controller {
         req: AiRequest,
         cancel: Cancel,
     ) -> Result<Detail, GeminiError> {
+        let other = {
+            let st = self.store.lock().unwrap();
+            providers::route(
+                st.settings(),
+                |p| st.provider_key(p).to_string(),
+                providers::has_audio(&req.parts),
+            )
+        };
+        if let Some(p) = other {
+            return self.ai.generate_with(p, req, cancel).await;
+        }
         let tries = self.store.lock().unwrap().key_count().max(1);
         let mut key = key;
         let mut attempt = 1;

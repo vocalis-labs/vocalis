@@ -43,6 +43,15 @@ pub struct Settings {
     pub engine: String,
     pub live_model: String,
     pub text_model: String,
+    /// Who gets the writing requests: "gemini", "openai" (any server with the
+    /// OpenAI chat/completions API) or "anthropic". Live is always Gemini.
+    pub provider: String,
+    /// OpenAI-compatible server, without the trailing "/chat/completions".
+    pub openai_base_url: String,
+    pub openai_model: String,
+    /// Send recordings to the OpenAI-compatible model too (it must take audio).
+    pub openai_audio: bool,
+    pub anthropic_model: String,
     pub languages: Vec<String>,
     pub output_language: String,
     pub cleanup: bool,

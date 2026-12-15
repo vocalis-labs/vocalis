@@ -139,6 +139,9 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 - Audio and text go only to Google's Gemini API, using your API key, under
   [Google's terms](https://ai.google.dev/gemini-api/terms). With a free key Google may use
   the data to improve its products; use a paid key if that matters to you.
+- If you choose another writing provider in Settings (an OpenAI-compatible server or
+  Anthropic), the text to clean up goes to that provider with your key for it, under its
+  terms. A key is only ever sent over `https://`, or `http://` to a server on your own PC.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never

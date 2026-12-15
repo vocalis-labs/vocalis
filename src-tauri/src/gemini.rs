@@ -75,7 +75,7 @@ impl Cancel {
     }
 }
 
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(crate) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .user_agent(concat!("Vocalis/", env!("CARGO_PKG_VERSION")))

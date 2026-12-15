@@ -58,8 +58,9 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 - The web windows can only call the commands registered in `main.rs`;
   `capabilities/default.json` grants nothing else. The pages run under a
   strict Content Security Policy with local fonts and no remote code.
-- The only network destinations are the Gemini API and, for updates, the
-  project's GitHub Releases.
+- The only network destinations are the Gemini API, the writing provider
+  the person chose in Settings (if not Gemini; `providers.rs`), and, for
+  updates, the project's GitHub Releases.
 
 ## Updates
 

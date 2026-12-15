@@ -22,6 +22,12 @@ release.
   text only if you tick it. Your API key and recordings are never in it.
   Restoring shows what the file holds first, lets you pick what to bring
   back, and keeps what you already have.
+- Choose another AI provider for writing in Settings > Writing: any
+  OpenAI-compatible server (OpenAI, Groq, OpenRouter, or a model on your
+  PC such as Ollama or LM Studio) or Anthropic. It cleans up, formats,
+  translates and runs commands with its own key, stored encrypted like
+  the Gemini key. Real-time transcription still uses Gemini Live, so a
+  Gemini key is still needed. Gemini stays the default.
 
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that

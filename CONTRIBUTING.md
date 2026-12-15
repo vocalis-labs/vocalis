@@ -53,6 +53,7 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/controller.rs   one dictation from key press to typed text
   src/live.rs         Gemini Live (real-time transcript)
   src/gemini.rs       Gemini REST calls (cleanup, audio fallback, commands)
+  src/providers.rs    other writing providers (OpenAI-compatible, Anthropic)
   src/prompts.rs      every prompt sent to Gemini
   src/variables.rs    {date}, {time}, {clipboard} and {cursor} in snippets
   src/lang.rs         language and script checks

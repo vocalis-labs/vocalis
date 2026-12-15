@@ -13,7 +13,7 @@
 //! Files in the data folder:
 //! - `settings.json`  public settings, pretty JSON
 //! - `stats.json`     usage counters, JSON
-//! - `secrets.bin`    `{"apiKey","apiKeys","dataKey"}` encrypted (format below)
+//! - `secrets.bin`    `{"apiKey","apiKeys","keyIndex","providerKeys","dataKey"}` encrypted (format below)
 //! - `private.bin`    `{"dictionary","snippets","corrections"}` encrypted
 //! - `history.bin`    JSON array of history entries, encrypted
 //! - `audio/<id>.vca` recording: iv(12) | tag(16) | AES-256-GCM ciphertext
@@ -41,6 +41,9 @@ pub const OUTPUT_LANGUAGES: &[&str] = &["as-spoken", "en", "bn", "banglish"];
 pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "verbatim"];
 pub const KEEP_AUDIO: &[&str] = &["all", "failed", "off"];
 pub const INSERT_METHODS: &[&str] = &["type", "paste"];
+pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
+/// Providers other than Gemini, each with one key of its own.
+pub const OTHER_PROVIDERS: &[&str] = &["openai", "anthropic"];
 pub const MAX_HISTORY: usize = 5000;
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -83,6 +86,11 @@ pub fn defaults() -> Settings {
         engine: "hybrid".into(),
         live_model: "gemini-3.5-transcribe-live".into(),
         text_model: "gemini-3.5-flash-lite".into(),
+        provider: "gemini".into(),
+        openai_base_url: "https://api.openai.com/v1".into(),
+        openai_model: String::new(),
+        openai_audio: false,
+        anthropic_model: String::new(),
         languages: vec![],
         output_language: "as-spoken".into(),
         cleanup: true,
@@ -193,6 +201,43 @@ fn valid_model(m: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
+/// A model name another provider accepts: `gpt-4o-mini`, `openai/gpt-4o`,
+/// `llama3.2:3b`, `claude-haiku-5-5@20261001`. Empty means "not set".
+fn valid_provider_model(m: &str) -> bool {
+    m.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'/' | b'@' | b'+')
+    })
+}
+
+/// The base URL of an OpenAI-compatible server, without a trailing slash.
+/// `https://` anywhere; plain `http://` only to this PC, so a key never
+/// crosses a network in clear text. No user name or password in the URL.
+pub fn clean_base_url(raw: &str) -> Option<String> {
+    let u = raw.trim().trim_end_matches('/');
+    if u.is_empty() || u.len() > 300 || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (secure, rest) = if let Some(r) = u.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (false, u.strip_prefix("http://")?)
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || rest.contains(['?', '#']) {
+        return None;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let local = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1";
+    (secure || local).then(|| u.to_string())
+}
+
 fn one_of(v: Option<&Value>, list: &[&str]) -> Option<String> {
     let s = v?.as_str()?;
     list.contains(&s).then(|| s.to_string())
@@ -229,6 +274,24 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     if let Some(m) = js_str(i.get("textModel"), 100).filter(|m| valid_model(m)) {
         s.text_model = m.to_string();
     }
+    if let Some(v) = one_of(i.get("provider"), PROVIDERS) {
+        s.provider = v;
+    }
+    if let Some(u) = js_str(i.get("openaiBaseUrl"), 300).and_then(clean_base_url) {
+        s.openai_base_url = u;
+    }
+    if let Some(m) = js_str(i.get("openaiModel"), 200)
+        .map(js_trim)
+        .filter(|m| valid_provider_model(m))
+    {
+        s.openai_model = m.to_string();
+    }
+    if let Some(m) = js_str(i.get("anthropicModel"), 200)
+        .map(js_trim)
+        .filter(|m| valid_provider_model(m))
+    {
+        s.anthropic_model = m.to_string();
+    }
     if let Some(arr) = i.get("languages").and_then(Value::as_array) {
         s.languages = arr
             .iter()
@@ -238,8 +301,9 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 13] = [
+    let bools: [(&str, &mut bool); 14] = [
         ("cleanup", &mut s.cleanup),
+        ("openaiAudio", &mut s.openai_audio),
         ("restoreClipboard", &mut s.restore_clipboard),
         ("trailingSpace", &mut s.trailing_space),
         ("sounds", &mut s.sounds),
@@ -708,6 +772,8 @@ pub struct Store {
     /// Gemini keys in the order the user added them; `key_index` is the one in use.
     api_keys: Vec<String>,
     key_index: usize,
+    /// One key per other provider ("openai", "anthropic"), same protection.
+    provider_keys: HashMap<String, String>,
     data_key: [u8; 32],
     history: Vec<HistoryEntry>,
     /// Orphan recordings are only swept when history really loaded.
@@ -739,6 +805,7 @@ impl Store {
             encryption,
             api_keys: Vec::new(),
             key_index: 0,
+            provider_keys: HashMap::new(),
             data_key: random_key(),
             history: Vec::new(),
             history_loaded: false,
@@ -779,6 +846,13 @@ impl Store {
             .map(|i| i as usize)
             .filter(|&i| i < st.api_keys.len())
             .unwrap_or(0);
+        if let Some(o) = secrets.get("providerKeys").and_then(Value::as_object) {
+            for p in OTHER_PROVIDERS {
+                if let Some(k) = o.get(*p).and_then(Value::as_str).filter(|k| !k.is_empty()) {
+                    st.provider_keys.insert(p.to_string(), k.to_string());
+                }
+            }
+        }
         // Random 256-bit key for recordings, itself protected by DPAPI.
         let stored_key = secrets
             .get("dataKey")
@@ -880,8 +954,15 @@ impl Store {
     }
 
     pub fn update_settings(&mut self, partial: &Value) -> Settings {
+        let old_base_url = self.settings.openai_base_url.clone();
         self.settings = sanitize(partial, &self.settings);
         self.persist_settings();
+        // A key belongs to one server: never send it to a new address.
+        if self.settings.openai_base_url != old_base_url
+            && self.provider_keys.remove("openai").is_some()
+        {
+            self.save_secrets();
+        }
         if !self.settings.history_enabled && self.history.iter().any(|h| h.status == "ok") {
             let ids: Vec<String> = self
                 .history
@@ -909,7 +990,42 @@ impl Store {
         let data_key = base64::engine::general_purpose::STANDARD.encode(self.data_key);
         // "apiKey" keeps older builds working with the first key.
         let first = self.api_keys.first().cloned().unwrap_or_default();
-        self.write_sealed(SECRETS_FILE, &json!({ "apiKey": first, "apiKeys": self.api_keys, "keyIndex": self.key_index, "dataKey": data_key }));
+        self.write_sealed(SECRETS_FILE, &json!({ "apiKey": first, "apiKeys": self.api_keys, "keyIndex": self.key_index, "providerKeys": self.provider_keys, "dataKey": data_key }));
+    }
+
+    /// The saved key for another provider, or "". Never sent to a page.
+    pub fn provider_key(&self, provider: &str) -> &str {
+        self.provider_keys
+            .get(provider)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    /// Saves (or with "" removes) the key for "openai" or "anthropic".
+    /// False for any other name. Without OS encryption it stays in memory.
+    pub fn set_provider_key(&mut self, provider: &str, key: String) -> bool {
+        if !OTHER_PROVIDERS.contains(&provider) {
+            return false;
+        }
+        if key.is_empty() {
+            self.provider_keys.remove(provider);
+        } else {
+            self.provider_keys.insert(provider.to_string(), key);
+        }
+        self.save_secrets();
+        true
+    }
+
+    /// `{"openai": "••••abcd", ...}` for the providers that have a key.
+    pub fn provider_key_hints(&self) -> Map<String, Value> {
+        OTHER_PROVIDERS
+            .iter()
+            .filter_map(|p| {
+                self.provider_keys
+                    .get(*p)
+                    .map(|k| (p.to_string(), Value::String(Self::hint(k))))
+            })
+            .collect()
     }
 
     /// The key in use. Kept in memory only, never sent to a page.
@@ -1377,6 +1493,7 @@ impl Store {
     pub fn erase_all(&mut self) {
         self.clear_history();
         self.data_key = random_key();
+        self.provider_keys.clear();
         self.clear_api_key();
         self.stats = Stats {
             words: 0,
@@ -1956,6 +2073,131 @@ mod tests {
             read_encrypted(&tmp.path().join("secrets.bin")),
             Loaded::Ok(_)
         ));
+    }
+
+    #[test]
+    fn provider_keys_are_sealed_kept_and_erased() {
+        let dir = TempDir::new("pkeys");
+        let mut st = fresh(&dir);
+        assert_eq!(st.provider_key("openai"), "");
+        assert!(st.provider_key_hints().is_empty());
+        assert!(st.set_provider_key("openai", "sk-openai-secret-9876".into()));
+        assert!(st.set_provider_key("anthropic", "sk-ant-secret-5432".into()));
+        assert!(
+            !st.set_provider_key("gemini", "x".into()),
+            "Gemini keys live apart"
+        );
+        assert!(!st.set_provider_key("other", "x".into()));
+        assert_eq!(
+            Value::Object(st.provider_key_hints()),
+            json!({ "openai": "••••9876", "anthropic": "••••5432" })
+        );
+        st.flush();
+        drop(st);
+        if encryption_available() {
+            let raw = fs::read(dir.path().join(SECRETS_FILE)).unwrap();
+            assert!(
+                !String::from_utf8_lossy(&raw).contains("sk-openai-secret"),
+                "never in clear text"
+            );
+            for f in [SETTINGS_FILE, STATS_FILE] {
+                let txt = fs::read_to_string(dir.path().join(f)).unwrap_or_default();
+                assert!(!txt.contains("secret"), "{f} holds no key");
+            }
+            let mut st = fresh(&dir);
+            assert_eq!(st.provider_key("openai"), "sk-openai-secret-9876");
+            assert_eq!(st.provider_key("anthropic"), "sk-ant-secret-5432");
+            assert!(st.set_provider_key("anthropic", String::new()), "removed");
+            assert_eq!(st.provider_key("anthropic"), "");
+            st.update_settings(&json!({ "openaiBaseUrl": "https://api.openai.com/v1/" }));
+            assert_eq!(
+                st.provider_key("openai"),
+                "sk-openai-secret-9876",
+                "same address"
+            );
+            st.update_settings(&json!({ "openaiBaseUrl": "https://api.groq.com/openai/v1" }));
+            assert_eq!(
+                st.provider_key("openai"),
+                "",
+                "a new address forgets the key"
+            );
+            st.set_provider_key("openai", "sk-openai-secret-9876".into());
+            st.erase_all();
+            assert_eq!(
+                st.provider_key("openai"),
+                "",
+                "erase all: provider keys gone"
+            );
+            drop(st);
+            assert_eq!(fresh(&dir).provider_key("openai"), "");
+        }
+    }
+
+    #[test]
+    fn provider_settings_are_checked() {
+        let d = defaults();
+        assert_eq!(
+            (
+                d.provider.as_str(),
+                d.openai_base_url.as_str(),
+                d.openai_audio
+            ),
+            ("gemini", "https://api.openai.com/v1", false)
+        );
+        let s = sanitize(
+            &json!({ "provider": "openai", "openaiBaseUrl": " https://openrouter.ai/api/v1/ ", "openaiModel": "openai/gpt-4o-mini", "anthropicModel": "claude-haiku-5-5", "openaiAudio": true }),
+            &d,
+        );
+        assert_eq!(s.provider, "openai");
+        assert_eq!(s.openai_base_url, "https://openrouter.ai/api/v1");
+        assert_eq!(s.openai_model, "openai/gpt-4o-mini");
+        assert_eq!(s.anthropic_model, "claude-haiku-5-5");
+        assert!(s.openai_audio);
+        let kept = sanitize(
+            &json!({ "provider": "mistral", "openaiModel": "bad model", "anthropicModel": "a\nb" }),
+            &s,
+        );
+        assert_eq!(
+            (
+                kept.provider.as_str(),
+                kept.openai_model.as_str(),
+                kept.anthropic_model.as_str()
+            ),
+            ("openai", "openai/gpt-4o-mini", "claude-haiku-5-5"),
+            "invalid values change nothing"
+        );
+        assert_eq!(
+            sanitize(&json!({ "openaiModel": "" }), &s).openai_model,
+            "",
+            "cleared"
+        );
+        assert_eq!(
+            sanitize(&json!({ "openaiModel": "llama3.2:3b" }), &s).openai_model,
+            "llama3.2:3b"
+        );
+
+        for ok in [
+            "https://api.groq.com/openai/v1",
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(clean_base_url(ok).is_some(), "{ok}");
+        }
+        for bad in [
+            "",
+            "api.openai.com/v1",
+            "http://api.openai.com/v1",
+            "http://192.168.1.5:11434/v1",
+            "http://localhost.evil.com/v1",
+            "https://user:pass@api.openai.com/v1",
+            "https://api.openai.com/v1?key=1",
+            "ftp://example.com",
+            "https://",
+            "https://exa mple.com",
+        ] {
+            assert!(clean_base_url(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
