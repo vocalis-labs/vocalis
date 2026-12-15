@@ -26,13 +26,32 @@ pub fn is_bluetooth_headset(name: &str) -> bool {
         || n.contains("hfp")
 }
 
-/// What a few seconds of the microphone say about its level. `peak` is 0 to 1.
-pub fn verdict(peak: f32) -> &'static str {
+/// A sample this close to full scale (a hair under 32767) is clipped.
+const CLIPPED: i16 = 32440;
+
+/// How many of the PCM16 samples in `pcm` are clipped, and how many there are.
+pub fn count_clipped(pcm: &[u8]) -> (usize, usize) {
+    let mut clipped = 0;
+    let mut total = 0;
+    for b in pcm.as_chunks::<2>().0 {
+        total += 1;
+        if i16::from_le_bytes(*b).unsigned_abs() >= CLIPPED as u16 {
+            clipped += 1;
+        }
+    }
+    (clipped, total)
+}
+
+/// What a few seconds of the microphone say about its level. `peak` is the
+/// highest 100 ms level (RMS, 0 to 1), which says whether anything came in;
+/// "loud" needs clipped samples (0.2% or more of them), because the RMS of
+/// clipped speech stays far below 1.
+pub fn verdict(peak: f32, clipped: usize, total: usize) -> &'static str {
     if peak < 0.005 {
         "silent"
     } else if peak < 0.05 {
         "quiet"
-    } else if peak > 0.98 {
+    } else if total > 0 && clipped * 500 >= total {
         "loud"
     } else {
         "good"
@@ -85,11 +104,34 @@ mod tests {
         }
     }
 
+    fn pcm(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn clipped_samples_are_counted_at_full_scale_either_way() {
+        assert_eq!(count_clipped(&pcm(&[0, 1000, -1000])), (0, 3));
+        assert_eq!(
+            count_clipped(&pcm(&[32767, -32768, 32440, -32440, 32439])),
+            (4, 5)
+        );
+        assert_eq!(count_clipped(&[]), (0, 0));
+        // A stray odd byte is ignored.
+        assert_eq!(count_clipped(&[0xFF, 0x7F, 0x01]), (1, 1));
+    }
+
     #[test]
     fn level_verdicts() {
-        assert_eq!(verdict(0.0), "silent");
-        assert_eq!(verdict(0.02), "quiet");
-        assert_eq!(verdict(0.3), "good");
-        assert_eq!(verdict(1.0), "loud");
+        assert_eq!(verdict(0.0, 0, 64_000), "silent");
+        assert_eq!(verdict(0.02, 0, 64_000), "quiet");
+        assert_eq!(verdict(0.3, 0, 64_000), "good");
+        // A few clipped samples in a long test are not "too loud".
+        assert_eq!(verdict(0.3, 10, 64_000), "good");
+        // 0.2% or more is.
+        assert_eq!(verdict(0.3, 128, 64_000), "loud");
+        // Clipped speech has a chunk level far below 1: it is still loud.
+        assert_eq!(verdict(0.81, 9_000, 64_000), "loud");
+        // Nothing heard is never "loud".
+        assert_eq!(verdict(0.0, 0, 0), "silent");
     }
 }
