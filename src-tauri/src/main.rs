@@ -43,8 +43,6 @@ use types::*;
 
 const OVERLAY_W: f64 = 560.0;
 const OVERLAY_H: f64 = 170.0;
-const TOAST_W: f64 = 400.0;
-const TOAST_H: f64 = 176.0;
 const SETUP_MARK: &str = "setup.done";
 
 // ---------- shared state ----------
@@ -76,8 +74,6 @@ struct AppState {
 struct Shared {
     app: AppHandle,
     overlay_gen: AtomicU64,
-    toast_gen: AtomicU64,
-    toast_failures: AtomicU64,
     overlay_visible: AtomicBool,
     tray: Mutex<Option<TrayIcon>>,
     recording_icon: AtomicBool,
@@ -286,68 +282,42 @@ impl Ui for TauriUi {
                 partial,
                 can_retry,
             } => {
-                let id = entry.as_ref().map(|e| e.id.clone());
-                let has_raw = entry.as_ref().is_some_and(|e| !e.raw.is_empty());
-                show_toast(
-                    app,
-                    json!({ "id": id, "message": message, "partial": partial, "canRetry": can_retry && entry.is_some(), "hasRaw": has_raw }),
-                );
+                let retry_id = entry.filter(|_| can_retry).map(|e| e.id);
+                show_problem(app, &message, partial, retry_id);
             }
         }
     }
 }
 
-// ---------- retry popup ----------
+// ---------- problems ----------
 
-fn show_toast(app: &AppHandle, mut payload: Value) {
-    let sh = shared();
-    let Some(w) = app.get_webview_window("toast") else {
+/// Shows a dictation that failed, or went in without cleanup, in the pill,
+/// with Retry when its recording was kept. A newer recording is never
+/// covered; the dictation is in History either way.
+fn show_problem(app: &AppHandle, message: &str, partial: bool, retry_id: Option<String>) {
+    if state(app).controller.is_recording() {
         return;
-    };
-    let visible = w.is_visible().unwrap_or(false);
-    let more = if visible {
-        sh.toast_failures.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    let (kind, title) = if partial {
+        ("warning", "Typed without cleanup")
     } else {
-        sh.toast_failures.store(0, Ordering::SeqCst);
-        0
+        ("error", "Dictation didn’t go through")
     };
-    if let Some((x, y, ww, wh, scale)) = work_area_at_cursor(app) {
-        let (pw, ph) = (TOAST_W * scale, TOAST_H * scale);
-        let _ = w.set_size(PhysicalSize::new(pw.round() as u32, ph.round() as u32));
-        let _ = w.set_position(PhysicalPosition::new(
-            (x + ww - pw - 12.0 * scale).round() as i32,
-            (y + wh - ph - 12.0 * scale).round() as i32,
-        ));
-    }
-    payload["more"] = json!(more);
-    let _ = app.emit_to("toast", "toast:show", payload);
-    if !visible {
-        win::show_no_activate(win::hwnd_of(&w));
-    }
-    arm_toast_timer(60000);
+    TauriUi.show();
+    TauriUi.send(
+        "ov:state",
+        json!({ "state": kind, "message": title, "detail": message, "retryId": retry_id }),
+    );
+    hide_overlay_after(if retry_id.is_some() { 12000 } else { 6000 });
 }
 
-fn arm_toast_timer(ms: u64) {
-    let g = shared().toast_gen.fetch_add(1, Ordering::SeqCst) + 1;
+/// Hides the pill after `ms` unless something else has shown it since.
+fn hide_overlay_after(ms: u64) {
+    let g = shared().overlay_gen.load(Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        if shared().toast_gen.load(Ordering::SeqCst) == g {
-            hide_toast();
-        }
-    });
-}
-
-fn hide_toast() {
-    let sh = shared();
-    let g = sh.toast_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    sh.toast_failures.store(0, Ordering::SeqCst);
-    let _ = sh.app.emit_to("toast", "toast:hide", ());
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(180)).await;
-        if shared().toast_gen.load(Ordering::SeqCst) == g
-            && let Some(w) = shared().app.get_webview_window("toast")
-        {
-            let _ = w.hide();
+        if shared().overlay_gen.load(Ordering::SeqCst) == g {
+            TauriUi.hide();
         }
     });
 }
@@ -862,10 +832,32 @@ async fn open_setup(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn overlay_action(app: AppHandle, window: WebviewWindow, name: String) -> CmdResult<()> {
+async fn overlay_action(
+    app: AppHandle,
+    window: WebviewWindow,
+    name: String,
+    id: Option<String>,
+) -> CmdResult<()> {
     guard(&window, &["overlay"])?;
     let c = state(&app).controller.clone();
     match name.as_str() {
+        // A problem shown in the pill: keep it while the pointer is on it.
+        "hold" => {
+            shared().overlay_gen.fetch_add(1, Ordering::SeqCst);
+        }
+        "release" => hide_overlay_after(4000),
+        "dismiss" if !c.is_recording() => TauriUi.hide(),
+        "retry" => {
+            if let Some(id) = id {
+                // The pill never takes focus, so the text goes to the app the
+                // person was typing in.
+                let r = c.retry_entry(&id).await;
+                if r["ok"] != json!(true) {
+                    let msg = r["error"].as_str().unwrap_or("Retry failed").to_string();
+                    show_problem(&app, &msg, false, Some(id));
+                }
+            }
+        }
         "cancel" => c.cancel(false),
         "done" => c.stop().await,
         "restart" => {
@@ -887,50 +879,6 @@ async fn overlay_hit(window: WebviewWindow, rects: Vec<HitRect>) -> CmdResult<()
         win::set_region(win::hwnd_of(&window), &rects);
     }
     Ok(())
-}
-
-#[tauri::command]
-async fn toast_action(
-    app: AppHandle,
-    window: WebviewWindow,
-    action: String,
-    id: Option<String>,
-) -> CmdResult<Value> {
-    guard(&window, &["toast"])?;
-    let st = state(&app);
-    let entry = id
-        .as_deref()
-        .and_then(|id| st.store.lock().unwrap().get_history(id).cloned());
-    Ok(match action.as_str() {
-        "dismiss" => {
-            hide_toast();
-            Value::Null
-        }
-        "hover" => {
-            arm_toast_timer(60000);
-            Value::Null
-        }
-        "open-history" => {
-            hide_toast();
-            open_app_window(&app, true);
-            send_app(&app, "navigate", json!("history"));
-            Value::Null
-        }
-        "copy-raw" => {
-            let ok = entry
-                .as_ref()
-                .is_some_and(|e| !e.raw.is_empty() && win::set_clipboard_text(&e.raw));
-            json!({ "ok": ok })
-        }
-        "retry" if entry.is_some() => {
-            shared().toast_gen.fetch_add(1, Ordering::SeqCst);
-            let c = st.controller.clone();
-            let r = c.retry_entry(&entry.unwrap().id).await;
-            arm_toast_timer(if r["ok"] == json!(true) { 2500 } else { 60000 });
-            r
-        }
-        _ => json!({ "ok": false }),
-    })
 }
 
 // ---------- first-run voice check ----------
@@ -1240,15 +1188,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = SHARED.set(Arc::new(Shared {
                 app: handle.clone(),
                 overlay_gen: AtomicU64::new(0),
-                toast_gen: AtomicU64::new(0),
-                toast_failures: AtomicU64::new(0),
                 overlay_visible: AtomicBool::new(false),
                 tray: Mutex::new(None),
                 recording_icon: AtomicBool::new(true),
@@ -1291,7 +1237,6 @@ fn main() {
                 // Nothing is clickable until the page reports what it draws.
                 win::set_region(win::hwnd_of(&w), &[]);
             }
-            floating(&handle, "toast", "toast/index.html", TOAST_W, TOAST_H);
 
             let tray = TrayIconBuilder::with_id("main")
                 .tooltip(format!("Vocalis {}", handle.package_info().version))

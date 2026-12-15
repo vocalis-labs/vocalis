@@ -44,13 +44,8 @@
       onState: on('ov:state'),
       onLive: on('ov:live'),
       onLevel: on('ov:level'),
-      action: (name) => invoke('overlay_action', { name }),
+      action: (name, id) => invoke('overlay_action', { name, id: id ?? null }),
       hitArea: (rects) => invoke('overlay_hit', { rects }),
-    },
-    toast: {
-      onShow: on('toast:show'),
-      onHide: on('toast:hide'),
-      action: (action, id) => invoke('toast_action', { action, id: id ?? null }),
     },
     setup: {
       state: () => invoke('setup_state'),

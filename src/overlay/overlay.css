@@ -72,6 +72,7 @@ body {
 
 .msg {
   display: none;
+  min-width: 0;
   font-size: 13px;
   line-height: 18px;
   white-space: nowrap;
@@ -113,6 +114,45 @@ body {
 }
 .stage[data-state='error'] .msg .i {
   color: #ff7a5f;
+}
+
+/* A problem: the short title, then the reason, dimmer, cut to fit. */
+.msg .why {
+  color: rgba(243, 239, 231, 0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.msg span:not(.why) {
+  flex: none;
+}
+
+.retry {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: #f3efe7;
+  color: #1c1a17;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease);
+}
+.retry[hidden] {
+  display: none;
+}
+.retry:hover {
+  background: #ffffff;
+}
+.retry:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* Live transcript, newest words on the right. */
@@ -174,8 +214,12 @@ body {
 .pill-btn[data-action='cancel']:hover {
   color: #ff7a5f;
 }
-.stage[data-state='recording'] .pill-btn {
+.stage[data-state='recording'] .pill-btn:not([data-action='dismiss']) {
   display: inline-flex;
+}
+.stage:is([data-state='warning'], [data-state='error']) .pill-btn[data-action='dismiss'] {
+  display: inline-flex;
+  margin: 0 -8px 0 0;
 }
 .stage[data-state='recording'] .pill {
   padding: 0 12px;
