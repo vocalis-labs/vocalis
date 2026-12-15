@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Vocalis no longer freezes as a dictation starts or ends. The pill used
+  to stay on screen in a blank frame and Vocalis had to be ended in Task
+  Manager.
+- Hold-to-talk no longer turns into hands-free when one key of the
+  shortcut lifts for a moment while you press it. Only two taps of the
+  whole shortcut turn on hands-free.
+- English you speak is typed in English letters. With Bengali first among
+  your languages, whole English sentences were sometimes typed in
+  Bengali letters.
+
 ## [1.5.0] - 2026-12-15
 
 ### Added
