@@ -39,20 +39,63 @@ pub fn may_hold_english_in_native_script(text: &str, expected: &[String]) -> boo
                 .any(|l| l.to_ascii_lowercase().starts_with("en")))
 }
 
-/// The rewrite must keep the text: same native script mostly, similar length.
-fn english_rewrite_is_sane(before: &str, after: &str) -> bool {
-    let native = |t: &str| {
-        lang::script_counts(t)
-            .iter()
-            .filter(|(n, _)| *n != "latin")
-            .map(|(_, k)| k)
-            .sum::<usize>()
-    };
+fn native_letters(t: &str) -> usize {
+    lang::script_counts(t)
+        .iter()
+        .filter(|(n, _)| *n != "latin")
+        .map(|(_, k)| k)
+        .sum()
+}
+
+fn similar_length(before: &str, after: &str) -> bool {
     let (b, a) = (
         before.chars().count().max(1) as f64,
         after.chars().count() as f64,
     );
-    !after.trim().is_empty() && a / b > 0.6 && a / b < 1.5 && native(after) * 2 >= native(before)
+    !after.trim().is_empty() && a / b > 0.6 && a / b < 1.5
+}
+
+/// The rewrite must keep the text: same native script mostly, similar length.
+fn english_rewrite_is_sane(before: &str, after: &str) -> bool {
+    similar_length(before, after) && native_letters(after) * 2 >= native_letters(before)
+}
+
+/// The rewrite put most of the transcript into English letters with about
+/// the same number of words: the person spoke English and the recognizer
+/// spelled it out in Bengali (or Hindi, Urdu...) letters, as in
+/// "আই উইল কল ইউ টুমরো".
+pub fn english_spelled_in_native_script(before: &str, after: &str) -> bool {
+    let words = |t: &str| t.split_whitespace().count().max(1) as f64;
+    let ratio = words(after) / words(before);
+    let latin = lang::script_counts(after)
+        .iter()
+        .filter(|(n, _)| *n == "latin")
+        .map(|(_, k)| *k)
+        .sum::<usize>();
+    let native_before = native_letters(before);
+    similar_length(before, after)
+        && native_before >= 4
+        && native_letters(after) * 2 < native_before
+        && latin * 4 >= (latin + native_letters(after)) * 3
+        && (0.75..=1.35).contains(&ratio)
+}
+
+/// What the English check found.
+#[derive(Debug, PartialEq)]
+enum EnglishCheck {
+    /// The text to use (unchanged, or with English words back in English letters).
+    Text(String),
+    /// The whole dictation looks like English written in another script;
+    /// carries the English-letter rewrite.
+    Spoken(String),
+}
+
+impl EnglishCheck {
+    fn text(&self) -> &str {
+        match self {
+            EnglishCheck::Text(t) | EnglishCheck::Spoken(t) => t,
+        }
+    }
 }
 
 /// Bengali digits stay Bengali when the transcript had no Latin digits.
@@ -706,6 +749,18 @@ impl Controller {
     }
 
     pub async fn stop(&self) {
+        self.stop_inner(true).await
+    }
+
+    /// Stop that came from the shortcut. The hotkey machine has already
+    /// ended this dictation and may hold the start of the next one by now,
+    /// so it is not reset: a reset here could leave that next recording
+    /// running with no shortcut able to end it.
+    pub async fn stop_from_hotkey(&self) {
+        self.stop_inner(false).await
+    }
+
+    async fn stop_inner(&self, reset_hotkeys: bool) {
         let s = match self.state.lock().unwrap().current.take() {
             Some(s) => s,
             None => return,
@@ -751,18 +806,6 @@ impl Controller {
             let pcm = std::mem::take(&mut *s.chunks.lock().unwrap());
             if let Err(e) = self.process(&s, &pcm, false).await
                 && !s.cancelled()
-        self.stop_inner(true).await
-    }
-
-    /// Stop that came from the shortcut. The hotkey machine has already
-    /// ended this dictation and may hold the start of the next one by now,
-    /// so it is not reset: a reset here could leave that next recording
-    /// running with no shortcut able to end it.
-    pub async fn stop_from_hotkey(&self) {
-        self.stop_inner(false).await
-    }
-
-    async fn stop_inner(&self, reset_hotkeys: bool) {
                 && e.kind != Kind::Cancelled
             {
                 self.record_failure(&s, Some(&pcm), &e);
@@ -1027,10 +1070,10 @@ impl Controller {
         text: &str,
         settings: &Settings,
         expected: &[String],
-    ) -> String {
+    ) -> EnglishCheck {
         let on = settings.output_language == "as-spoken" && settings.engine == "hybrid";
         if !on || !may_hold_english_in_native_script(text, expected) {
-            return text.to_string();
+            return EnglishCheck::Text(text.to_string());
         }
         let req = AiRequest {
             system: prompts::ENGLISH_IN_LATIN.to_string(),
@@ -1050,9 +1093,12 @@ impl Controller {
             .await
         {
             Ok(d) if english_rewrite_is_sane(text, &d.text) => {
-                keep_native_digits(text, d.text.trim())
+                EnglishCheck::Text(keep_native_digits(text, d.text.trim()))
             }
-            _ => text.to_string(),
+            Ok(d) if english_spelled_in_native_script(text, &d.text) => {
+                EnglishCheck::Spoken(d.text.trim().to_string())
+            }
+            _ => EnglishCheck::Text(text.to_string()),
         }
     }
 
@@ -1072,7 +1118,13 @@ impl Controller {
             });
         }
         let (opts, expected) = self.dictation_opts(s, settings);
-        let raw = &self.english_in_latin(s, raw, settings, &expected).await;
+        // A phrase has no recording of its own to listen to, so English
+        // spelled in Bengali letters is taken from the rewrite.
+        let raw = &self
+            .english_in_latin(s, raw, settings, &expected)
+            .await
+            .text()
+            .to_string();
         let req = AiRequest {
             system: prompts::dictation_system(&opts),
             parts: vec![json!({ "text": prompts::dictation_user_text(raw) })],
@@ -1665,13 +1717,17 @@ impl Controller {
             } else {
                 &settings.languages
             };
+            let mut spoken_english = false;
             if !lang::needs_audio_check(live_text, expected) {
-                let _ = mixed.set(
-                    self.english_in_latin(s, live_text, settings, expected)
-                        .await,
-                );
+                let check = self
+                    .english_in_latin(s, live_text, settings, expected)
+                    .await;
+                spoken_english = matches!(check, EnglishCheck::Spoken(_));
+                let _ = mixed.set(check.text().to_string());
             }
-            if lang::needs_audio_check(live_text, expected) {
+            // English written in Bengali letters: the recording decides what
+            // was said and in which language.
+            if spoken_english || lang::needs_audio_check(live_text, expected) {
                 match listen(live_text, 20000).await {
                     Ok(d) => return Ok(out(d, "audio-check")),
                     Err(e) => {

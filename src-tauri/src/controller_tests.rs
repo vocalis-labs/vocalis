@@ -1181,6 +1181,40 @@ async fn the_english_step_is_skipped_without_english_or_native_script() {
 }
 
 #[test]
+fn english_spelled_in_bengali_letters_is_recognised() {
+    assert!(english_spelled_in_native_script(
+        "আই উইল কল ইউ টুমরো",
+        "I will call you tomorrow"
+    ));
+    // English words inside Bengali stay a mixed sentence.
+    assert!(!english_spelled_in_native_script(
+        "আজকে মিটিংটা ক্যান্সেল হয়ে গেছে",
+        "আজকে meeting টা cancel হয়ে গেছে"
+    ));
+    // A translation is longer in words and is not taken for English speech.
+    assert!(!english_spelled_in_native_script(
+        "আমি কালকে অফিসে যাবো",
+        "I will go to the office tomorrow"
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn english_spelled_in_bengali_letters_is_rechecked_against_the_recording() {
+    let r = rig(json!({ "languages": ["bn-BD", "en-US", "hi-IN", "ur-PK"] }));
+    r.live("আই উইল কল ইউ টুমরো");
+    r.queue(text("I will call you tomorrow"));
+    r.queue(text("I will call you tomorrow."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["I will call you tomorrow. "]);
+    let calls = r.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(
+        calls[1].1.iter().any(is_audio),
+        "the recording decides what was said"
+    );
+}
+
+#[test]
 fn bengali_digits_survive_the_english_step() {
     assert_eq!(
         keep_native_digits("২০২০ সালে ইউনিভার্সিটিতে", "2020 সালে university তে"),
