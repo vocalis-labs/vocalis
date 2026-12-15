@@ -961,7 +961,7 @@ async fn backup_save(
     let name = format!("Vocalis backup {stamp}.vocalis-backup");
     let owner = win::hwnd_of(&window) as isize;
     let picked = tokio::task::spawn_blocking(move || {
-        filedialog::pick(owner as _, true, "Save backup", &dir, &name, &BACKUP_FILTER)
+        win::save_as(owner as _, "Save backup", &dir, &name, &BACKUP_FILTER)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -979,14 +979,7 @@ async fn backup_choose(app: AppHandle, window: WebviewWindow) -> CmdResult<Value
     let dir = documents(&app);
     let owner = win::hwnd_of(&window) as isize;
     let picked = tokio::task::spawn_blocking(move || {
-        filedialog::pick(
-            owner as _,
-            false,
-            "Choose a backup",
-            &dir,
-            "",
-            &BACKUP_FILTER,
-        )
+        filedialog::open(owner as _, "Choose a backup", &dir, &BACKUP_FILTER)
     })
     .await
     .map_err(|e| e.to_string())?;
