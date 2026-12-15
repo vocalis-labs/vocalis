@@ -107,7 +107,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 **Learns from you**
 - Personal dictionary for names and terms.
 - Fix a word once in History and Vocalis fixes it from then on.
-- Snippets: say a short trigger ("my address") to type a longer text.
+- Snippets: say a short trigger ("my address") to type a longer text. A snippet can hold `{date}`, `{time}`, `{clipboard}` and `{cursor}`; they are filled in on your PC, and the clipboard text is never sent to Gemini.
 
 **Reliable**
 - Several API keys with automatic round-robin when one runs out of quota.

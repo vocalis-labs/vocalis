@@ -31,6 +31,9 @@ const BATCH: usize = 400;
 const TYPE_LIMIT: usize = 8000;
 const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
+const VK_LEFT: u16 = 0x25;
+/// Most Left presses sent for one `{cursor}`.
+const MAX_CARET_STEPS: usize = 2000;
 /// Unassigned key sent around a lifted Win or Alt so Windows does not open
 /// the Start menu or the menu bar.
 const MASK_VK: u16 = 0xE8;
@@ -255,6 +258,25 @@ fn tap_inner(vk: u16, modifiers: &[u16]) -> bool {
 /// `tap(0x5A, &[VK_CONTROL])` for Ctrl+Z.
 pub fn tap(vk: u16, modifiers: &[u16]) {
     tap_inner(vk, modifiers);
+}
+
+/// Presses the Left arrow `n` times, to bring the cursor back to the spot a
+/// snippet's `{cursor}` asked for. False if Windows blocked the keys.
+pub fn caret_left(n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    // A paste is handled by the target app a moment after Ctrl+V.
+    sleep(Duration::from_millis(80));
+    wait_modifiers_released(Duration::from_millis(1500));
+    let events: Vec<INPUT> = (0..n.min(MAX_CARET_STEPS))
+        .flat_map(|_| [vk_event(VK_LEFT, false), vk_event(VK_LEFT, true)])
+        .collect();
+    events.chunks(BATCH * 2).all(|chunk| {
+        let ok = send(chunk) == chunk.len();
+        sleep(Duration::from_millis(5));
+        ok
+    })
 }
 
 fn modifier_down() -> bool {
@@ -514,6 +536,12 @@ mod clip {
         let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
         Some(String::from_utf16_lossy(&units[..end]))
     }
+}
+
+/// The text on the clipboard, "" when there is none or it is busy. Only used
+/// for the `{clipboard}` snippet variable.
+pub fn clipboard_text() -> String {
+    clip::read_text().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- insertion

@@ -107,6 +107,7 @@ pub fn defaults() -> Settings {
         ],
         dictionary: vec![],
         snippets: vec![],
+        bangla_dates: false,
         corrections: vec![],
         learn_from_edits: true,
         history_enabled: true,
@@ -237,7 +238,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 12] = [
+    let bools: [(&str, &mut bool); 13] = [
         ("cleanup", &mut s.cleanup),
         ("restoreClipboard", &mut s.restore_clipboard),
         ("trailingSpace", &mut s.trailing_space),
@@ -250,6 +251,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
         ("historyEnabled", &mut s.history_enabled),
         ("paused", &mut s.paused),
         ("learnFromEdits", &mut s.learn_from_edits),
+        ("banglaDates", &mut s.bangla_dates),
     ];
     for (k, field) in bools {
         if let Some(b) = i.get(k).and_then(Value::as_bool) {

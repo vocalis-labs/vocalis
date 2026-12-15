@@ -12,6 +12,11 @@ release.
 - Settings has a Diagnostics section. It checks your API key, the models
   you chose, your microphone and the shortcut hook, and lists how long
   your last 20 dictations took (numbers only, never your words).
+- Snippets can hold variables: `{date}` and `{time}` (also in Bangla, with
+  a switch on the Snippets page), `{clipboard}` for the text you last
+  copied, and `{cursor}` to leave the cursor at that spot after the text
+  is typed. They are filled in on your PC; the clipboard text is never
+  sent to Gemini.
 
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that

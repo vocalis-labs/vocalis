@@ -852,6 +852,12 @@ function memory() {
 }
 
 // ---------- Snippets ----------
+const VARIABLES = [
+  ['{date}', 'today’s date'],
+  ['{time}', 'the time now'],
+  ['{clipboard}', 'what you last copied'],
+  ['{cursor}', 'where the cursor stops'],
+];
 function snippets() {
   const items = S.settings.snippets;
   const trig = h('input', { class: 'input', placeholder: 'my address', maxlength: '80' });
@@ -875,8 +881,14 @@ function snippets() {
         { class: 'add-form' },
         h('label', {}, 'When I say', trig),
         h('label', {}, 'Insert', text),
+        h('p', { class: 'hint' }, 'You can use ', ...VARIABLES.flatMap(([name, what], i) => [i ? ', ' : '', h('span', { class: 'mono', text: name }), ` (${what})`]), '. They are filled in on this PC when the text is typed. Type ', h('span', { class: 'mono', text: '{{date}}' }), ' to get the word itself.'),
         h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Save snippet' })))
       )
+    ),
+    h(
+      'div',
+      { class: 'card rows' },
+      setRow('Write date and time in Bangla', 'For example ৫ ডিসেম্বর ২০২৬ and বিকাল ৩:০৭.', sw(S.settings.banglaDates, (v) => save({ banglaDates: v }), 'Write date and time in Bangla'))
     ),
     h(
       'section',

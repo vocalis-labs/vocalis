@@ -9,6 +9,7 @@ use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
 use crate::live::LiveTranscriber;
 use crate::store::Store;
 use crate::types::*;
+use crate::variables::{self, Clock, Vars};
 use crate::{lang, memory, prompts, voice, wav};
 use base64::Engine;
 use serde_json::{Value, json};
@@ -332,6 +333,8 @@ pub trait Native: Send + Sync {
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
     /// Blocking.
     fn capture_selection(&self) -> String;
+    /// Blocking. The text on the clipboard ("" if none), for `{clipboard}`.
+    fn clipboard_text(&self) -> String;
     fn undo(&self);
     /// Blocking. Types a few words while the person speaks; with `paste`
     /// they are pasted (and the clipboard restored). False if it failed.
@@ -1115,6 +1118,7 @@ impl Controller {
             return Ok(());
         }
         self.note_timing(duration_ms as u64, started, result.engine);
+        let text = variables::plain(&text);
         let words = prompts::count_words(&text);
         let entry = {
             let mut store = self.store.lock().unwrap();
@@ -1338,10 +1342,32 @@ impl Controller {
         let d = self
             .ask_hedged(settings.text_model.clone(), req, s.cancel.clone())
             .await?;
-        Ok(prompts::apply_snippets(
-            &memory::apply_corrections(d.text.trim(), &settings.corrections),
-            &settings.snippets,
-        ))
+        Ok(self
+            .snippets(
+                &memory::apply_corrections(d.text.trim(), &settings.corrections),
+                settings,
+            )
+            .await)
+    }
+
+    /// Replaces snippet phrases with their text and fills in the variables
+    /// of the snippets that were said. The clipboard is read only when one
+    /// of them uses `{clipboard}`, and it never leaves this PC.
+    async fn snippets(&self, text: &str, settings: &Settings) -> String {
+        let clipboard = if variables::needs_clipboard(text, &settings.snippets) {
+            let n = self.native.clone();
+            rt::spawn_blocking(move || n.clipboard_text())
+                .await
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let vars = Vars {
+            clock: Clock::now(),
+            bangla: settings.bangla_dates,
+            clipboard,
+        };
+        variables::apply_snippets_with_vars(text, &settings.snippets, &vars)
     }
 
     /// Types a written sentence at the cursor, or keeps it for the end when
@@ -1368,7 +1394,7 @@ impl Controller {
             .unwrap_or(false);
         let mut st = s.stream.lock().unwrap();
         if ok {
-            st.typed.push(text);
+            st.typed.push(variables::plain(&text));
         } else {
             st.frozen = true;
             st.pending.push(text);
@@ -1513,12 +1539,14 @@ impl Controller {
         if s.cancelled() {
             return Ok(());
         }
-        let text = typed
-            .iter()
-            .map(String::as_str)
-            .chain((!end_text.is_empty()).then_some(end_text.as_str()))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = variables::plain(
+            &typed
+                .iter()
+                .map(String::as_str)
+                .chain((!end_text.is_empty()).then_some(end_text.as_str()))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         let engine = "stream";
         self.state.lock().unwrap().last_text = text.clone();
         let words = prompts::count_words(&text);
@@ -1625,10 +1653,12 @@ impl Controller {
         let mut r = self
             .run_dictation(s, pcm, live_text, &settings, &style, &app_name, force_audio)
             .await?;
-        r.text = prompts::apply_snippets(
-            &memory::apply_corrections(&r.text, &settings.corrections),
-            &settings.snippets,
-        );
+        r.text = self
+            .snippets(
+                &memory::apply_corrections(&r.text, &settings.corrections),
+                &settings,
+            )
+            .await;
         r.style = style;
         Ok(r)
     }
@@ -1900,7 +1930,7 @@ impl Controller {
         }
         {
             let mut st = self.state.lock().unwrap();
-            st.last_text = text.to_string();
+            st.last_text = variables::plain(text);
             st.last_target = s.focus_first.clone().or_else(|| s.app.clone());
         }
         let n = self.native.clone();
@@ -2038,6 +2068,7 @@ impl Controller {
                 ok
             };
             let how = self.deliver(&s, &text, &settings, Some(&check)).await;
+            let text = variables::plain(&text);
             let pid = now_pid
                 .lock()
                 .unwrap()

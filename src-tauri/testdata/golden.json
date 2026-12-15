@@ -62729,5 +62729,367 @@
    "max": 0,
    "out": []
   }
- ]
+ ],
+  "snippetVariables": [
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "Thanks. Regards,\nMaria. 5 December 2026",
+      "snippets": [
+        {
+          "text": "Regards,\nMaria. {date}",
+          "trigger": "sign off"
+        }
+      ],
+      "text": "Thanks. Sign off"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "Sent 5 December 2026 at 3:07 PM",
+      "snippets": [
+        {
+          "text": "Sent {date} at {time}",
+          "trigger": "sign off"
+        }
+      ],
+      "text": "sign off"
+    },
+    {
+      "bangla": true,
+      "clipboard": "",
+      "out": "Sent ৫ ডিসেম্বর ২০২৬ at বিকাল ৩:০৭",
+      "snippets": [
+        {
+          "text": "Sent {date} at {time}",
+          "trigger": "sign off"
+        }
+      ],
+      "text": "sign off"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "5 December 2026 3:07 PM",
+      "snippets": [
+        {
+          "text": "{DATE} {Time}",
+          "trigger": "sign off"
+        }
+      ],
+      "text": "Sign off."
+    },
+    {
+      "bangla": false,
+      "clipboard": "Invoice 42\r\n",
+      "out": "Re: Invoice 42",
+      "snippets": [
+        {
+          "text": "Re: {clipboard}",
+          "trigger": "reply"
+        }
+      ],
+      "text": "reply"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "Re: ",
+      "snippets": [
+        {
+          "text": "Re: {clipboard}",
+          "trigger": "reply"
+        }
+      ],
+      "text": "reply"
+    },
+    {
+      "bangla": false,
+      "clipboard": "{date} {cursor} {clipboard}",
+      "out": "Re: {date} {cursor} {clipboard}",
+      "snippets": [
+        {
+          "text": "Re: {clipboard}",
+          "trigger": "reply"
+        }
+      ],
+      "text": "reply"
+    },
+    {
+      "bangla": false,
+      "clipboard": "এক\nদুই\n\n",
+      "out": "Re: এক\nদুই",
+      "snippets": [
+        {
+          "text": "Re: {clipboard}",
+          "trigger": "reply"
+        }
+      ],
+      "text": "reply"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "(<CURSOR>) please",
+      "snippets": [
+        {
+          "text": "({cursor})",
+          "trigger": "brackets"
+        }
+      ],
+      "text": "brackets please"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "<CURSOR>ab",
+      "snippets": [
+        {
+          "text": "{cursor}a{cursor}b",
+          "trigger": "two"
+        }
+      ],
+      "text": "two"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "(<CURSOR>) and ()",
+      "snippets": [
+        {
+          "text": "({cursor})",
+          "trigger": "brackets"
+        }
+      ],
+      "text": "brackets and brackets"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "print {date} now",
+      "snippets": [
+        {
+          "text": "{date}",
+          "trigger": "today"
+        }
+      ],
+      "text": "print {date} now"
+    },
+    {
+      "bangla": false,
+      "clipboard": "x",
+      "out": "say {cursor} {clipboard}",
+      "snippets": [
+        {
+          "text": "{date}",
+          "trigger": "today"
+        }
+      ],
+      "text": "say {cursor} {clipboard}"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "{date} is a variable, 5 December 2026",
+      "snippets": [
+        {
+          "text": "{{date}} is a variable, {date}",
+          "trigger": "x"
+        }
+      ],
+      "text": "x"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "{{date}}",
+      "snippets": [
+        {
+          "text": "{{{date}}}",
+          "trigger": "x"
+        }
+      ],
+      "text": "x"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "{unknown} {} { {date",
+      "snippets": [
+        {
+          "text": "{unknown} {} { {date",
+          "trigger": "x"
+        }
+      ],
+      "text": "x"
+    },
+    {
+      "bangla": false,
+      "clipboard": "ab",
+      "out": "ababab",
+      "snippets": [
+        {
+          "text": "{clipboard}{clipboard}{clipboard}",
+          "trigger": "x"
+        }
+      ],
+      "text": "x"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "5 December 2026",
+      "snippets": [
+        {
+          "text": "{date}",
+          "trigger": "x"
+        },
+        {
+          "text": "one",
+          "trigger": "1"
+        },
+        {
+          "text": "zero",
+          "trigger": "0"
+        }
+      ],
+      "text": "x"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "5 December 2026 zero one",
+      "snippets": [
+        {
+          "text": "{date}",
+          "trigger": "when"
+        },
+        {
+          "text": "zero",
+          "trigger": "0"
+        },
+        {
+          "text": "one",
+          "trigger": "1"
+        }
+      ],
+      "text": "when 0 1"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "5 December 2026 dec",
+      "snippets": [
+        {
+          "text": "{date}",
+          "trigger": "when"
+        },
+        {
+          "text": "dec",
+          "trigger": "december"
+        }
+      ],
+      "text": "when december"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "me@example.com and 5 December 2026",
+      "snippets": [
+        {
+          "text": "me@example.com",
+          "trigger": "my email"
+        },
+        {
+          "text": "{date}",
+          "trigger": "today"
+        }
+      ],
+      "text": "my email and today"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "me@example.com <CURSOR>",
+      "snippets": [
+        {
+          "text": "me@example.com {cursor}",
+          "trigger": "my email"
+        }
+      ],
+      "text": "my email"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "ab (<CURSOR>)",
+      "snippets": [
+        {
+          "text": "({cursor})",
+          "trigger": "brackets"
+        }
+      ],
+      "text": "ab brackets"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "abc",
+      "snippets": [
+        {
+          "text": "abc",
+          "trigger": "raw"
+        }
+      ],
+      "text": "raw"
+    },
+    {
+      "bangla": true,
+      "clipboard": "",
+      "out": "আজ ৫ ডিসেম্বর ২০২৬, বিকাল ৩:০৭",
+      "snippets": [
+        {
+          "text": "আজ {date}, {time}",
+          "trigger": "তারিখ"
+        }
+      ],
+      "text": "তারিখ"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "আজ 5 December 2026, 3:07 PM",
+      "snippets": [
+        {
+          "text": "আজ {date}, {time}",
+          "trigger": "তারিখ"
+        }
+      ],
+      "text": "তারিখ"
+    },
+    {
+      "bangla": false,
+      "clipboard": "",
+      "out": "Best,\n<CURSOR>\nMaria",
+      "snippets": [
+        {
+          "text": "Best,\n{cursor}\nMaria",
+          "trigger": "sign off"
+        }
+      ],
+      "text": "sign off"
+    },
+    {
+      "bangla": true,
+      "clipboard": "call back",
+      "out": "Note (৫ ডিসেম্বর ২০২৬): call back<CURSOR>",
+      "snippets": [
+        {
+          "text": "Note ({date}): {clipboard}{cursor}",
+          "trigger": "note"
+        }
+      ],
+      "text": "note"
+    }
+  ]
 }

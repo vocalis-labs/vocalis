@@ -116,6 +116,11 @@ struct FakeNative {
     speaker_muted: AtomicBool,
     mutes: AtomicUsize,
     methods: Mutex<Vec<String>>,
+    /// The clipboard text, and how many times Vocalis read it.
+    clipboard: Mutex<String>,
+    clipboard_reads: AtomicUsize,
+    /// Left presses sent after typing, for `{cursor}`.
+    caret: Mutex<Vec<usize>>,
 }
 
 struct FakeMic {
@@ -135,6 +140,17 @@ impl Mic for FakeMic {
     }
 }
 
+impl FakeNative {
+    /// Like the real one: the cursor mark is not typed, the cursor goes back.
+    fn type_marked(&self, text: &str) {
+        let (clean, back) = crate::variables::split_cursor(text);
+        self.screen.lock().unwrap().push_str(&clean);
+        if back > 0 {
+            self.caret.lock().unwrap().push(back);
+        }
+    }
+}
+
 impl Native for FakeNative {
     fn active_app(&self) -> Option<AppInfo> {
         self.app.lock().unwrap().clone()
@@ -147,8 +163,12 @@ impl Native for FakeNative {
     fn insert_text(&self, text: &str, _restore: bool, method: &str) -> &'static str {
         self.inserted.lock().unwrap().push(text.to_string());
         self.methods.lock().unwrap().push(method.to_string());
-        self.screen.lock().unwrap().push_str(text);
+        self.type_marked(text);
         "typed"
+    }
+    fn clipboard_text(&self) -> String {
+        self.clipboard_reads.fetch_add(1, Ordering::SeqCst);
+        self.clipboard.lock().unwrap().clone()
     }
     fn capture_selection(&self) -> String {
         self.selection_reads.fetch_add(1, Ordering::SeqCst);
@@ -161,7 +181,7 @@ impl Native for FakeNative {
         if paste {
             self.live_pastes.fetch_add(1, Ordering::SeqCst);
         }
-        self.screen.lock().unwrap().push_str(text);
+        self.type_marked(text);
         true
     }
     fn mute_speakers(&self) -> bool {
@@ -488,6 +508,88 @@ async fn each_dictation_leaves_a_timing_with_numbers_only() {
     // Erase all forgets them.
     r.c.forget();
     assert!(r.c.timings().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn snippet_variables_are_filled_in_before_typing() {
+    let r = rig(json!({ "snippets": [
+        { "trigger": "sign off", "text": "Regards, today is {date}, {time}." },
+        { "trigger": "reply", "text": "Re: {clipboard}\n\n{cursor}\n\nThanks" }
+    ] }));
+    *r.n.clipboard.lock().unwrap() = "Invoice 42\r\n".into();
+    r.live("sign off");
+    r.queue(text("Sign off"));
+    r.dictate("dictate").await;
+    let year = crate::variables::Clock::now().year.to_string();
+    let typed = r.inserted();
+    assert_eq!(typed.len(), 1);
+    assert!(
+        typed[0].starts_with("Regards, today is ") && typed[0].contains(&year),
+        "{typed:?}"
+    );
+    assert!(!typed[0].contains('{'), "no variable is left: {typed:?}");
+    assert_eq!(
+        r.n.clipboard_reads.load(Ordering::SeqCst),
+        0,
+        "the clipboard is not read when no snippet needs it"
+    );
+
+    // Clipboard and cursor: the mark goes to the typing layer, not into History.
+    r.live("reply");
+    r.queue(text("Reply"));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.clipboard_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        r.screen(),
+        format!("{}Re: Invoice 42\n\n\n\nThanks", typed[0]),
+        "the cursor mark is never typed, and no trailing space after several lines"
+    );
+    assert_eq!(
+        *r.n.caret.lock().unwrap(),
+        vec![8],
+        "two line breaks and Thanks"
+    );
+    let h = r.history();
+    assert_eq!(h[0].text, "Re: Invoice 42\n\n\n\nThanks");
+    assert_eq!(r.c.state.lock().unwrap().last_text, h[0].text);
+    // Nothing sent to Gemini carries the clipboard.
+    for (_, parts) in r.calls() {
+        assert!(!Value::Array(parts).to_string().contains("Invoice 42"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spoken_variables_stay_text_and_bangla_dates_are_a_setting() {
+    let r =
+        rig(json!({ "banglaDates": true, "snippets": [{ "trigger": "today", "text": "{date}" }] }));
+    r.live("type {date} and {cursor} for today");
+    r.queue(text("Type {date} and {cursor} for today"));
+    r.dictate("dictate").await;
+    let typed = r.inserted();
+    assert!(
+        typed[0].starts_with("Type {date} and {cursor} for "),
+        "{typed:?}"
+    );
+    let date = typed[0].trim_start_matches("Type {date} and {cursor} for ");
+    assert!(
+        date.trim().chars().all(|c| !c.is_ascii_digit()) && date.contains("২০"),
+        "Bangla digits: {date:?}"
+    );
+    assert!(r.n.caret.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_sentences_expand_snippet_variables_too() {
+    let r = rig(json!({ "snippets": [{ "trigger": "my brackets", "text": "[{cursor}]" }] }));
+    r.arm_speech(two_sentences());
+    r.queue(text("Put my brackets now."));
+    r.c.start("dictate", true);
+    r.wait_screen("Put [] now. ").await;
+    r.queue(text("Then more."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "Put [] now. Then more. ");
+    assert_eq!(*r.n.caret.lock().unwrap(), vec![7], "] now. and the space");
+    assert_eq!(r.history()[0].text, "Put [] now. Then more.");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
