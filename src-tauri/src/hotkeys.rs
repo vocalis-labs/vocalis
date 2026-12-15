@@ -277,6 +277,9 @@ struct Active {
     tapped: bool,
     waiting_tap: bool,
     tap_deadline: i64,
+    /// When the second press of a possible double-tap went down. Hands-free
+    /// turns on only if that press is a tap too; held, it is hold-to-talk.
+    second_press_at: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -573,6 +576,7 @@ impl HotkeyMachine {
                 tapped: false,
                 waiting_tap: false,
                 tap_deadline: 0,
+                second_press_at: None,
             });
             if has_meta {
                 out.actions.push(Action::MaskStartMenu);
@@ -598,13 +602,14 @@ impl HotkeyMachine {
         // First tap done, waiting to see if a second one follows.
         if a.waiting_tap {
             if same_set(&names, &self.dictate) {
+                // Its release decides: a quick tap turns on hands-free, a
+                // held press (a finger that slipped and pressed again) is
+                // ordinary hold-to-talk and stops when let go.
                 a.waiting_tap = false;
-                a.hands_free = true;
-                a.released_since_lock = false;
+                a.second_press_at = Some(now);
                 if has_meta {
                     out.actions.push(Action::MaskStartMenu);
                 }
-                emit(out, HotkeyEvent::Lock);
             } else if counts_as_other_key(&a.combo) {
                 // A tap followed by ordinary typing: end the (empty) recording.
                 self.active = None;
@@ -666,6 +671,16 @@ impl HotkeyMachine {
             return;
         }
         if a.waiting_tap {
+            return;
+        }
+        if a.combo.contains(&c)
+            && let Some(at) = a.second_press_at.take()
+            && now - at < TAP_MS
+        {
+            // Second quick tap: hands-free.
+            a.hands_free = true;
+            a.released_since_lock = self.held.is_empty();
+            acts.push(Action::Emit(HotkeyEvent::Lock));
             return;
         }
         if a.combo.contains(&c) {
@@ -1422,6 +1437,12 @@ mod tests {
         r.wait(200);
         r.down("Meta");
         r.down("Ctrl");
+        // Nothing yet: the second press might be held.
+        assert_eq!(r.events, vec![START]);
+        r.up("Ctrl");
+        assert_eq!(r.events, vec![START, Lock]);
+        r.up("Meta");
+        r.wait(1000);
         assert_eq!(r.events, vec![START, Lock]);
     }
 
@@ -1523,13 +1544,51 @@ mod tests {
     }
 
     #[test]
-    fn second_press_held_after_double_tap_keeps_hands_free() {
+    fn held_second_press_is_hold_to_talk_not_hands_free() {
+        // A finger slips right after pressing Ctrl+Win and presses again,
+        // then holds for the whole sentence: letting go must stop.
         let mut r = Rig::new();
         r.tap_combo();
         r.wait(100);
         r.press_combo();
-        r.wait(2000); // holding the second press
+        assert!(r.m.holding_keys()); // nothing is typed while held
+        r.wait(2000); // holding the second press while speaking
+        r.up("Meta");
+        assert_eq!(r.events, vec![START, Stop]);
+        r.up("Ctrl");
+        r.wait(1000);
+        assert_eq!(r.events, vec![START, Stop]);
+        assert!(!r.m.is_recording());
+        // The next press is a fresh dictation.
+        r.press_combo();
+        assert_eq!(r.events, vec![START, Stop, START]);
+    }
+
+    #[test]
+    fn second_press_just_over_a_tap_is_hold_to_talk() {
+        let mut r = Rig::new();
+        r.tap_combo();
+        r.wait(100);
+        r.press_combo();
+        r.wait(TAP_MS);
         r.release_combo();
+        assert_eq!(r.events, vec![START, Stop]);
+    }
+
+    #[test]
+    fn hands_free_after_double_tap_ignores_the_tail_of_the_second_tap() {
+        // Second tap released one key at a time: Lock on the first key-up,
+        // and the second key-up must not count as "pressed again".
+        let mut r = Rig::new();
+        r.tap_combo();
+        r.wait(100);
+        r.press_combo();
+        r.wait(40);
+        r.up("Ctrl");
+        assert_eq!(r.events, vec![START, Lock]);
+        assert!(!r.m.holding_keys() || r.m.modifiers_held());
+        r.up("Meta");
+        r.wait(3000);
         assert_eq!(r.events, vec![START, Lock]);
         r.press_combo();
         assert_eq!(r.events, vec![START, Lock, Stop]);
@@ -1795,6 +1854,7 @@ mod tests {
         r.up("F9");
         r.wait(100);
         r.down("F9");
+        r.up("F9");
         assert_eq!(r.events, vec![START, Stop, START, Lock]);
         assert_eq!(r.masks, 0);
     }
