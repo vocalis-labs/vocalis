@@ -1702,3 +1702,90 @@ async fn speakers_are_left_alone_by_default() {
     r.c.stop().await;
     assert_eq!(r.n.mutes.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn silence_after_speech_is_counted_from_the_last_word() {
+    let frames = |spans: &[(f64, f64)], total| frame_rms(&pcm_pattern(spans, total));
+    // Spoke until 2 s, quiet until 7 s: 5 s of quiet.
+    let f = frames(&[(0.5, 2.0)], 7.0);
+    assert!(silence_stop_due(&f, 3));
+    assert!(silence_stop_due(&f, 4));
+    assert!(!silence_stop_due(&f, 10));
+    // Still speaking at the end: never due.
+    let f = frames(&[(0.5, 7.0)], 7.0);
+    assert!(!silence_stop_due(&f, 3));
+    // Off, or nothing recorded yet.
+    assert!(!silence_stop_due(&frames(&[(0.5, 2.0)], 7.0), 0));
+    assert!(!silence_stop_due(&[], 3));
+    // Nothing said at all: twice as long, and at least 8 s.
+    assert!(!silence_stop_due(&frames(&[], 7.0), 3));
+    assert!(silence_stop_due(&frames(&[], 9.0), 3));
+    assert!(!silence_stop_due(&frames(&[], 9.0), 5));
+    assert!(silence_stop_due(&frames(&[], 11.0), 5));
+}
+
+async fn wait_until_stopped(r: &Rig) -> bool {
+    let t0 = std::time::Instant::now();
+    while r.c.is_recording() && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    !r.c.is_recording()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_stops_by_itself_after_the_chosen_silence() {
+    let r = rig(json!({ "silenceStopSeconds": 3 }));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 7.0));
+    r.queue(text("Hello there."));
+    r.c.start("dictate", true);
+    assert!(wait_until_stopped(&r).await, "stopped after the quiet");
+    r.wait_screen("Hello there. ").await;
+    let t0 = std::time::Instant::now();
+    while r.history().is_empty() && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(r.history().len(), 1, "the dictation is saved as usual");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silence_does_not_stop_hold_to_talk_or_a_setting_that_is_off() {
+    let quiet_after_speech = pcm_pattern(&[(0.5, 2.0)], 7.0);
+    // Hold-to-talk: the setting is on but the key is still held.
+    let r = rig(json!({ "silenceStopSeconds": 3 }));
+    r.arm_speech(quiet_after_speech.clone());
+    r.queue(text("Hello there."));
+    r.c.start("dictate", false);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(r.c.is_recording());
+    r.c.stop().await;
+    // Hands-free with the setting off.
+    let r = rig(json!({}));
+    r.arm_speech(quiet_after_speech);
+    r.queue(text("Hello there."));
+    r.c.start("dictate", true);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(r.c.is_recording());
+    r.c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn speech_keeps_hands_free_going() {
+    let r = rig(json!({ "silenceStopSeconds": 3 }));
+    r.arm_speech(pcm_pattern(&[(0.5, 7.0)], 7.0));
+    r.queue(text("A long thought."));
+    r.c.start("dictate", true);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(r.c.is_recording());
+    r.c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_toggle_press_that_becomes_command_is_hold_to_talk() {
+    let r = rig(json!({}));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", true);
+    r.c.on_mode("command");
+    let s = r.c.state.lock().unwrap().current.clone().unwrap();
+    assert!(!s.hands_free.load(Ordering::SeqCst));
+    r.c.cancel(true);
+}

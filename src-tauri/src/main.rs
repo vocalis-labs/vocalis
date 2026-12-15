@@ -513,6 +513,7 @@ async fn save_settings(
     let s = st.store.lock().unwrap().update_settings(&partial);
     if let Some(h) = &st.hotkeys {
         h.set_enabled(!s.paused);
+        h.set_toggle(s.toggle_mode);
         h.set_combos(s.hotkeys.clone());
     }
     let al = app.autolaunch();
@@ -1539,6 +1540,7 @@ fn main() {
             let hk = match Hotkeys::start(settings.hotkeys.clone(), tx) {
                 Ok(h) => {
                     h.set_enabled(!settings.paused);
+                    h.set_toggle(settings.toggle_mode);
                     Some(h)
                 }
                 Err(e) => {
