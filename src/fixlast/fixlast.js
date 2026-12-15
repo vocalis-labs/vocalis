@@ -34,7 +34,8 @@
     const edit = h('button', { class: 'btn primary', type: 'button', text: 'Edit…', onclick: () => editing(v) });
     undo.disabled = !v.canReplace;
     raw.disabled = !v.canReplace || !v.raw;
-    root.replaceChildren(head, said, why, h('div', { class: 'row' }, undo, raw, edit));
+    // replaceChildren turns null into the text "null", so leave it out.
+    root.replaceChildren(...[head, said, why, h('div', { class: 'row' }, undo, raw, edit)].filter(Boolean));
     edit.focus();
   }
 
