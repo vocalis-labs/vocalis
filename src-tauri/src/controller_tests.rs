@@ -38,18 +38,13 @@ struct FakeAi {
     live_next: Mutex<VecDeque<String>>,
     lives: Mutex<Vec<Vec<String>>>,
     keys: Mutex<Vec<String>>,
+    /// Requests that went to another provider instead of Gemini.
+    providers: Mutex<Vec<Provider>>,
     handles: Mutex<Vec<LiveTranscriber>>,
 }
 
-impl Ai for FakeAi {
-    fn generate(
-        &self,
-        key: String,
-        _model: String,
-        req: AiRequest,
-        cancel: Cancel,
-    ) -> BoxFut<Result<Detail, GeminiError>> {
-        self.keys.lock().unwrap().push(key);
+impl FakeAi {
+    fn answer(&self, req: AiRequest, cancel: Cancel) -> BoxFut<Result<Detail, GeminiError>> {
         self.calls
             .lock()
             .unwrap()
@@ -66,6 +61,28 @@ impl Ai for FakeAi {
                 None => Err(GeminiError::new("no reply queued", Kind::Api)),
             }
         })
+    }
+}
+
+impl Ai for FakeAi {
+    fn generate(
+        &self,
+        key: String,
+        _model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>> {
+        self.keys.lock().unwrap().push(key);
+        self.answer(req, cancel)
+    }
+    fn generate_with(
+        &self,
+        provider: Provider,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> BoxFut<Result<Detail, GeminiError>> {
+        self.providers.lock().unwrap().push(provider);
+        self.answer(req, cancel)
     }
     fn live(
         &self,
@@ -1039,6 +1056,125 @@ async fn other_errors_do_not_switch_keys() {
     r.queue(Reply::Err(GeminiError::new("bad gateway", Kind::Network)));
     r.dictate("dictate").await;
     assert_eq!(r.ai.keys.lock().unwrap().len(), 1);
+    assert_eq!(
+        r.store.lock().unwrap().api_key(),
+        "test-key-0000000000000000000000"
+    );
+}
+
+// ---------- other providers ----------
+
+fn openai_rig(extra: Value) -> Rig {
+    let mut settings = json!({ "provider": "openai", "openaiModel": "gpt-4o-mini" });
+    for (k, v) in extra.as_object().unwrap() {
+        settings[k] = v.clone();
+    }
+    let r = rig(settings);
+    r.store
+        .lock()
+        .unwrap()
+        .set_provider_key("openai", "sk-test-openai".into());
+    r
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gemini_stays_the_default_provider() {
+    let r = rig(json!({}));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert!(r.ai.providers.lock().unwrap().is_empty());
+    assert_eq!(r.ai.keys.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cleanup_goes_to_the_chosen_provider() {
+    let r = openai_rig(json!({}));
+    r.live("um hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert!(
+        r.ai.keys.lock().unwrap().is_empty(),
+        "Gemini got no request"
+    );
+    assert_eq!(
+        *r.ai.providers.lock().unwrap(),
+        vec![Provider::OpenAi {
+            base_url: "https://api.openai.com/v1".into(),
+            key: "sk-test-openai".into(),
+            model: "gpt-4o-mini".into(),
+        }]
+    );
+    // Live still streams from Gemini with the Gemini key.
+    assert_eq!(r.ai.lives.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recordings_stay_on_gemini_unless_the_model_takes_audio() {
+    let r = openai_rig(json!({ "engine": "audio" }));
+    r.queue(detail("From audio.", "en", false));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["From audio. "]);
+    assert!(is_audio(&r.calls()[0].1[0]));
+    assert_eq!(r.ai.keys.lock().unwrap().len(), 1, "sent to Gemini");
+    assert!(r.ai.providers.lock().unwrap().is_empty());
+
+    let r = openai_rig(json!({ "engine": "audio", "openaiAudio": true }));
+    r.queue(detail("From audio.", "en", false));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["From audio. "]);
+    assert!(r.ai.keys.lock().unwrap().is_empty());
+    assert_eq!(r.ai.providers.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn anthropic_gets_text_and_gemini_the_recording() {
+    let r = rig(
+        json!({ "provider": "anthropic", "anthropicModel": "claude-haiku-5-5", "openaiAudio": true }),
+    );
+    r.store
+        .lock()
+        .unwrap()
+        .set_provider_key("anthropic", "sk-ant-test".into());
+    r.live("good morning");
+    r.queue(text("Good morning."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Good morning. "]);
+    assert!(matches!(
+        r.ai.providers.lock().unwrap()[0],
+        Provider::Anthropic { ref key, ref model } if key == "sk-ant-test" && model == "claude-haiku-5-5"
+    ));
+
+    // Nothing live: the recording is transcribed, by Gemini.
+    r.live("");
+    r.queue(detail("Good night.", "en", false));
+    r.dictate("dictate").await;
+    let calls = r.calls();
+    assert!(is_audio(&calls[calls.len() - 1].1[0]));
+    assert_eq!(r.ai.keys.lock().unwrap().len(), 1);
+    assert_eq!(r.ai.providers.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn provider_errors_never_move_to_gemini_or_rotate_keys() {
+    let r = openai_rig(json!({}));
+    r.store
+        .lock()
+        .unwrap()
+        .add_api_key("second-key-111111111111111111111".into());
+    r.live("hello there");
+    r.queue(err("api.openai.com rate limit reached", Kind::Quota));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["hello there "], "raw text typed");
+    assert_eq!(r.history()[0].status, "partial");
+    assert!(r.ai.keys.lock().unwrap().is_empty());
+    assert_eq!(
+        r.ai.providers.lock().unwrap().len(),
+        1,
+        "one try, no rotation"
+    );
     assert_eq!(
         r.store.lock().unwrap().api_key(),
         "test-key-0000000000000000000000"

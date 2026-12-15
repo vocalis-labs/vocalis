@@ -1110,6 +1110,193 @@ function modelSelect(kind, key) {
   return sel;
 }
 
+// ---------- Settings: writing provider ----------
+// Cleanup, formatting, translation and commands can go to another provider.
+// Gemini Live always does the real-time transcript.
+const PROVIDERS = [
+  ['gemini', 'Gemini', 'Gemini does everything, with the key above.'],
+  ['openai', 'OpenAI-compatible', 'Any server with the OpenAI chat API: OpenAI, Groq, OpenRouter, or a model running on this PC.'],
+  ['anthropic', 'Anthropic', 'Claude writes the text. It cannot listen, so recordings still go to Gemini.'],
+];
+const OPENAI_PRESETS = [
+  ['OpenAI', 'https://api.openai.com/v1'],
+  ['Groq', 'https://api.groq.com/openai/v1'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1'],
+  ['Ollama', 'http://localhost:11434/v1'],
+  ['LM Studio', 'http://localhost:1234/v1'],
+];
+const MODEL_HINT = { openai: 'For example gpt-4o-mini', anthropic: 'For example claude-haiku-5-5' };
+let providerModels = {};
+
+function providerName() {
+  const p = S.settings.provider;
+  if (p === 'anthropic') return 'Anthropic';
+  if (p === 'openai') {
+    try {
+      return new URL(S.settings.openaiBaseUrl).host;
+    } catch {
+      return 'your OpenAI-compatible server';
+    }
+  }
+  return null;
+}
+
+function providerKeyForm(p, onDone) {
+  const input = h('input', { class: 'input', type: 'password', placeholder: 'Paste your API key', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'API key' });
+  const err = h('p', { class: 'error-text' });
+  const btn = h('button', { class: 'btn primary', type: 'button', text: 'Save key' });
+  const submit = async () => {
+    err.textContent = '';
+    btn.disabled = true;
+    btn.textContent = 'Checking';
+    const r = await api.setProviderKey(p, input.value);
+    btn.disabled = false;
+    btn.textContent = 'Save key';
+    if (!r.ok) {
+      err.textContent = r.error;
+      return;
+    }
+    input.value = '';
+    S.providerKeys = r.providerKeys;
+    if (r.models && r.models.length) providerModels[p] = r.models;
+    note('Key saved');
+    onDone();
+  };
+  btn.onclick = submit;
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+  return h('div', { class: 'full' }, h('div', { class: 'field-row' }, input, btn), err);
+}
+
+function providerKeyRow(p, redraw) {
+  const hint = (S.providerKeys || {})[p];
+  const sub = p === 'openai' ? 'A server on this PC may need none. ' : '';
+  if (!hint) return setRow('API key', sub + (S.encryption ? 'Encrypted with your Windows account.' : 'Kept in memory until you quit.'), providerKeyForm(p, redraw), true);
+  return setRow(
+    'API key',
+    S.encryption ? 'Encrypted with your Windows account.' : 'Kept in memory until you quit.',
+    h(
+      'ul',
+      { class: 'key-list' },
+      h(
+        'li',
+        { class: 'active' },
+        h('span', { class: 'key-state' }, ic('check', 16), h('span', { class: 'mono', text: hint })),
+        h('button', {
+          class: 'ghost icon-btn',
+          type: 'button',
+          'aria-label': `Remove key ${hint}`,
+          html: window.icon('x', 16),
+          onclick: async () => {
+            const r = await api.removeProviderKey(p);
+            S.providerKeys = r.providerKeys;
+            delete providerModels[p];
+            redraw();
+          },
+        })
+      )
+    ),
+    true
+  );
+}
+
+/// A text box saved when it changes. Values the app refuses are put back.
+function textSetting(key, attrs, refuse, onSaved) {
+  const input = h('input', { class: 'input', spellcheck: 'false', autocomplete: 'off', value: S.settings[key], ...attrs });
+  input.addEventListener('change', async () => {
+    const want = input.value.trim();
+    const saved = (await save({ [key]: want }))[key];
+    input.value = saved;
+    if (saved !== want.replace(/\/+$/, '')) note(refuse);
+    else note('Saved');
+    if (onSaved) await onSaved();
+  });
+  return input;
+}
+
+function providerModelInput(p, key) {
+  const id = `models-${p}`;
+  const list = h('datalist', { id });
+  const fill = () => list.replaceChildren(...(providerModels[p] || []).map((m) => h('option', { value: m })));
+  fill();
+  const canList = (S.providerKeys || {})[p] || p === 'openai';
+  if (!providerModels[p] && canList) {
+    api.providerModels(p).then((r) => {
+      if (r.ok) {
+        providerModels[p] = r.models;
+        fill();
+      }
+    });
+  }
+  return h('div', { class: 'full' }, textSetting(key, { placeholder: MODEL_HINT[p], list: id, 'aria-label': 'Model' }, 'Use the model name the provider gives, without spaces'), list);
+}
+
+function providerSection() {
+  const wrap = h('section', { class: 'section' });
+  const draw = () => {
+    const s = S.settings;
+    const p = s.provider;
+    const rows = [
+      setRow(
+        'Writing provider',
+        null,
+        h(
+          'div',
+          {},
+          seg(
+            PROVIDERS.map(([v, l]) => [v, l]),
+            p,
+            async (v) => {
+              await save({ provider: v });
+              draw();
+            }
+          ),
+          h('p', { class: 'engine-desc', text: PROVIDERS.find((x) => x[0] === p)[2] })
+        ),
+        true
+      ),
+    ];
+    if (p === 'openai') {
+      // A saved key is forgotten when the address changes, so it never reaches another server.
+      const addressChanged = async () => {
+        delete providerModels.openai;
+        S.providerKeys = (await api.state()).providerKeys;
+        draw();
+      };
+      const url = textSetting('openaiBaseUrl', { placeholder: 'https://api.openai.com/v1', 'aria-label': 'Base URL', type: 'url' }, 'Use an https:// address, or http:// only for a server on this PC', addressChanged);
+      const presets = h(
+        'div',
+        { class: 'field-row gap-top' },
+        OPENAI_PRESETS.map(([name, u]) =>
+          h('button', {
+            class: 'ghost small',
+            type: 'button',
+            text: name,
+            onclick: async () => {
+              await save({ openaiBaseUrl: u });
+              await addressChanged();
+            },
+          })
+        )
+      );
+      rows.push(
+        setRow('Base URL', 'The address before /chat/completions. Changing it removes the saved key.', h('div', { class: 'full' }, url, presets), true),
+        setRow('Model', 'The model that writes the text.', providerModelInput('openai', 'openaiModel'), true),
+        providerKeyRow('openai', draw),
+        setRow('Send recordings too', 'Only for a model that accepts audio input. Otherwise Gemini listens to recordings.', sw(s.openaiAudio, (v) => save({ openaiAudio: v }), 'Send recordings to this provider'))
+      );
+    } else if (p === 'anthropic') {
+      rows.push(setRow('Model', 'The Claude model that writes the text.', providerModelInput('anthropic', 'anthropicModel'), true), providerKeyRow('anthropic', draw));
+    }
+    wrap.replaceChildren(
+      h('div', { class: 'section-head' }, h('h2', { text: 'Writing' })),
+      h('div', { class: 'card rows' }, rows),
+      h('p', { class: 'hint gap-top', text: 'Real-time transcription always uses Gemini Live, so Vocalis still needs a Gemini key.' })
+    );
+  };
+  draw();
+  return wrap;
+}
+
 function settings() {
   const s = S.settings;
   const out = [pageHead('Settings')];
@@ -1209,10 +1396,11 @@ function settings() {
           true
         ),
         setRow('Real-time model', 'Streams your voice while you speak.', modelSelect('live', 'liveModel')),
-        setRow('Writing model', 'Cleans up, formats, translates and runs commands. Lite models answer fastest.', modelSelect('text', 'textModel'))
+        setRow('Writing model', s.provider === 'gemini' ? 'Cleans up, formats, translates and runs commands. Lite models answer fastest.' : 'Listens to recordings when the writing provider does not.', modelSelect('text', 'textModel'))
       )
     )
   );
+  out.push(providerSection());
 
   // Language: every language Gemini knows, searchable. Up to 8 can be
   // chosen; with none chosen Vocalis detects the language each time.
@@ -1468,7 +1656,8 @@ function settings() {
     )
   );
   out.push(diagnosticsSection());
-  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
+  const other = providerName();
+  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key${other ? `, and text to ${other} with yours` : ''}. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
   return out;
 }
 
@@ -1810,7 +1999,7 @@ function about() {
       h(
         'div',
         { class: 'card rows' },
-        setRow('Where your words go', 'Audio and text go straight from this PC to Google’s Gemini API with your API key, and nowhere else. Vocalis has no server, no account and no analytics.', null),
+        setRow('Where your words go', `Audio and text go straight from this PC to Google’s Gemini API with your API key${providerName() ? `, and text to ${providerName()} with your key for it` : ''}, and nowhere else. Vocalis has no server, no account and no analytics.`, null),
         setRow('Where your data is kept', 'Keys, settings, history and recordings stay on this PC, encrypted for your Windows account.', h('button', { class: 'btn', type: 'button', text: 'Open folder', title: S.dataDir || '', onclick: () => api.openDataFolder() })),
         setRow('GitHub', 'Vocalis asks GitHub for the newest version every few hours, and for the contributor list when you open About. Nothing about you is sent.', null)
       )

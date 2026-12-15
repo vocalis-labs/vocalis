@@ -17,6 +17,7 @@ mod live;
 mod memory;
 mod people;
 mod prompts;
+mod providers;
 mod speaker;
 mod store;
 mod types;
@@ -484,6 +485,7 @@ fn app_state_json(app: &AppHandle) -> Value {
         "hasKey": !store.api_key().is_empty(),
         "keyHint": store.key_hint(),
         "keys": keys_json(&store),
+        "providerKeys": store.provider_key_hints(),
         "encryption": store.encryption(),
         "stats": store.stats(),
         "status": st.controller.status(),
@@ -589,6 +591,80 @@ async fn clear_key(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
     guard(&window, &["app"])?;
     state(&app).store.lock().unwrap().clear_api_key();
     Ok(true)
+}
+
+/// Saves the key for another provider ("openai" or "anthropic") after a
+/// quick check that the server accepts it. A server that answers but has no
+/// model list (some local ones) still gets the key saved.
+#[tauri::command]
+async fn set_provider_key(
+    app: AppHandle,
+    window: WebviewWindow,
+    provider: String,
+    key: String,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let k = key.trim().to_string();
+    if k.is_empty() || k.len() > 300 || k.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Ok(json!({ "ok": false, "error": "That does not look like an API key" }));
+    }
+    let settings = state(&app).store.lock().unwrap().settings().clone();
+    let p = providers::of(&settings, &provider, k.clone()).ok_or("blocked")?;
+    let models = match providers::list_models(&p).await {
+        Ok(m) => m,
+        Err(e)
+            if matches!(
+                e.kind,
+                gemini::Kind::Auth | gemini::Kind::Network | gemini::Kind::Timeout
+            ) =>
+        {
+            return Ok(json!({ "ok": false, "error": e.message }));
+        }
+        Err(_) => vec![],
+    };
+    let st = state(&app);
+    let mut s = st.store.lock().unwrap();
+    s.set_provider_key(&provider, k);
+    Ok(json!({ "ok": true, "providerKeys": s.provider_key_hints(), "models": models }))
+}
+
+#[tauri::command]
+async fn remove_provider_key(
+    app: AppHandle,
+    window: WebviewWindow,
+    provider: String,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let st = state(&app);
+    let mut s = st.store.lock().unwrap();
+    if !s.set_provider_key(&provider, String::new()) {
+        return Err("blocked".into());
+    }
+    Ok(json!({ "providerKeys": s.provider_key_hints() }))
+}
+
+/// Model ids another provider offers, for the suggestions in Settings.
+#[tauri::command]
+async fn provider_models(
+    app: AppHandle,
+    window: WebviewWindow,
+    provider: String,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let p = {
+        let st = state(&app);
+        let s = st.store.lock().unwrap();
+        providers::of(
+            s.settings(),
+            &provider,
+            s.provider_key(&provider).to_string(),
+        )
+        .ok_or("blocked")?
+    };
+    Ok(match providers::list_models(&p).await {
+        Ok(models) => json!({ "ok": true, "models": models }),
+        Err(e) => json!({ "ok": false, "error": e.message }),
+    })
 }
 
 #[tauri::command]
@@ -1443,7 +1519,8 @@ fn main() {
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
-            backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel
+            backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
+            set_provider_key, remove_provider_key, provider_models
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
