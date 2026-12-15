@@ -22,6 +22,7 @@
       deleteHistory: (id) => invoke('delete_history', { id }),
       clearHistory: () => invoke('clear_history'),
       exportHistory: () => invoke('export_history'),
+      showExport: () => invoke('show_export'),
       retryHistory: (id) => invoke('retry_history', { id }),
       historyAudio: (id) => invoke('history_audio', { id }),
       editHistory: (id, text) => invoke('edit_history', { id, text }),

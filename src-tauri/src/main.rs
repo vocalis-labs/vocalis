@@ -615,19 +615,54 @@ async fn clear_history(app: AppHandle, window: WebviewWindow) -> CmdResult<bool>
     Ok(true)
 }
 
-/// Writes the history as Markdown to Documents and shows the file.
+/// The file the last export went to; the next one starts in its folder.
+static LAST_EXPORT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Asks where to save the history (Save As, starting in the last folder
+/// used, or Documents) and writes it there as Markdown or plain text.
+/// Returns the path, or "" when the person cancels.
 #[tauri::command]
 async fn export_history(app: AppHandle, window: WebviewWindow) -> CmdResult<String> {
     guard(&window, &["app"])?;
     let md = state(&app).store.lock().unwrap().history_markdown();
-    let dir = app.path().document_dir().map_err(|e| e.to_string())?;
+    let last = LAST_EXPORT.lock().unwrap().clone();
+    let dir = match last.as_deref().and_then(|p| p.parent()) {
+        Some(d) if d.is_dir() => d.to_path_buf(),
+        _ => app.path().document_dir().map_err(|e| e.to_string())?,
+    };
     let stamp = store::utc_minute(types::now_ms())
         .replace([' ', ':'], "-")
         .replace("-UTC", "");
-    let path = dir.join(format!("Vocalis history {stamp}.md"));
-    std::fs::write(&path, md).map_err(|e| e.to_string())?;
-    win::reveal(&path);
-    Ok(path.display().to_string())
+    let name = format!("Vocalis history {stamp}.md");
+    let owner = win::hwnd_of(&window) as isize;
+    let picked = tokio::task::spawn_blocking(move || {
+        win::save_as(
+            owner as _,
+            "Export history",
+            &dir,
+            &name,
+            &[("Markdown (*.md)", "*.md"), ("Text (*.txt)", "*.txt")],
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(String::new());
+    };
+    std::fs::write(&path, md).map_err(|e| format!("Could not save the file: {e}"))?;
+    let shown = path.display().to_string();
+    *LAST_EXPORT.lock().unwrap() = Some(path);
+    Ok(shown)
+}
+
+/// Shows the last exported file in Explorer.
+#[tauri::command]
+async fn show_export(window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    if let Some(p) = LAST_EXPORT.lock().unwrap().as_deref() {
+        win::reveal(p);
+    }
+    Ok(())
 }
 
 /// The recording of one dictation for playback: 16 kHz mono 16-bit PCM,
@@ -1190,7 +1225,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
-            export_history, retry_history, history_audio, edit_history, copy_text, record_hotkey,
+            export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {

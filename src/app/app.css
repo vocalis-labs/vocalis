@@ -1085,3 +1085,62 @@ p {
   max-width: none;
   text-align: left;
 }
+
+/* ---------- in-app questions (ask) ---------- */
+.ask {
+  width: min(420px, calc(100vw - 48px));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+.ask[open] {
+  animation: ask-in 180ms var(--ease);
+}
+.ask::backdrop {
+  background: rgba(10, 9, 8, 0.45);
+  animation: ask-fade 180ms var(--ease);
+}
+.ask-body {
+  padding: 22px 22px 18px;
+}
+.ask-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.ask-text {
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+.ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.btn.danger-solid {
+  background: var(--tally);
+  border-color: var(--tally);
+  color: var(--card);
+}
+.btn.danger-solid:hover {
+  opacity: 0.9;
+}
+@keyframes ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@keyframes ask-fade {
+  from {
+    opacity: 0;
+  }
+}

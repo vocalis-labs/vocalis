@@ -1,11 +1,16 @@
 //! Win32 helpers: window styles and click-through regions, the cursor
-//! position, the clipboard, Explorer and browser links, and message boxes.
+//! position, the clipboard, Explorer and browser links, message boxes and
+//! the Save As dialog.
 
 use windows_sys::Win32::Foundation::{GlobalFree, HWND, POINT};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+    OPENFILENAMEW,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -149,6 +154,50 @@ pub fn confirm(owner: HWND, title: &str, text: &str) -> bool {
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
         ) == IDYES
     }
+}
+
+/// The Windows Save As dialog, owned by `owner`, starting in `dir` with the
+/// name `name`. `filters` are (label, pattern) pairs; the first is the
+/// default and gives the extension added when the name has none.
+/// None when the person cancels.
+pub fn save_as(
+    owner: HWND,
+    title: &str,
+    dir: &std::path::Path,
+    name: &str,
+    filters: &[(&str, &str)],
+) -> Option<std::path::PathBuf> {
+    let mut file = vec![0u16; 1024];
+    for (i, c) in name.encode_utf16().take(1000).enumerate() {
+        file[i] = c;
+    }
+    let mut filter: Vec<u16> = Vec::new();
+    for (label, pattern) in filters {
+        filter.extend(label.encode_utf16().chain([0]));
+        filter.extend(pattern.encode_utf16().chain([0]));
+    }
+    filter.push(0);
+    let ext = filters
+        .first()
+        .map(|f| f.1.trim_start_matches("*.").to_string())
+        .unwrap_or_default();
+    let (title, dir, ext) = (wide(title), wide(&dir.display().to_string()), wide(&ext));
+    let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+    ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.as_ptr();
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.nMaxFile = file.len() as u32;
+    ofn.lpstrInitialDir = dir.as_ptr();
+    ofn.lpstrTitle = title.as_ptr();
+    ofn.lpstrDefExt = ext.as_ptr();
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if unsafe { GetSaveFileNameW(&mut ofn) } == 0 {
+        return None;
+    }
+    let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(String::from_utf16_lossy(&file[..len]).into())
 }
 
 pub fn error_box(text: &str) {
