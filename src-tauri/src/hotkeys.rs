@@ -673,29 +673,41 @@ impl HotkeyMachine {
         if a.waiting_tap {
             return;
         }
-        if a.combo.contains(&c)
-            && let Some(at) = a.second_press_at.take()
-            && now - at < TAP_MS
-        {
-            // Second quick tap: hands-free.
-            a.hands_free = true;
-            a.released_since_lock = self.held.is_empty();
-            acts.push(Action::Emit(HotkeyEvent::Lock));
+        if !a.combo.contains(&c) {
             return;
         }
-        if a.combo.contains(&c) {
-            // A short tap of Dictate may be the first half of a double-tap:
-            // keep recording briefly and wait for the second tap.
-            if a.mode == Mode::Dictate && !a.tapped && now - a.started_at < TAP_MS {
-                a.tapped = true;
-                a.waiting_tap = true;
-                a.tap_deadline = now + DOUBLE_TAP_MS;
+        // Another key of the shortcut is still down: a finger lifted and
+        // pressed again while the other key stayed held. Only a press where
+        // the whole shortcut goes up counts as a tap; a quick lift like this
+        // is ignored so it cannot turn on hands-free.
+        let rest_held = self.held.iter().any(|&k| a.combo.contains(&canon(k)));
+        if let Some(at) = a.second_press_at {
+            if now - at < TAP_MS {
+                if rest_held {
+                    return;
+                }
+                // Second quick tap of the whole shortcut: hands-free.
+                a.second_press_at = None;
+                a.hands_free = true;
+                a.released_since_lock = self.held.is_empty();
+                acts.push(Action::Emit(HotkeyEvent::Lock));
                 return;
             }
-            self.active = None;
-            self.blocked = !self.held.is_empty();
-            acts.push(Action::Emit(HotkeyEvent::Stop));
+            a.second_press_at = None;
+        } else if rest_held && a.mode == Mode::Dictate && now - a.started_at < TAP_MS {
+            return;
         }
+        // A short tap of Dictate may be the first half of a double-tap:
+        // keep recording briefly and wait for the second tap.
+        if a.mode == Mode::Dictate && !a.tapped && now - a.started_at < TAP_MS {
+            a.tapped = true;
+            a.waiting_tap = true;
+            a.tap_deadline = now + DOUBLE_TAP_MS;
+            return;
+        }
+        self.active = None;
+        self.blocked = !self.held.is_empty();
+        acts.push(Action::Emit(HotkeyEvent::Stop));
     }
 }
 
@@ -1440,10 +1452,52 @@ mod tests {
         // Nothing yet: the second press might be held.
         assert_eq!(r.events, vec![START]);
         r.up("Ctrl");
-        assert_eq!(r.events, vec![START, Lock]);
+        // Meta is still down, so the tap is not finished yet.
+        assert_eq!(r.events, vec![START]);
         r.up("Meta");
+        assert_eq!(r.events, vec![START, Lock]);
         r.wait(1000);
         assert_eq!(r.events, vec![START, Lock]);
+    }
+
+    #[test]
+    fn ctrl_lifted_twice_while_win_held_is_not_hands_free() {
+        // Pressing Ctrl+Win, the Ctrl finger lifts and presses again twice
+        // in quick succession while Win stays down, then holds for the
+        // sentence. That is hold-to-talk: letting go must stop.
+        let mut r = Rig::new();
+        r.press_combo();
+        r.wait(60);
+        r.up("Ctrl");
+        r.wait(40);
+        r.down("Ctrl");
+        r.wait(60);
+        r.up("Ctrl");
+        r.wait(40);
+        r.down("Ctrl");
+        assert_eq!(r.events, vec![START]);
+        r.wait(3000);
+        assert!(r.m.holding_keys());
+        r.release_combo();
+        r.wait(1000);
+        assert_eq!(r.events, vec![START, Stop]);
+        assert!(!r.m.is_recording());
+    }
+
+    #[test]
+    fn quick_lift_of_one_key_keeps_recording() {
+        // Right after the start one key lifts for a moment and comes back:
+        // the dictation goes on and stops only when the shortcut is let go.
+        let mut r = Rig::new();
+        r.press_combo();
+        r.wait(80);
+        r.up("Meta");
+        r.wait(50);
+        r.down("Meta");
+        assert_eq!(r.events, vec![START]);
+        r.wait(2000);
+        r.up("Ctrl");
+        assert_eq!(r.events, vec![START, Stop]);
     }
 
     #[test]
@@ -1577,17 +1631,18 @@ mod tests {
 
     #[test]
     fn hands_free_after_double_tap_ignores_the_tail_of_the_second_tap() {
-        // Second tap released one key at a time: Lock on the first key-up,
-        // and the second key-up must not count as "pressed again".
+        // Second tap released one key at a time: Lock once the whole
+        // shortcut is up, and nothing after that counts as "pressed again".
         let mut r = Rig::new();
         r.tap_combo();
         r.wait(100);
         r.press_combo();
         r.wait(40);
         r.up("Ctrl");
-        assert_eq!(r.events, vec![START, Lock]);
-        assert!(!r.m.holding_keys() || r.m.modifiers_held());
+        assert_eq!(r.events, vec![START]);
         r.up("Meta");
+        assert_eq!(r.events, vec![START, Lock]);
+        assert!(!r.m.holding_keys());
         r.wait(3000);
         assert_eq!(r.events, vec![START, Lock]);
         r.press_combo();
