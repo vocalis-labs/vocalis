@@ -77,6 +77,18 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 - The portable build (no `uninstall.exe` next to it) and debug builds never
   replace themselves.
 
+## Keeping the shortcut alive
+
+Windows removes a low-level keyboard hook that answers too slowly, and gives
+no notice. A watcher thread (`hookwatch.rs` decides, `hotkeys.rs` acts) looks
+at the PC every two seconds. After the person has used the keyboard or mouse,
+it injects one test key carrying its own tag; the hook counts and swallows
+it. If the count does not move within a second, the hook is installed again.
+A tick that comes much later than planned means the PC slept, which also
+reinstalls the hook. Nothing is injected while the PC is idle, so the
+watcher can never keep it awake, and after three reinstalls in a row that do
+not help it stops trying until the next wake-up.
+
 ## Tests
 
 - `controller_tests.rs` drives the whole dictation flow with fake AI and fake

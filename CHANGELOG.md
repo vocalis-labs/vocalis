@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Settings has a Diagnostics section. It checks your API key, the models
+  you chose, your microphone and the shortcut hook, and lists how long
+  your last 20 dictations took (numbers only, never your words).
+
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that
   matches the app, with Cancel as the default.
@@ -21,6 +26,9 @@ release.
   from across the room.
 - Holding the shortcut no longer stops recording when PowerToys Shortcut
   Guide sends its own Win key as Vocalis types.
+- The shortcut no longer stops working until Vocalis is restarted.
+  Windows can silently drop the keyboard hook, for example after sleep;
+  Vocalis now notices and installs it again by itself.
 
 ## [1.6.0] - 2026-12-15
 
