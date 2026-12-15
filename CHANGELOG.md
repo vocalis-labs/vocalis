@@ -8,6 +8,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Play the recording of a dictation from History and from Recent on
+  Overview. The Play button sits next to Edit, Copy and Delete on every
+  dictation whose recording is still kept; press it again to stop. The
+  recording is decrypted in memory only.
+- Recordings can be kept for 90 days (Settings > Privacy > Delete
+  recordings after).
+
 ### Fixed
 - The Check for updates button on About and in Settings is there as soon as
   the page opens. It used to be missing until Vocalis had finished its first

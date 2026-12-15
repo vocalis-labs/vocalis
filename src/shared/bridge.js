@@ -23,6 +23,7 @@
       clearHistory: () => invoke('clear_history'),
       exportHistory: () => invoke('export_history'),
       retryHistory: (id) => invoke('retry_history', { id }),
+      historyAudio: (id) => invoke('history_audio', { id }),
       editHistory: (id, text) => invoke('edit_history', { id, text }),
       copy: (text) => invoke('copy_text', { text }),
       recordHotkey: () => invoke('record_hotkey'),

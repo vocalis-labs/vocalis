@@ -342,6 +342,84 @@ function stat(label, value, unit, lead) {
   return h('div', { class: 'card stat' + (lead ? ' lead' : '') }, h('div', { class: 'label', text: label }), h('div', { class: 'value' }, value, unit ? h('span', { class: 'unit', text: unit }) : null));
 }
 
+// ---------- Playback ----------
+// One recording plays at a time. Recordings are 16 kHz mono 16-bit PCM; Web
+// Audio plays them straight from memory, so no file or media URL is needed.
+const player = { ctx: null, source: null, id: null, btn: null };
+
+function setPlayIcon(btn, playing) {
+  if (!btn) return;
+  const label = playing ? 'Stop' : 'Play the recording';
+  btn.innerHTML = window.icon(playing ? 'pause' : 'play', 16);
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-pressed', String(playing));
+  btn.classList.toggle('playing', playing);
+}
+
+function stopPlayback() {
+  const src = player.source;
+  player.source = null;
+  player.id = null;
+  setPlayIcon(player.btn, false);
+  player.btn = null;
+  if (src) {
+    src.onended = null;
+    try {
+      src.stop();
+    } catch {}
+  }
+}
+
+async function togglePlayback(e, btn) {
+  if (player.id === e.id) {
+    stopPlayback();
+    return;
+  }
+  stopPlayback();
+  player.id = e.id;
+  player.btn = btn;
+  setPlayIcon(btn, true);
+  let bytes;
+  try {
+    bytes = await api.historyAudio(e.id);
+  } catch (err) {
+    if (player.id === e.id) stopPlayback();
+    note(String(err || 'The recording for this dictation was not kept'));
+    return;
+  }
+  if (player.id !== e.id) return; // another row was pressed meanwhile
+  const raw = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer;
+  const pcm = new Int16Array(raw, 0, raw.byteLength >> 1);
+  if (!pcm.length) {
+    stopPlayback();
+    note('This recording is empty');
+    return;
+  }
+  player.ctx ||= new AudioContext();
+  if (player.ctx.state === 'suspended') await player.ctx.resume();
+  const buf = player.ctx.createBuffer(1, pcm.length, 16000);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = player.ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(player.ctx.destination);
+  src.onended = () => {
+    if (player.source === src) stopPlayback();
+  };
+  player.source = src;
+  src.start();
+}
+
+function playButton(e) {
+  const btn = h('button', { class: 'ghost icon-btn play-btn', type: 'button' });
+  const playing = player.id === e.id;
+  setPlayIcon(btn, playing);
+  if (playing) player.btn = btn; // the list was redrawn while it plays
+  btn.onclick = () => togglePlayback(e, btn);
+  return btn;
+}
+
 // ---------- History ----------
 let historyFilter = 'all';
 let historyQuery = '';
@@ -379,6 +457,7 @@ function entryRow(e) {
     actions.append(rb);
   }
   const textEl = h('div', { class: 'text' + (failed ? ' muted' : ''), text: body });
+  if (e.hasAudio) actions.append(playButton(e));
   if (!failed && e.text)
     actions.append(
       h('button', {
@@ -401,6 +480,7 @@ function entryRow(e) {
       onclick: async (ev) => {
         const btn = ev.currentTarget;
         btn.disabled = true;
+        if (player.id === e.id) stopPlayback();
         await api.deleteHistory(e.id);
         // Hold the page height while the row closes: near the bottom a shorter
         // page would scroll everything above down instead of moving rows up.
@@ -1273,7 +1353,7 @@ function settings() {
   const retention = h('select', { class: 'select' }, [7, 30, 90, 365, 0].map((d) => h('option', { value: String(d), text: d ? `${d} days` : 'Forever' })));
   retention.value = String(s.historyRetentionDays);
   retention.onchange = () => save({ historyRetentionDays: Number(retention.value) });
-  const audioDays = h('select', { class: 'select' }, [1, 3, 7, 14, 30].map((d) => h('option', { value: String(d), text: d === 1 ? '1 day' : `${d} days` })));
+  const audioDays = h('select', { class: 'select' }, [1, 3, 7, 14, 30, 90].map((d) => h('option', { value: String(d), text: d === 1 ? '1 day' : `${d} days` })));
   audioDays.value = String(s.audioRetentionDays);
   audioDays.onchange = () => save({ audioRetentionDays: Number(audioDays.value) });
 
