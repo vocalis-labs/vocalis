@@ -1502,8 +1502,11 @@ function about() {
 }
 
 let updateBox = null;
+// Paints the box even before its page is on screen: pages are built first and
+// shown afterwards, so waiting for isConnected left the row empty until the
+// first automatic check.
 function paintUpdate() {
-  if (!updateBox || !updateBox.isConnected) return;
+  if (!updateBox) return;
   const u = (S && S.update) || { state: 'idle' };
   const v = u.version;
   const text =

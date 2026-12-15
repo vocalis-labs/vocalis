@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- The Check for updates button on About and in Settings is there as soon as
+  the page opens. It used to be missing until Vocalis had finished its first
+  automatic check, about a minute after starting.
+
 ## [1.4.1] - 2026-12-15
 
 ### Fixed
