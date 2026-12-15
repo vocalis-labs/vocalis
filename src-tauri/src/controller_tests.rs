@@ -1199,7 +1199,7 @@ fn english_spelled_in_bengali_letters_is_recognised() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn english_spelled_in_bengali_letters_is_rechecked_against_the_recording() {
+async fn english_spelled_in_bengali_letters_is_cleaned_as_english_without_a_second_listen() {
     let r = rig(json!({ "languages": ["bn-BD", "en-US", "hi-IN", "ur-PK"] }));
     r.live("আই উইল কল ইউ টুমরো");
     r.queue(text("I will call you tomorrow"));
@@ -1207,11 +1207,31 @@ async fn english_spelled_in_bengali_letters_is_rechecked_against_the_recording()
     r.dictate("dictate").await;
     assert_eq!(r.inserted(), vec!["I will call you tomorrow. "]);
     let calls = r.calls();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 2, "no extra trip with the whole recording");
+    assert!(!calls[1].1.iter().any(is_audio));
     assert!(
-        calls[1].1.iter().any(is_audio),
-        "the recording decides what was said"
+        calls[1].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("I will call you tomorrow"),
+        "cleanup sees English letters"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_english_rewrite_that_was_not_english_is_checked_against_the_recording() {
+    // The rewrite turned Bengali speech into Latin letters; cleanup notices
+    // the language does not fit and the recording decides.
+    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
+    r.live("আমি কালকে অফিসে যাবো");
+    r.queue(text("ami kalke office e jabo"));
+    r.queue(detail("ami kalke office e jabo.", "bn", true));
+    r.queue(text("আমি কালকে অফিসে যাবো।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["আমি কালকে অফিসে যাবো। "]);
+    let calls = r.calls();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[2].1.iter().any(is_audio));
 }
 
 #[test]

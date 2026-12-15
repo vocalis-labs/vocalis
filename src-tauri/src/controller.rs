@@ -80,24 +80,6 @@ pub fn english_spelled_in_native_script(before: &str, after: &str) -> bool {
         && (0.75..=1.35).contains(&ratio)
 }
 
-/// What the English check found.
-#[derive(Debug, PartialEq)]
-enum EnglishCheck {
-    /// The text to use (unchanged, or with English words back in English letters).
-    Text(String),
-    /// The whole dictation looks like English written in another script;
-    /// carries the English-letter rewrite.
-    Spoken(String),
-}
-
-impl EnglishCheck {
-    fn text(&self) -> &str {
-        match self {
-            EnglishCheck::Text(t) | EnglishCheck::Spoken(t) => t,
-        }
-    }
-}
-
 /// Bengali digits stay Bengali when the transcript had no Latin digits.
 pub fn keep_native_digits(before: &str, after: &str) -> String {
     let bengali = before
@@ -1070,10 +1052,10 @@ impl Controller {
         text: &str,
         settings: &Settings,
         expected: &[String],
-    ) -> EnglishCheck {
+    ) -> String {
         let on = settings.output_language == "as-spoken" && settings.engine == "hybrid";
         if !on || !may_hold_english_in_native_script(text, expected) {
-            return EnglishCheck::Text(text.to_string());
+            return text.to_string();
         }
         let req = AiRequest {
             system: prompts::ENGLISH_IN_LATIN.to_string(),
@@ -1093,12 +1075,13 @@ impl Controller {
             .await
         {
             Ok(d) if english_rewrite_is_sane(text, &d.text) => {
-                EnglishCheck::Text(keep_native_digits(text, d.text.trim()))
+                keep_native_digits(text, d.text.trim())
             }
-            Ok(d) if english_spelled_in_native_script(text, &d.text) => {
-                EnglishCheck::Spoken(d.text.trim().to_string())
-            }
-            _ => EnglishCheck::Text(text.to_string()),
+            // English the recognizer spelled in Bengali letters. Cleanup still
+            // judges the language: if this was not English after all, it says
+            // so and the recording is checked.
+            Ok(d) if english_spelled_in_native_script(text, &d.text) => d.text.trim().to_string(),
+            _ => text.to_string(),
         }
     }
 
@@ -1118,13 +1101,7 @@ impl Controller {
             });
         }
         let (opts, expected) = self.dictation_opts(s, settings);
-        // A phrase has no recording of its own to listen to, so English
-        // spelled in Bengali letters is taken from the rewrite.
-        let raw = &self
-            .english_in_latin(s, raw, settings, &expected)
-            .await
-            .text()
-            .to_string();
+        let raw = &self.english_in_latin(s, raw, settings, &expected).await;
         let req = AiRequest {
             system: prompts::dictation_system(&opts),
             parts: vec![json!({ "text": prompts::dictation_user_text(raw) })],
@@ -1717,17 +1694,13 @@ impl Controller {
             } else {
                 &settings.languages
             };
-            let mut spoken_english = false;
             if !lang::needs_audio_check(live_text, expected) {
-                let check = self
-                    .english_in_latin(s, live_text, settings, expected)
-                    .await;
-                spoken_english = matches!(check, EnglishCheck::Spoken(_));
-                let _ = mixed.set(check.text().to_string());
+                let _ = mixed.set(
+                    self.english_in_latin(s, live_text, settings, expected)
+                        .await,
+                );
             }
-            // English written in Bengali letters: the recording decides what
-            // was said and in which language.
-            if spoken_english || lang::needs_audio_check(live_text, expected) {
+            if lang::needs_audio_check(live_text, expected) {
                 match listen(live_text, 20000).await {
                     Ok(d) => return Ok(out(d, "audio-check")),
                     Err(e) => {
