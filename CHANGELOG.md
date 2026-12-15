@@ -24,6 +24,12 @@ release.
   charging. "Test microphone" shows the level for a few seconds and says if
   it is too quiet or too loud. A Bluetooth headset microphone gets a short
   warning, because it sounds muffled.
+- Quality Lab (Settings): "Test on my history" takes up to 20 dictations
+  you corrected in History and runs their recordings through each way of
+  writing your words (live words tidied up, listening to the recording,
+  live words only). It shows how far each one is from your own corrections,
+  how long it takes and how many requests it needs. It asks first, shows the
+  rough cost, can be stopped, and keeps no results: they stay on the screen.
 - Settings has a Diagnostics section. It checks your API key, the models
   you chose, your microphone and the shortcut hook, and lists how long
   your last 20 dictations took (numbers only, never your words).

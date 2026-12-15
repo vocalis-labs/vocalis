@@ -749,6 +749,36 @@ async fn remove_provider_key(
     Ok(json!({ "providerKeys": s.provider_key_hints() }))
 }
 
+/// Quality Lab: what a run would use and cost, to show before consent.
+#[tauri::command]
+async fn lab_plan(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let st = state(&app);
+    let mut plan = st.controller.lab_plan();
+    plan["keepAudio"] = json!(st.store.lock().unwrap().settings().keep_audio);
+    Ok(plan)
+}
+
+/// Quality Lab: runs the engines again over the corrected dictations. The
+/// recordings go to the AI provider, so the page must pass `consent`.
+#[tauri::command]
+async fn lab_run(app: AppHandle, window: WebviewWindow, consent: bool) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let c = state(&app).controller.clone();
+    let a = app.clone();
+    Ok(c.lab_run(consent, move |done, total| {
+        send_app(&a, "labprogress", json!({ "done": done, "total": total }));
+    })
+    .await)
+}
+
+#[tauri::command]
+async fn lab_stop(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    state(&app).controller.lab_stop();
+    Ok(())
+}
+
 /// Model ids another provider offers, for the suggestions in Settings.
 #[tauri::command]
 async fn provider_models(
@@ -1683,7 +1713,7 @@ fn main() {
             open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
-            set_provider_key, remove_provider_key, provider_models
+            set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
