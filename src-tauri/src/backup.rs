@@ -34,7 +34,7 @@ pub const MIN_PASSWORD: usize = 8;
 const KIND: &str = "vocalis-backup";
 const VERSION: u64 = 1;
 /// Settings that belong to this PC or this moment, not to the person.
-const LEFT_OUT: [&str; 3] = ["micDeviceId", "launchAtLogin", "paused"];
+const LEFT_OUT: [&str; 4] = ["micDeviceId", "micPriority", "launchAtLogin", "paused"];
 /// The lists that are merged one by one.
 const LISTS: [&str; 3] = ["dictionary", "snippets", "corrections"];
 

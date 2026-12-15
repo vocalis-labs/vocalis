@@ -693,6 +693,13 @@ p {
 .backup-panel .check { display: flex; gap: 8px; align-items: center; }
 .backup-step { display: grid; gap: 10px; }
 .btn-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mic-box { display: grid; gap: 8px; min-width: 0; }
+.mic-order { display: grid; gap: 6px; }
+.mic-item { display: flex; align-items: center; gap: 6px; }
+.mic-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mic-tool { height: 30px; padding: 0 10px; }
+.meter { display: inline-block; width: 160px; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+.meter-bar { display: block; height: 100%; width: 0; background: var(--ok); transition: width 80ms linear; }
 .set {
   display: grid;
   grid-template-columns: 1fr minmax(240px, 300px);

@@ -34,6 +34,8 @@
       openExternal: (url) => invoke('open_external', { url }),
       eraseAll: () => invoke('erase_all'),
       mics: () => invoke('mics'),
+      micInfo: () => invoke('mic_info'),
+      micTest: () => invoke('mic_test'),
       diagnostics: (run) => invoke('diagnostics', { run: !!run }),
       backupSave: (password, withHistory) => invoke('backup_save', { password, withHistory: !!withHistory }),
       backupChoose: () => invoke('backup_choose'),

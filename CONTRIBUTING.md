@@ -64,6 +64,7 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/diagnostics.rs  the Diagnostics page: checks and dictation timings
   src/input.rs        typing and pasting into other apps
   src/audio.rs        microphone capture
+  src/mics.rs         which microphone to use, Bluetooth headset check
   src/store.rs        encrypted settings and history (DPAPI)
   src/backup.rs       password-encrypted backup file (Argon2id + AES-GCM)
   src/filedialog.rs   Windows Open dialog

@@ -18,6 +18,12 @@ release.
   Vocalis typed (same app, nothing typed since); in Notepad, which takes
   pastes, a dictation typed sentence by sentence can be edited in History
   but not taken back from here.
+- Microphone order and test (Settings > Dictation): list your microphones
+  in order of preference and Vocalis uses the first one that is connected,
+  for a laptop that is sometimes docked or a headset that is sometimes
+  charging. "Test microphone" shows the level for a few seconds and says if
+  it is too quiet or too loud. A Bluetooth headset microphone gets a short
+  warning, because it sounds muffled.
 - Settings has a Diagnostics section. It checks your API key, the models
   you chose, your microphone and the shortcut hook, and lists how long
   your last 20 dictations took (numbers only, never your words).
@@ -49,6 +55,8 @@ release.
   the folder used last time, and offers to show the file in Explorer.
 
 ### Fixed
+- If the microphone is unplugged or drops out while you dictate, Vocalis
+  carries on with the next one instead of recording silence.
 - Quiet or distant speech is written much better. Hum and rumble below
   120 Hz are filtered out and speech is brought up to a steady level before
   it goes to Gemini, so sentence-by-sentence typing also works for a voice

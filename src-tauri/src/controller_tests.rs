@@ -142,6 +142,13 @@ struct FakeNative {
     erased: Mutex<Vec<usize>>,
     /// When the person last typed (the fake clock of `last_user_key_at`).
     user_key_at: std::sync::atomic::AtomicI64,
+    /// Microphones "connected", the device each start asked for, and the
+    /// callback that reports a lost device.
+    inputs: Mutex<Vec<String>>,
+    mic_devices: Mutex<Vec<String>>,
+    lost: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Audio the next start delivers after the first (a switched microphone).
+    pcm_next_start: Mutex<Vec<u8>>,
 }
 
 struct FakeMic {
@@ -232,16 +239,25 @@ impl Native for FakeNative {
     fn reset_hotkeys(&self) {
         self.resets.fetch_add(1, Ordering::SeqCst);
     }
+    fn input_names(&self) -> Vec<String> {
+        self.inputs.lock().unwrap().clone()
+    }
     fn start_mic(
         &self,
-        _device: &str,
+        device: &str,
         mut on_chunk: ChunkFn,
         _on_level: Box<dyn FnMut(f32) + Send>,
+        on_lost: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Mic>, String> {
+        self.mic_devices.lock().unwrap().push(device.to_string());
+        *self.lost.lock().unwrap() = Some(on_lost);
         if let Some(e) = self.mic_error.lock().unwrap().clone() {
             return Err(e);
         }
-        let pcm = std::mem::take(&mut *self.pcm_at_start.lock().unwrap());
+        let mut pcm = std::mem::take(&mut *self.pcm_at_start.lock().unwrap());
+        if pcm.is_empty() {
+            pcm = std::mem::take(&mut *self.pcm_next_start.lock().unwrap());
+        }
         for c in pcm.chunks(3200) {
             on_chunk(c.to_vec());
         }
@@ -1979,4 +1995,90 @@ async fn fix_last_does_not_count_back_pastes_in_notepad() {
     assert_eq!(v["canReplace"], false, "several pastes: no exact way back");
     assert!(r.c.fix_apply("undo", "").await["ok"] == false);
     assert!(r.n.erased.lock().unwrap().is_empty());
+}
+
+// ---------- microphone choice and recovery ----------
+
+fn names(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_connected_microphone_of_the_list_is_used() {
+    let r = rig(json!({ "micPriority": ["USB mic", "Laptop mic"], "micDeviceId": "Other" }));
+    *r.n.inputs.lock().unwrap() = names(&["Laptop mic", "Other"]);
+    r.dictate("dictate").await;
+    assert_eq!(*r.n.mic_devices.lock().unwrap(), vec!["Laptop mic"]);
+    // Nothing on the list is connected: the single choice.
+    let r = rig(json!({ "micPriority": ["USB mic"], "micDeviceId": "Other" }));
+    *r.n.inputs.lock().unwrap() = names(&["Laptop mic", "Other"]);
+    r.dictate("dictate").await;
+    assert_eq!(*r.n.mic_devices.lock().unwrap(), vec!["Other"]);
+    // No list and no choice: the Windows default, without even listing devices.
+    let r = rig(json!({}));
+    r.dictate("dictate").await;
+    assert_eq!(*r.n.mic_devices.lock().unwrap(), vec!["default"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_microphone_that_disappears_is_replaced_and_the_dictation_goes_on() {
+    let r = rig(json!({ "micPriority": ["USB mic", "Laptop mic"] }));
+    *r.n.inputs.lock().unwrap() = names(&["USB mic", "Laptop mic"]);
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    assert_eq!(*r.n.mic_devices.lock().unwrap(), vec!["USB mic"]);
+    // The USB mic is pulled out; Windows reports it.
+    *r.n.inputs.lock().unwrap() = names(&["Laptop mic"]);
+    *r.n.pcm_next_start.lock().unwrap() = vec![1u8; SECOND];
+    let lost = r.n.lost.lock().unwrap().take().expect("callback");
+    lost();
+    let t0 = std::time::Instant::now();
+    while r.n.mic_devices.lock().unwrap().len() < 2 && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        *r.n.mic_devices.lock().unwrap(),
+        vec!["USB mic", "Laptop mic"]
+    );
+    assert!(r.c.is_recording(), "still recording on the next microphone");
+    r.c.stop().await;
+    assert_eq!(
+        r.history().len(),
+        1,
+        "what was said before and after is kept"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn when_no_microphone_opens_what_was_heard_is_written() {
+    let r = rig(json!({}));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    *r.n.mic_error.lock().unwrap() = Some("No microphone found".into());
+    let lost = r.n.lost.lock().unwrap().take().expect("callback");
+    lost();
+    let t0 = std::time::Instant::now();
+    while r.c.is_recording() && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!r.c.is_recording());
+    let t0 = std::time::Instant::now();
+    while r.history().is_empty() && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(r.history().len(), 1);
+}
+
+#[test]
+fn a_microphone_that_sends_nothing_for_a_while_is_noticed() {
+    assert!(!stalled(10_000, 12_500, 2500));
+    assert!(stalled(10_000, 12_501, 2500));
+    assert!(
+        !mic_stalled(10_000, 10_000 + 60_000),
+        "tests never time out"
+    );
 }

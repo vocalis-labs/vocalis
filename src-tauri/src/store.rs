@@ -130,6 +130,7 @@ pub fn defaults() -> Settings {
         stream_typing: true,
         mute_audio: false,
         mic_device_id: "default".into(),
+        mic_priority: vec![],
         launch_at_login: false,
         auto_update: true,
         max_record_seconds: 360,
@@ -326,6 +327,15 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(m) = js_str(i.get("micDeviceId"), 300) {
         s.mic_device_id = m.to_string();
+    }
+    if let Some(arr) = i.get("micPriority").and_then(Value::as_array) {
+        let mut out: Vec<String> = Vec::new();
+        for n in arr.iter().filter_map(|n| js_str(Some(n), 300)) {
+            if out.len() < 8 && !n.is_empty() && n != "default" && !out.iter().any(|o| o == n) {
+                out.push(n.to_string());
+            }
+        }
+        s.mic_priority = out;
     }
     if let Some(v) = one_of(i.get("keepAudio"), KEEP_AUDIO) {
         s.keep_audio = v;

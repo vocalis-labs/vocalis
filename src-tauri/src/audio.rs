@@ -48,6 +48,14 @@ pub fn list_inputs() -> Vec<String> {
     out
 }
 
+/// Name of the Windows default capture device.
+pub fn default_input_name() -> Option<String> {
+    cpal::default_host()
+        .default_input_device()
+        .and_then(|d| d.description().ok())
+        .map(|d| d.name().to_string())
+}
+
 #[derive(Debug, Clone)]
 pub enum MicError {
     /// Windows Settings > Privacy > Microphone is off for desktop apps.
@@ -141,6 +149,7 @@ impl Recorder {
         device: &str,
         on_chunk: impl FnMut(Vec<u8>) + Send + 'static,
         on_level: impl FnMut(f32) + Send + 'static,
+        on_lost: impl Fn() + Send + Sync + 'static,
     ) -> Result<Recorder, MicError> {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), MicError>>(1);
@@ -151,7 +160,7 @@ impl Recorder {
         let thread = std::thread::Builder::new()
             .name("vocalis-mic".into())
             .spawn(move || {
-                let (stream, rate) = match open_stream(&device, data_tx) {
+                let (stream, rate) = match open_stream(&device, data_tx, Arc::new(on_lost)) {
                     Ok(v) => v,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -259,7 +268,11 @@ fn find_device(host: &cpal::Host, name: &str) -> Option<cpal::Device> {
 }
 
 /// Builds (but does not play) the input stream. Returns it with its rate.
-fn open_stream(name: &str, tx: mpsc::Sender<Msg>) -> Result<(cpal::Stream, u32), MicError> {
+fn open_stream(
+    name: &str,
+    tx: mpsc::Sender<Msg>,
+    on_lost: Arc<dyn Fn() + Send + Sync>,
+) -> Result<(cpal::Stream, u32), MicError> {
     let host = cpal::default_host();
     let device = find_device(&host, name).ok_or(MicError::NotFound)?;
     let supported = device.default_input_config().map_err(|e| map_error(&e))?;
@@ -268,14 +281,14 @@ fn open_stream(name: &str, tx: mpsc::Sender<Msg>) -> Result<(cpal::Stream, u32),
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, config, channels, tx),
-        SampleFormat::F64 => build::<f64>(&device, config, channels, tx),
-        SampleFormat::I16 => build::<i16>(&device, config, channels, tx),
-        SampleFormat::I24 => build::<cpal::I24>(&device, config, channels, tx),
-        SampleFormat::I32 => build::<i32>(&device, config, channels, tx),
-        SampleFormat::I8 => build::<i8>(&device, config, channels, tx),
-        SampleFormat::U8 => build::<u8>(&device, config, channels, tx),
-        SampleFormat::U16 => build::<u16>(&device, config, channels, tx),
+        SampleFormat::F32 => build::<f32>(&device, config, channels, tx, on_lost),
+        SampleFormat::F64 => build::<f64>(&device, config, channels, tx, on_lost),
+        SampleFormat::I16 => build::<i16>(&device, config, channels, tx, on_lost),
+        SampleFormat::I24 => build::<cpal::I24>(&device, config, channels, tx, on_lost),
+        SampleFormat::I32 => build::<i32>(&device, config, channels, tx, on_lost),
+        SampleFormat::I8 => build::<i8>(&device, config, channels, tx, on_lost),
+        SampleFormat::U8 => build::<u8>(&device, config, channels, tx, on_lost),
+        SampleFormat::U16 => build::<u16>(&device, config, channels, tx, on_lost),
         other => {
             return Err(MicError::Other(format!(
                 "unsupported sample format {other}"
@@ -291,6 +304,7 @@ fn build<T>(
     config: cpal::StreamConfig,
     channels: usize,
     tx: mpsc::Sender<Msg>,
+    on_lost: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + Send + 'static,
@@ -318,9 +332,18 @@ where
             };
             let _ = tx.send(Msg::Data(mono));
         },
-        |_err: cpal::Error| {
-            // Xruns and device loss: the stream simply delivers no more data;
-            // stop() still flushes what was captured.
+        {
+            let told = AtomicBool::new(false);
+            move |err: cpal::Error| {
+                // Xruns are ignored. The device going away is reported once,
+                // so the recording can carry on with another microphone;
+                // stop() still flushes what was captured.
+                if matches!(err.kind(), cpal::ErrorKind::DeviceNotAvailable)
+                    && !told.swap(true, Ordering::SeqCst)
+                {
+                    on_lost();
+                }
+            }
         },
         None,
     )

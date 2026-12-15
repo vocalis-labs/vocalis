@@ -78,6 +78,8 @@ pub struct Settings {
     pub mute_audio: bool,
     /// Microphone name as Windows reports it, or "default".
     pub mic_device_id: String,
+    /// Microphones in order of preference; the first one connected is used.
+    pub mic_priority: Vec<String>,
     pub launch_at_login: bool,
     /// Download and install new releases on their own.
     pub auto_update: bool,
