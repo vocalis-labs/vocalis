@@ -8,6 +8,7 @@ const tally = document.getElementById('tally');
 const tag = document.getElementById('tag');
 const msg = document.getElementById('msg');
 const live = document.getElementById('live');
+const retry = document.getElementById('retry');
 const canvas = document.getElementById('wave');
 const g = canvas.getContext('2d');
 
@@ -17,6 +18,7 @@ let state = 'hidden';
 let rec = null; // { id, sounds }
 let raf = 0;
 let sfx = null;
+let retryId = null; // the dictation a problem in the pill can retry
 
 // ---------- drawing ----------
 function draw(t) {
@@ -78,13 +80,30 @@ function setState(next, opts = {}) {
   if (typeof reportHitArea === 'function') reportHitArea();
 }
 
-function showMessage(kind, text) {
+function showMessage(kind, text, detail, id) {
   const icons = { done: 'check', info: 'info', warning: 'circle-alert', error: 'circle-alert' };
   msg.innerHTML = window.icon(icons[kind] || 'info', 16);
   const span = document.createElement('span');
   span.textContent = text || (kind === 'done' ? 'Inserted' : '');
   msg.appendChild(span);
+  if (detail) {
+    const why = document.createElement('span');
+    why.className = 'why';
+    why.textContent = detail;
+    msg.appendChild(why);
+  }
+  msg.title = detail || '';
+  // A failed dictation whose recording was kept: Retry right in the pill.
+  retryId = id || null;
+  retry.hidden = !retryId;
+  retry.disabled = false;
+  setRetryLabel('Retry');
   setState(kind);
+}
+
+function setRetryLabel(text) {
+  retry.innerHTML = window.icon('rotate-ccw', 14) + '<span></span>';
+  retry.querySelector('span').textContent = text;
 }
 
 // ---------- sound cues (quiet, short) ----------
@@ -158,12 +177,28 @@ const hitObserver = new ResizeObserver(reportHitArea);
 hitObserver.observe(pill);
 hitObserver.observe(live);
 stage.addEventListener('transitionend', reportHitArea);
-const BTN_ICONS = { cancel: 'x', restart: 'rotate-ccw', done: 'check' };
+const BTN_ICONS = { cancel: 'x', restart: 'rotate-ccw', done: 'check', dismiss: 'x' };
 for (const b of document.querySelectorAll('.pill-btn')) {
   b.innerHTML = window.icon(BTN_ICONS[b.dataset.action], 15);
   b.addEventListener('mousedown', (e) => e.preventDefault());
   b.addEventListener('click', () => api.action(b.dataset.action).catch(() => {}));
 }
+
+retry.addEventListener('mousedown', (e) => e.preventDefault());
+retry.addEventListener('click', () => {
+  if (!retryId) return;
+  retry.disabled = true;
+  setRetryLabel('Retrying…');
+  api.action('retry', retryId).catch(() => {});
+});
+// Keep a problem on screen while the pointer is on it.
+const isProblem = () => state === 'warning' || state === 'error';
+pill.addEventListener('mouseenter', () => {
+  if (isProblem()) api.action('hold').catch(() => {});
+});
+pill.addEventListener('mouseleave', () => {
+  if (isProblem()) api.action('release').catch(() => {});
+});
 
 // ---------- wiring ----------
 api.onStart(start);
@@ -183,6 +218,6 @@ api.onState((s) => {
   } else if (s.state === 'recording' || s.state === 'processing') {
     setState(s.state, s);
   } else {
-    showMessage(s.state, s.message);
+    showMessage(s.state, s.message, s.detail, s.retryId);
   }
 });
