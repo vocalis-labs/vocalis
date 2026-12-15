@@ -28,6 +28,10 @@ release.
   translates and runs commands with its own key, stored encrypted like
   the Gemini key. Real-time transcription still uses Gemini Live, so a
   Gemini key is still needed. Gemini stays the default.
+- Hands-free can stop by itself when you go quiet: Settings > Dictation >
+  "Stop hands-free when I go quiet" (off by default; 3, 5, 10 or 20 seconds).
+- "Press once to start, again to stop" in Settings > Shortcuts, for people
+  who prefer not to hold keys down.
 
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that

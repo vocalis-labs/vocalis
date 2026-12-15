@@ -92,6 +92,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 
 **Dictation**
 - Hold-to-talk and hands-free modes, word-by-word streaming, live caption above the pill.
+- Optional: stop hands-free by itself after a few seconds of quiet, or press the shortcut once to start and again to stop.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
 - Writing styles per app (casual in chat apps, formal in email, exact in code editors).

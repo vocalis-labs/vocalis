@@ -275,6 +275,9 @@ pub struct Outcome {
 struct Active {
     mode: Mode,
     hands_free: bool,
+    /// Started by the Dictate shortcut in toggle mode: Command may still be
+    /// reached by adding its key.
+    toggled: bool,
     started_at: i64,
     combo: Vec<KeyCode>,
     released_since_lock: bool,
@@ -308,6 +311,9 @@ pub struct HotkeyMachine {
     recorder: Option<Recorder>,
     /// Keys whose key-down we swallowed; their repeats and key-up are swallowed too.
     swallowed: Vec<KeyCode>,
+    /// The Dictate shortcut starts a hands-free recording and a second press
+    /// stops it, instead of hold-to-talk.
+    toggle: bool,
 }
 
 fn same_set(names: &[KeyCode], combo: &Option<Vec<KeyCode>>) -> bool {
@@ -328,6 +334,7 @@ impl HotkeyMachine {
             blocked: false,
             recorder: None,
             swallowed: Vec::new(),
+            toggle: false,
         };
         m.set_combos(combos);
         m
@@ -343,6 +350,11 @@ impl HotkeyMachine {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+    }
+
+    /// Applies to the next press; a recording in progress ends as it began.
+    pub fn set_toggle(&mut self, toggle: bool) {
+        self.toggle = toggle;
     }
 
     /// Programmatic stop (tray menu, max duration): forget the session.
@@ -567,12 +579,15 @@ impl HotkeyMachine {
             } else if same_set(&names, &self.command) {
                 (Mode::Command, false, self.command.clone())
             } else if same_set(&names, &self.dictate) {
-                (Mode::Dictate, false, self.dictate.clone())
+                (Mode::Dictate, self.toggle, self.dictate.clone())
             } else {
                 return;
             };
+            let toggled =
+                self.toggle && mode == Mode::Dictate && !same_set(&names, &self.hands_free);
             self.active = Some(Active {
                 mode,
+                toggled,
                 hands_free,
                 started_at: now,
                 combo: combo.unwrap_or_default(),
@@ -589,6 +604,18 @@ impl HotkeyMachine {
             return;
         };
 
+        if a.hands_free && a.toggled && a.mode == Mode::Dictate && same_set(&names, &self.command) {
+            // Command is hold-to-talk: the press that began as a toggle
+            // becomes a held Command, as with hold-to-talk dictation.
+            if let Some(cmd) = &self.command {
+                a.hands_free = false;
+                a.toggled = false;
+                a.mode = Mode::Command;
+                a.combo = cmd.clone();
+                emit(out, HotkeyEvent::ModeChange(Mode::Command));
+            }
+            return;
+        }
         if a.hands_free {
             if a.released_since_lock
                 && (same_set(&names, &self.dictate) || same_set(&names, &self.hands_free))
@@ -1225,6 +1252,10 @@ impl Hotkeys {
 
     pub fn set_enabled(&self, enabled: bool) {
         self.inner.lock().m.set_enabled(enabled);
+    }
+
+    pub fn set_toggle(&self, toggle: bool) {
+        self.inner.lock().m.set_toggle(toggle);
     }
 
     /// Programmatic stop (tray menu, max duration).
@@ -1868,6 +1899,72 @@ mod tests {
         r.down("Ctrl");
         r.down("Meta");
         assert_eq!(r.events, vec![START, Lock, Stop]);
+    }
+
+    #[test]
+    fn toggle_mode_starts_on_one_press_and_stops_on_the_next() {
+        let mut r = Rig::new();
+        r.m.set_toggle(true);
+        r.press_combo();
+        assert_eq!(
+            r.events,
+            vec![Start {
+                mode: Mode::Dictate,
+                hands_free: true
+            }]
+        );
+        r.wait(2_000);
+        r.release_combo();
+        r.wait(3_000);
+        assert_eq!(r.events.len(), 1, "letting go does not stop it");
+        r.press_combo();
+        assert_eq!(r.events.last(), Some(&Stop));
+        r.release_combo();
+        // And it can start again.
+        r.press_combo();
+        assert_eq!(r.events.len(), 3);
+    }
+
+    #[test]
+    fn toggle_mode_ignores_a_press_while_the_keys_are_still_down() {
+        let mut r = Rig::new();
+        r.m.set_toggle(true);
+        r.press_combo();
+        r.up("Meta");
+        r.down("Meta");
+        assert_eq!(r.events.len(), 1, "no stop before everything was released");
+    }
+
+    #[test]
+    fn toggle_mode_escape_cancels() {
+        let mut r = Rig::new();
+        r.m.set_toggle(true);
+        r.press_combo();
+        r.release_combo();
+        r.down("Escape");
+        assert_eq!(r.events.last(), Some(&Cancel { silent: false }));
+    }
+
+    #[test]
+    fn toggle_mode_still_reaches_command_by_holding() {
+        let mut r = Rig::new();
+        r.m.set_toggle(true);
+        r.press_combo();
+        r.down("Alt");
+        assert_eq!(r.events.last(), Some(&ModeChange(Mode::Command)));
+        r.up("Alt");
+        r.release_combo();
+        assert_eq!(r.events.last(), Some(&Stop), "held Command ends on release");
+    }
+
+    #[test]
+    fn toggle_off_is_hold_to_talk_as_before() {
+        let mut r = Rig::new();
+        r.press_combo();
+        assert_eq!(r.events, vec![START]);
+        r.wait(2_000);
+        r.release_combo();
+        assert_eq!(r.events.last(), Some(&Stop));
     }
 
     #[test]

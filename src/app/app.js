@@ -1522,6 +1522,7 @@ function settings() {
         setRow('Dictate', 'Hold, speak, release.', hotkeyButton('dictate')),
         setRow('Hands-free', 'Or double-tap the Dictate shortcut. Press Dictate once to stop.', hotkeyButton('handsFree')),
         setRow('Command', 'Edit selected text or write something new by voice.', hotkeyButton('command')),
+        setRow('Press once to start, again to stop', 'Instead of holding Dictate. Command is still held while you speak.', sw(s.toggleMode, (v) => save({ toggleMode: v }), 'Press once to start, again to stop')),
         setRow('Paste last dictation', 'Types your last dictation again wherever the cursor is.', h('span', { class: 'kbd-static', text: 'Alt + Shift + Z' }))
       )
     )
@@ -1559,6 +1560,21 @@ function settings() {
           'Type while I speak',
           'Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.',
           sw(s.streamTyping, (v) => save({ streamTyping: v }), 'Type while I speak')
+        ),
+        setRow(
+          'Stop hands-free when I go quiet',
+          'Ends a hands-free recording after this long without speech. Hold-to-talk is not affected.',
+          seg(
+            [
+              [0, 'Off'],
+              [3, '3 s'],
+              [5, '5 s'],
+              [10, '10 s'],
+              [20, '20 s'],
+            ],
+            s.silenceStopSeconds,
+            (v) => save({ silenceStopSeconds: v })
+          )
         ),
         setRow('Sound cues', 'A soft tick when recording starts and stops.', sw(s.sounds, (v) => save({ sounds: v }), 'Sound cues')),
         setRow('Mute other sound while I dictate', 'Silences music and videos while recording, so they do not end up in your text.', sw(s.muteAudio, (v) => save({ muteAudio: v }), 'Mute other sound while I dictate')),

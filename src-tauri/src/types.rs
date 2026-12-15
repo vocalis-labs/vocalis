@@ -82,6 +82,10 @@ pub struct Settings {
     /// Download and install new releases on their own.
     pub auto_update: bool,
     pub max_record_seconds: i64,
+    /// Hands-free stops after this many seconds without speech (0: never).
+    pub silence_stop_seconds: i64,
+    /// Press the Dictate shortcut once to start and again to stop.
+    pub toggle_mode: bool,
     pub paused: bool,
 }
 

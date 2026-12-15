@@ -127,6 +127,20 @@ pub fn speech_threshold(frames: &[f64]) -> f64 {
     (floor * 2.0).max(60.0)
 }
 
+/// Hands-free recording has been quiet long enough to stop. `seconds` of
+/// quiet after the last speech; a recording where nothing was said gets
+/// twice that (at least 8 s) so there is time to begin.
+pub fn silence_stop_due(frames: &[f64], seconds: i64) -> bool {
+    if seconds <= 0 || frames.is_empty() {
+        return false;
+    }
+    let threshold = speech_threshold(frames);
+    let quiet = frames.iter().rev().take_while(|&&f| f < threshold).count();
+    let heard = quiet < frames.len();
+    let secs = if heard { seconds } else { (seconds * 2).max(8) };
+    quiet as i64 >= secs * 20
+}
+
 /// A pause this long ends a sentence (frames).
 const PHRASE_PAUSE: usize = 14;
 /// Speech shorter than this is a click or a breath, not a sentence.
@@ -447,6 +461,16 @@ struct Stream {
     frozen: bool,
 }
 
+/// Adds the loudness of the whole frames of `chunks` that `st` has not seen.
+fn add_frames(chunks: &[u8], st: &mut Stream) {
+    let have = st.frames.len() * FRAME_BYTES;
+    let full = chunks.len() / FRAME_BYTES * FRAME_BYTES;
+    if full > have {
+        let more = st.levels.push(&chunks[have..full]);
+        st.frames.extend(more);
+    }
+}
+
 impl Session {
     fn new(
         id: u64,
@@ -733,6 +757,10 @@ impl Controller {
         let st = self.state.lock().unwrap();
         if let Some(s) = &st.current {
             *s.mode.lock().unwrap() = mode.to_string();
+            if mode == "command" {
+                // Command is always hold-to-talk, also when a toggle press began it.
+                s.hands_free.store(false, Ordering::SeqCst);
+            }
             self.ui.send("ov:state", json!({ "state": "recording", "mode": mode, "handsFree": s.hands_free.load(Ordering::SeqCst) }));
         }
     }
@@ -857,7 +885,44 @@ impl Controller {
                 c.stop().await;
             }
         }));
+        if settings.silence_stop_seconds > 0 {
+            self.spawn_silence_watch(&s, settings.silence_stop_seconds);
+        }
         self.notify();
+    }
+
+    /// Ends a hands-free recording that has gone quiet. Measured in the
+    /// audio itself, so a stalled microphone is not mistaken for silence.
+    fn spawn_silence_watch(&self, s: &Arc<Session>, seconds: i64) {
+        let me = self.me.clone();
+        let weak = Arc::downgrade(s);
+        rt::spawn(async move {
+            loop {
+                sleep(250).await;
+                let (Some(c), Some(s)) = (me.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                if s.cancelled()
+                    || s.audio_done.load(Ordering::SeqCst)
+                    || c.current_id() != Some(s.id)
+                {
+                    return;
+                }
+                if !s.hands_free.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let due = {
+                    let chunks = s.chunks.lock().unwrap();
+                    let mut st = s.stream.lock().unwrap();
+                    add_frames(&chunks, &mut st);
+                    silence_stop_due(&st.frames, seconds)
+                };
+                if due {
+                    c.stop().await;
+                    return;
+                }
+            }
+        });
     }
 
     /// Unmutes the speakers if this recording muted them.
@@ -1468,12 +1533,7 @@ impl Controller {
                 let found = {
                     let chunks = s.chunks.lock().unwrap();
                     let mut st = s.stream.lock().unwrap();
-                    let have = st.frames.len() * FRAME_BYTES;
-                    let full = chunks.len() / FRAME_BYTES * FRAME_BYTES;
-                    if full > have {
-                        let more = st.levels.push(&chunks[have..full]);
-                        st.frames.extend(more);
-                    }
+                    add_frames(&chunks, &mut st);
                     let threshold = speech_threshold(&st.frames);
                     let from = st.scan.max(st.cursor / FRAME_BYTES);
                     phrase_end(&st.frames, from, threshold)

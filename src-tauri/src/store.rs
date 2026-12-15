@@ -133,6 +133,8 @@ pub fn defaults() -> Settings {
         launch_at_login: false,
         auto_update: true,
         max_record_seconds: 360,
+        silence_stop_seconds: 0,
+        toggle_mode: false,
         paused: false,
     }
 }
@@ -339,6 +341,12 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = i.get("maxRecordSeconds") {
         s.max_record_seconds = clamp_int(v, 10, 360, s.max_record_seconds);
+    }
+    if let Some(v) = i.get("silenceStopSeconds") {
+        s.silence_stop_seconds = clamp_int(v, 0, 60, s.silence_stop_seconds);
+    }
+    if let Some(b) = i.get("toggleMode").and_then(Value::as_bool) {
+        s.toggle_mode = b;
     }
 
     if let Some(arr) = i.get("dictionary").and_then(Value::as_array) {
@@ -1575,6 +1583,24 @@ mod tests {
     }
 
     /// Port of test/electron/store.e2e.js (its 19 checks, in order).
+
+    #[test]
+    fn silence_stop_and_toggle_settings_are_bounded() {
+        let d = defaults();
+        assert_eq!(d.silence_stop_seconds, 0);
+        assert!(!d.toggle_mode);
+        let s = sanitize(
+            &json!({ "silenceStopSeconds": 500, "toggleMode": true }),
+            &d,
+        );
+        assert_eq!((s.silence_stop_seconds, s.toggle_mode), (60, true));
+        let s = sanitize(
+            &json!({ "silenceStopSeconds": -4, "toggleMode": "yes" }),
+            &d,
+        );
+        assert_eq!((s.silence_stop_seconds, s.toggle_mode), (0, false));
+    }
+
     #[test]
     fn e2e_port() {
         let tmp = TempDir::new("e2e");
