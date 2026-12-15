@@ -149,6 +149,20 @@ struct Inner {
     speech: bool,
     done: bool,
     offline: bool,
+    /// Stretches of the recording the recognizer marked as speech, in
+    /// seconds from the start of the audio sent: (start, end if it ended).
+    activity: Vec<(f64, Option<f64>)>,
+    /// When the first audio was sent, and when text last arrived: the live
+    /// service can go quiet in the middle of a stretch of speech.
+    first_audio_at: Option<std::time::Instant>,
+    last_text_at: Option<std::time::Instant>,
+}
+
+/// "7.440s" -> 7.44
+fn offset_secs(m: &Value) -> Option<f64> {
+    m.pointer("/voiceActivity/audioOffset")
+        .and_then(Value::as_str)
+        .and_then(|s| s.trim_end_matches('s').parse().ok())
 }
 
 enum Cmd {
@@ -248,10 +262,11 @@ impl LiveTranscriber {
     /// pcm: 16-bit little-endian mono samples at 16 kHz.
     pub fn push(&self, pcm: &[u8]) {
         {
-            let g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap();
             if g.ended || g.failed.is_some() {
                 return;
             }
+            g.first_audio_at.get_or_insert_with(std::time::Instant::now);
         }
         let _ = self.tx.send(Cmd::Audio(
             base64::engine::general_purpose::STANDARD.encode(pcm),
@@ -275,6 +290,29 @@ impl LiveTranscriber {
         self.inner.lock().unwrap().segments.text()
     }
 
+    /// Where the recognizer heard speech; see `Inner::activity`. A stretch
+    /// still open ends where text last arrived, since the service may have
+    /// stopped transcribing part way through it.
+    pub fn activity(&self) -> Vec<(f64, Option<f64>)> {
+        let g = self.inner.lock().unwrap();
+        let heard_until = match (g.first_audio_at, g.last_text_at) {
+            (Some(a), Some(t)) => Some(t.saturating_duration_since(a).as_secs_f64()),
+            _ => None,
+        };
+        g.activity
+            .iter()
+            .map(|&(start, end)| match (end, heard_until) {
+                (None, Some(h)) => (start, Some(h.max(start))),
+                _ => (start, end),
+            })
+            .collect()
+    }
+
+    /// Seconds since the live service last sent text, if it ever did.
+    fn quiet_for(&self) -> Option<Duration> {
+        self.inner.lock().unwrap().last_text_at.map(|t| t.elapsed())
+    }
+
     pub fn error(&self) -> Option<String> {
         self.inner.lock().unwrap().failed.clone()
     }
@@ -290,8 +328,10 @@ impl LiveTranscriber {
             g.speech
         };
         let _ = self.tx.send(Cmd::End);
-        // If no speech was ever detected there is nothing to wait for.
-        let wait = if speech {
+        // If no speech was ever detected there is nothing to wait for, and a
+        // service that went quiet long ago is not about to send the rest.
+        let stalled = self.quiet_for().is_some_and(|q| q > Duration::from_secs(4));
+        let wait = if speech && !stalled {
             timeout
         } else {
             timeout.min(Duration::from_millis(700))
@@ -345,14 +385,30 @@ fn handle(m: &Value, inner: &Mutex<Inner>, done: &Notify, on_text: &OnText) -> b
         g.ready = true;
         return true;
     }
-    if m.pointer("/voiceActivity/type").and_then(Value::as_str) == Some("ACTIVITY_START") {
-        g.speech = true;
-        g.segments.activity_start();
+    match m.pointer("/voiceActivity/type").and_then(Value::as_str) {
+        Some("ACTIVITY_START") => {
+            g.speech = true;
+            g.segments.activity_start();
+            if let Some(at) = offset_secs(m) {
+                g.activity.push((at, None));
+            }
+        }
+        Some("ACTIVITY_END") => {
+            if let (Some(at), Some(last)) = (offset_secs(m), g.activity.last_mut())
+                && last.1.is_none()
+            {
+                last.1 = Some(at);
+            }
+        }
+        _ => {}
     }
     let Some(sc) = m.get("serverContent") else {
         return false;
     };
     let mut changed = false;
+    if sc.get("interimInputTranscription").is_some() || sc.get("inputTranscription").is_some() {
+        g.last_text_at = Some(std::time::Instant::now());
+    }
     if let Some(t) = sc.get("interimInputTranscription") {
         g.segments
             .on_interim(t.get("text").and_then(Value::as_str).unwrap_or(""));
@@ -540,6 +596,24 @@ mod tests {
         s.on_final("two");
         s.on_interim("three");
         assert_eq!(s.text(), "one two three");
+    }
+
+    #[test]
+    fn an_open_stretch_ends_where_the_text_stopped() {
+        let t = LiveTranscriber::offline();
+        t.feed(r#"{"voiceActivity":{"type":"ACTIVITY_START","audioOffset":"1.0s"}}"#);
+        t.feed(r#"{"voiceActivity":{"type":"ACTIVITY_END","audioOffset":"7.2s"}}"#);
+        t.feed(r#"{"voiceActivity":{"type":"ACTIVITY_START","audioOffset":"21.1s"}}"#);
+        assert_eq!(t.activity(), vec![(1.0, Some(7.2)), (21.1, None)]);
+        {
+            let mut g = t.inner.lock().unwrap();
+            let start = std::time::Instant::now() - Duration::from_secs(30);
+            g.first_audio_at = Some(start);
+            g.last_text_at = Some(start + Duration::from_secs(25));
+        }
+        let a = t.activity();
+        assert_eq!(a[0], (1.0, Some(7.2)));
+        assert!((a[1].1.unwrap() - 25.0).abs() < 0.01, "{a:?}");
     }
 
     #[tokio::test]
