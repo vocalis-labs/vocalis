@@ -8,6 +8,20 @@ release.
 
 ## [Unreleased]
 
+### Changed
+- Clearing history and deleting a dictation ask first, in a dialog that
+  matches the app, with Cancel as the default.
+- Export asks where to save the history (Markdown or plain text), starts in
+  the folder used last time, and offers to show the file in Explorer.
+
+### Fixed
+- Quiet or distant speech is written much better. Hum and rumble below
+  120 Hz are filtered out and speech is brought up to a steady level before
+  it goes to Gemini, so sentence-by-sentence typing also works for a voice
+  from across the room.
+- Holding the shortcut no longer stops recording when PowerToys Shortcut
+  Guide sends its own Win key as Vocalis types.
+
 ## [1.6.0] - 2026-12-15
 
 ### Changed
