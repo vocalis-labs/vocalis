@@ -18,10 +18,14 @@
 //! below runs a `WH_KEYBOARD_LL` hook on a dedicated thread with its own
 //! message loop and a thread timer (`SetTimer`) for the tap windows, and sends
 //! events out through a tokio channel.
+//!
+//! A second thread watches the hook (`hookwatch.rs` decides): if Windows has
+//! dropped it, or the PC slept, the hook is installed again.
 
+use crate::hookwatch::{self, HookWatch, Step, Tick};
 use crate::types::*;
 use std::cell::{Cell, OnceCell};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
@@ -723,6 +727,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer,
     LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
@@ -732,6 +737,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// Posted to the hook thread when an API call changed the timer deadlines.
 const WM_WAKE: u32 = WM_APP + 0x31;
+/// Posted to the hook thread to install the hook again.
+const WM_REHOOK: u32 = WM_APP + 0x32;
+/// `dwExtraInfo` of the test key that proves the hook still works ("VOHB").
+/// The hook counts it and swallows it, so no app ever sees it.
+const HEARTBEAT_TAG: usize = 0x564F_4842;
 
 type RecordSender = oneshot::Sender<Option<Vec<String>>>;
 
@@ -781,6 +791,11 @@ struct Inner {
     ignore_injected_until: AtomicI64,
     next_record_id: AtomicU64,
     epoch: Instant,
+    /// Test keys the hook has seen.
+    beats: AtomicU64,
+    hook_installed: AtomicBool,
+    stop: AtomicBool,
+    watch: Mutex<HookWatch>,
 }
 
 impl Inner {
@@ -795,6 +810,15 @@ impl Inner {
     /// Asks the hook thread to re-arm its timer.
     fn wake(&self) {
         unsafe { PostThreadMessageW(self.thread_id, WM_WAKE, 0, 0) };
+    }
+
+    /// Asks the hook thread to remove the hook and install it again.
+    fn rehook(&self) {
+        unsafe { PostThreadMessageW(self.thread_id, WM_REHOOK, 0, 0) };
+    }
+
+    fn watch(&self) -> MutexGuard<'_, HookWatch> {
+        self.watch.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hook thread only. Returns true to swallow the key.
@@ -917,6 +941,17 @@ unsafe extern "system" fn hook_proc(ncode: i32, wparam: WPARAM, lparam: LPARAM) 
     if ncode == HC_ACTION as i32 && lparam != 0 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let kb = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        if kb.dwExtraInfo == HEARTBEAT_TAG {
+            let down = wparam as u32 == WM_KEYDOWN || wparam as u32 == WM_SYSKEYDOWN;
+            if down {
+                CTX.with(|c| {
+                    if let Some(i) = c.get() {
+                        i.beats.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            }
+            return 1;
+        }
         // Our own typing carries INJECTED_TAG; everything else counts,
         // including keys other tools inject.
         if kb.dwExtraInfo != INJECTED_TAG {
@@ -961,17 +996,24 @@ fn hook_thread(
             ignore_injected_until: AtomicI64::new(0),
             next_record_id: AtomicU64::new(1),
             epoch: Instant::now(),
+            beats: AtomicU64::new(0),
+            hook_installed: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            watch: Mutex::new(HookWatch::new()),
         });
         CTX.with(|c| {
             let _ = c.set(inner.clone());
         });
 
-        let hook = SetWindowsHookExW(
-            WH_KEYBOARD_LL,
-            Some(hook_proc),
-            GetModuleHandleW(std::ptr::null()),
-            0,
-        );
+        let install = || {
+            SetWindowsHookExW(
+                WH_KEYBOARD_LL,
+                Some(hook_proc),
+                GetModuleHandleW(std::ptr::null()),
+                0,
+            )
+        };
+        let mut hook = install();
         if hook.is_null() {
             let _ = ready.send(Err(format!(
                 "SetWindowsHookExW failed (error {})",
@@ -979,6 +1021,7 @@ fn hook_thread(
             )));
             return;
         }
+        inner.hook_installed.store(true, Ordering::SeqCst);
         let _ = ready.send(Ok(inner.clone()));
         {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -1011,6 +1054,14 @@ fn hook_thread(
                 && msg.wParam == PASTE_LAST_ID as usize
             {
                 let _ = inner.tx.send(HotkeyEvent::PasteLast);
+            } else if msg.hwnd.is_null() && msg.message == WM_REHOOK {
+                if !hook.is_null() {
+                    UnhookWindowsHookEx(hook);
+                }
+                hook = install();
+                inner
+                    .hook_installed
+                    .store(!hook.is_null(), Ordering::SeqCst);
             } else if msg.hwnd.is_null() && msg.message == WM_WAKE {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.on_wake()));
             } else {
@@ -1021,8 +1072,89 @@ fn hook_thread(
             std::ptr::null_mut(),
             PASTE_LAST_ID,
         );
-        UnhookWindowsHookEx(hook);
+        inner.stop.store(true, Ordering::SeqCst);
+        inner.hook_installed.store(false, Ordering::SeqCst);
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
     }
+}
+
+/// Tick of the person's last keyboard or mouse input (any program's).
+fn last_input_tick() -> u32 {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a valid LASTINPUTINFO with its size set.
+    unsafe { GetLastInputInfo(&mut info) };
+    info.dwTime
+}
+
+/// Injects the test key. False if Windows refused it (locked screen, a
+/// window of a higher privilege), which says nothing about the hook.
+fn send_beat() -> bool {
+    let mut down = key_input(MASK_VK, false);
+    let mut up = key_input(MASK_VK, true);
+    // SAFETY: both are fully initialised keyboard inputs.
+    unsafe {
+        down.Anonymous.ki.dwExtraInfo = HEARTBEAT_TAG;
+        up.Anonymous.ki.dwExtraInfo = HEARTBEAT_TAG;
+        let inputs = [down, up];
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        ) == inputs.len() as u32
+    }
+}
+
+/// Watches the hook while the app runs; see `hookwatch.rs`.
+fn watchdog(inner: Arc<Inner>) {
+    let mut prev_input = last_input_tick();
+    while !inner.stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(hookwatch::TICK_MS as u64));
+        let now_input = last_input_tick();
+        let input = now_input != prev_input;
+        prev_input = now_input;
+        if !inner.hook_installed.load(Ordering::SeqCst) {
+            // An earlier install failed: try again.
+            inner.rehook();
+            continue;
+        }
+        let busy = {
+            let s = inner.lock();
+            s.m.any_held() || s.m.holding_keys()
+        };
+        let now = now_ms();
+        let beats = inner.beats.load(Ordering::SeqCst);
+        let step = inner.watch().tick(Tick {
+            now,
+            input,
+            busy,
+            beats,
+        });
+        match step {
+            Step::Idle => {}
+            Step::SendBeat => {
+                let ok = send_beat();
+                inner.watch().beat_sent(now, ok, beats);
+                // Our own test key is not the person's input.
+                prev_input = last_input_tick();
+            }
+            Step::Reinstall(_) => inner.rehook(),
+        }
+    }
+}
+
+/// What a test of the hook found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookCheck {
+    Working,
+    /// It did not answer; it is being installed again.
+    Reinstalled,
+    /// Windows would not take the test key (locked screen, other privileges).
+    Unknown,
 }
 
 /// Handle to the global keyboard hook. Cheap to clone.
@@ -1045,7 +1177,46 @@ impl Hotkeys {
         let inner = rrx
             .recv()
             .map_err(|_| "keyboard hook thread exited".to_string())??;
+        let watched = inner.clone();
+        std::thread::Builder::new()
+            .name("vocalis-hook-watch".into())
+            .spawn(move || watchdog(watched))
+            .map_err(|e| format!("could not start the hook watcher: {e}"))?;
         Ok(Hotkeys { inner })
+    }
+
+    /// Tests the hook now (blocking, about a second at most): a test key
+    /// goes out and the hook must see it. A hook that does not answer is
+    /// installed again.
+    pub fn check_now(&self) -> HookCheck {
+        let i = &self.inner;
+        if !i.hook_installed.load(Ordering::SeqCst) {
+            i.rehook();
+            return HookCheck::Reinstalled;
+        }
+        let before = i.beats.load(Ordering::SeqCst);
+        if !send_beat() {
+            return HookCheck::Unknown;
+        }
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(1000) {
+            if i.beats.load(Ordering::SeqCst) > before {
+                i.watch().verified(now_ms(), true);
+                return HookCheck::Working;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        i.watch().verified(now_ms(), false);
+        i.rehook();
+        HookCheck::Reinstalled
+    }
+
+    /// What the watcher knows, and whether the hook is installed.
+    pub fn health(&self) -> (hookwatch::Health, bool) {
+        (
+            self.inner.watch().health(now_ms()),
+            self.inner.hook_installed.load(Ordering::SeqCst),
+        )
     }
 
     pub fn set_combos(&self, combos: HotkeyCombos) {
@@ -2159,5 +2330,23 @@ mod tests {
     fn hotkeys_is_send_sync_clone() {
         fn ok<T: Send + Sync + Clone + 'static>() {}
         ok::<Hotkeys>();
+    }
+
+    /// Needs a desktop session: installs the real hook, then tests it and
+    /// installs it again, as the Diagnostics page does.
+    /// Run with `cargo test real_hook -- --ignored`.
+    #[test]
+    #[ignore = "installs a real keyboard hook"]
+    fn real_hook_answers_the_test_key_and_comes_back_after_a_reinstall() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let h = Hotkeys::start(combos(), tx).expect("hook");
+        assert_eq!(h.check_now(), HookCheck::Working);
+        assert!(h.health().1, "installed");
+        // Ask for a reinstall like the watcher does, and test again.
+        h.inner.rehook();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(h.health().1);
+        assert_eq!(h.check_now(), HookCheck::Working);
+        h.shutdown();
     }
 }

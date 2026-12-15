@@ -4,8 +4,10 @@
 mod active_app;
 mod audio;
 mod controller;
+mod diagnostics;
 mod dpapi;
 mod gemini;
+mod hookwatch;
 mod hotkeys;
 mod input;
 mod lang;
@@ -860,6 +862,61 @@ async fn mics(window: WebviewWindow) -> CmdResult<Vec<String>> {
     Ok(audio::list_inputs())
 }
 
+/// The Diagnostics page: four quick checks (when `run`) and the timing of
+/// the last dictations. The only request is the list of Gemini models, which Settings already asks
+/// for; nothing here carries text, app names or the key.
+#[tauri::command]
+async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let st = state(&app);
+    if !run {
+        // Opening the page asks nothing from the network.
+        return Ok(diagnostics::timings_only(&st.controller.timings()));
+    }
+    let (key, has_key, text_model, live_model, mic) = {
+        let s = st.store.lock().unwrap();
+        let cfg = s.settings();
+        (
+            s.api_key().to_string(),
+            s.key_count() > 0,
+            cfg.text_model.clone(),
+            cfg.live_model.clone(),
+            cfg.mic_device_id.clone(),
+        )
+    };
+    let hotkeys = st.hotkeys.clone();
+    let hook =
+        tauri::async_runtime::spawn_blocking(move || hotkeys.map(|h| (h.check_now(), h.health())));
+    let mics = tauri::async_runtime::spawn_blocking(audio::list_inputs);
+    let models = async {
+        if has_key {
+            gemini::list_models(&key).await
+        } else {
+            Err(gemini::GeminiError::new("No API key", gemini::Kind::Auth))
+        }
+    };
+    let (models, hook, mics) = tokio::join!(models, hook, mics);
+    let (check, health) = match hook.ok().flatten() {
+        Some((c, h)) => (Some(c), Some(h)),
+        None => (None, None),
+    };
+    Ok(diagnostics::report(
+        [
+            ("key", diagnostics::key_check(has_key, &models)),
+            (
+                "model",
+                diagnostics::model_check(&models, &text_model, &live_model),
+            ),
+            (
+                "mic",
+                diagnostics::mic_check(&mics.unwrap_or_default(), &mic),
+            ),
+            ("hook", diagnostics::hook_check(check, health)),
+        ],
+        &st.controller.timings(),
+    ))
+}
+
 #[tauri::command]
 async fn open_setup(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
     guard(&window, &["app"])?;
@@ -1230,7 +1287,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -4,6 +4,7 @@
 //! the insertion line when it stops, so text always lands in spoken order.
 
 use crate::active_app::friendly_name;
+use crate::diagnostics::{Timing, Timings};
 use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
 use crate::live::LiveTranscriber;
 use crate::store::Store;
@@ -512,6 +513,8 @@ struct State {
     last_text: String,
     last_target: Option<AppInfo>,
     last_insert: Option<LastInsert>,
+    /// How long the last dictations took, for the Diagnostics page.
+    timings: Timings,
 }
 
 struct Outcome {
@@ -645,6 +648,21 @@ impl Controller {
         st.last_text.clear();
         st.last_target = None;
         st.last_insert = None;
+        st.timings.clear();
+    }
+
+    /// The timing of the last dictations, newest first (numbers only).
+    pub fn timings(&self) -> Vec<Timing> {
+        self.state.lock().unwrap().timings.list()
+    }
+
+    fn note_timing(&self, recorded_ms: u64, started: Instant, engine: &str) {
+        self.state.lock().unwrap().timings.push(Timing {
+            at: now_ms(),
+            recorded_ms,
+            wait_ms: started.elapsed().as_millis() as u64,
+            engine: engine.to_string(),
+        });
     }
 
     fn notify(&self) {
@@ -1027,6 +1045,7 @@ impl Controller {
         pcm: &[u8],
         force_audio: bool,
     ) -> Result<(), GeminiError> {
+        let started = Instant::now();
         let duration_ms = pcm.len() / BYTES_PER_MS;
         if duration_ms < MIN_SPEECH_MS {
             s.close_live();
@@ -1095,6 +1114,7 @@ impl Controller {
         if s.cancelled() {
             return Ok(());
         }
+        self.note_timing(duration_ms as u64, started, result.engine);
         let words = prompts::count_words(&text);
         let entry = {
             let mut store = self.store.lock().unwrap();
@@ -1432,6 +1452,7 @@ impl Controller {
         pcm: &[u8],
         live_text: &str,
     ) -> Result<(), GeminiError> {
+        let started = Instant::now();
         let settings = self.settings();
         let (cursor, typed, pending, frozen) = {
             let st = s.stream.lock().unwrap();
@@ -1502,6 +1523,7 @@ impl Controller {
         self.state.lock().unwrap().last_text = text.clone();
         let words = prompts::count_words(&text);
         let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;
+        self.note_timing(duration_ms, started, engine);
         let entry = {
             let mut store = self.store.lock().unwrap();
             store.add_stats(words, duration_ms);

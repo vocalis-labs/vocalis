@@ -31,6 +31,7 @@
       openExternal: (url) => invoke('open_external', { url }),
       eraseAll: () => invoke('erase_all'),
       mics: () => invoke('mics'),
+      diagnostics: (run) => invoke('diagnostics', { run: !!run }),
       openSetup: () => invoke('open_setup'),
       checkUpdate: () => invoke('update_check'),
       installUpdate: () => invoke('update_install'),
