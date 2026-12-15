@@ -776,6 +776,9 @@ struct Inner {
     tx: UnboundedSender<HotkeyEvent>,
     thread_id: u32,
     last_user_key_at: AtomicI64,
+    /// Wall-clock ms until which modifier keys other programs inject are
+    /// let through without counting (see `Hotkeys::ignore_injected_modifiers`).
+    ignore_injected_until: AtomicI64,
     next_record_id: AtomicU64,
     epoch: Instant,
 }
@@ -798,6 +801,12 @@ impl Inner {
     fn on_hook(&self, vk: u16, flags: u32, down: bool) -> bool {
         let extended = flags & LLKHF_EXTENDED != 0;
         let injected = flags & LLKHF_INJECTED != 0;
+        if injected
+            && is_modifier(vk)
+            && now_ms() < self.ignore_injected_until.load(Ordering::Relaxed)
+        {
+            return false;
+        }
         let code = if vk == VK_RETURN && extended {
             NUMPAD_ENTER
         } else {
@@ -949,6 +958,7 @@ fn hook_thread(
             tx,
             thread_id: GetCurrentThreadId(),
             last_user_key_at: AtomicI64::new(0),
+            ignore_injected_until: AtomicI64::new(0),
             next_record_id: AtomicU64::new(1),
             epoch: Instant::now(),
         });
@@ -1055,6 +1065,16 @@ impl Hotkeys {
     /// combine with: a push-to-talk shortcut, or any modifier.
     pub fn holding_keys(&self) -> bool {
         self.inner.lock().m.holding_keys()
+    }
+
+    /// For the next `ms`, modifier keys that another program injects pass
+    /// through without counting. Bringing a window back in front of PowerToys
+    /// Shortcut Guide makes PowerToys send a Win key-up (and down again),
+    /// which would otherwise end a held push-to-talk.
+    pub fn ignore_injected_modifiers(&self, ms: i64) {
+        self.inner
+            .ignore_injected_until
+            .store(now_ms() + ms, Ordering::Relaxed);
     }
 
     /// True while the person physically holds this virtual key (the hook

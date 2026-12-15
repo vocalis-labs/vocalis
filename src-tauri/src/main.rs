@@ -1147,6 +1147,9 @@ impl Native for RealNative {
         active_app::get_active_app()
     }
     fn focus_app(&self, app: &AppInfo) -> bool {
+        if let Some(h) = self.hotkeys.as_ref().filter(|h| h.holding_keys()) {
+            h.ignore_injected_modifiers(600);
+        }
         active_app::focus_app(app)
     }
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str {
