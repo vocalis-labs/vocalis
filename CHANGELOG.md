@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-15
+
 ### Fixed
 - Vocalis no longer freezes as a dictation starts or ends. The pill used
   to stay on screen in a blank frame and Vocalis had to be ended in Task
@@ -118,7 +120,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/vocalis-labs/vocalis/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/vocalis-labs/vocalis/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/vocalis-labs/vocalis/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/vocalis-labs/vocalis/compare/v1.3.0...v1.4.0
