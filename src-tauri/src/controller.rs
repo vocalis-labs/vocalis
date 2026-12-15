@@ -376,6 +376,8 @@ pub trait Native: Send + Sync {
     /// Blocking. The text on the clipboard ("" if none), for `{clipboard}`.
     fn clipboard_text(&self) -> String;
     fn undo(&self);
+    /// Blocking. Presses Backspace `n` times in the app in front.
+    fn erase(&self, n: usize) -> bool;
     /// Blocking. Types a few words while the person speaks; with `paste`
     /// they are pasted (and the clipboard restored). False if it failed.
     fn type_live(&self, text: &str, paste: bool) -> bool;
@@ -459,6 +461,9 @@ struct Stream {
     pending: Vec<String>,
     /// Leave the screen alone from here on.
     frozen: bool,
+    /// Something typed that Backspace could not take back exactly: a paste,
+    /// a line break or a cursor mark.
+    unsure: bool,
 }
 
 /// Adds the loudness of the whole frames of `chunks` that `st` has not seen.
@@ -555,6 +560,48 @@ struct LastInsert {
     pid: u32,
     how: &'static str,
     at: i64,
+    /// How Vocalis can take this text back out again.
+    undo: Undo,
+}
+
+/// A way to remove what was just inserted, only when it is certain to remove
+/// exactly that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// Not possible (or not safe).
+    None,
+    /// Typed with the keyboard: this many Backspaces.
+    Keys(usize),
+    /// Pasted in one go: Ctrl+Z.
+    CtrlZ,
+}
+
+/// What the text `inserted` (as typed, with its trailing space) allows.
+fn undo_for(how: Option<&str>, inserted: &str, pure_paste: bool) -> Undo {
+    let n = inserted.chars().count();
+    match how {
+        Some("typed")
+            if n > 0 && !inserted.contains(variables::CURSOR_MARK) && !inserted.contains('\n') =>
+        {
+            Undo::Keys(n)
+        }
+        Some("pasted") if pure_paste && n > 0 => Undo::CtrlZ,
+        _ => Undo::None,
+    }
+}
+
+/// The text exactly as `deliver` puts it in.
+fn as_inserted(mode: &str, settings: &Settings, text: &str) -> String {
+    if mode == "dictate" && settings.trailing_space && !text.contains('\n') {
+        format!("{text} ")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Insertion that is a single paste, which Ctrl+Z takes back whole.
+fn is_pure_paste(app: Option<&AppInfo>, settings: &Settings) -> bool {
+    paste_only(app) || settings.insert_method == "paste"
 }
 
 #[derive(Default)]
@@ -566,6 +613,8 @@ struct State {
     last_text: String,
     last_target: Option<AppInfo>,
     last_insert: Option<LastInsert>,
+    /// What the Fix-last window was opened for.
+    fix: Option<fix::Snapshot>,
     /// How long the last dictations took, for the Diagnostics page.
     timings: Timings,
 }
@@ -715,6 +764,7 @@ impl Controller {
         st.last_text.clear();
         st.last_target = None;
         st.last_insert = None;
+        st.fix = None;
         st.timings.clear();
     }
 
@@ -1223,6 +1273,11 @@ impl Controller {
             return Ok(());
         }
         self.note_timing(duration_ms as u64, started, result.engine);
+        let undo = undo_for(
+            how,
+            &as_inserted(&s.mode(), &settings, &text),
+            is_pure_paste(s.focus_first.as_ref().or(s.app.as_ref()), &settings),
+        );
         let text = variables::plain(&text);
         let words = prompts::count_words(&text);
         let entry = {
@@ -1258,6 +1313,7 @@ impl Controller {
             pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
             how: how.unwrap_or("failed"),
             at: now_ms(),
+            undo,
         });
         self.ui.event(UiEvent::History);
         match result.warning {
@@ -1494,10 +1550,12 @@ impl Controller {
         let n = self.native.clone();
         let paste = paste_only(s.app.as_ref());
         let t = format!("{text} ");
+        let risky = paste || text.contains(variables::CURSOR_MARK) || text.contains('\n');
         let ok = rt::spawn_blocking(move || n.type_live(&t, paste))
             .await
             .unwrap_or(false);
         let mut st = s.stream.lock().unwrap();
+        st.unsure |= risky;
         if ok {
             st.typed.push(variables::plain(&text));
         } else {
@@ -1611,6 +1669,10 @@ impl Controller {
             .chain((!rest.is_empty()).then_some(rest))
             .collect();
         let end_text = end.join(" ");
+        // The end of the dictation exactly as it goes in, and whether it is
+        // a plain typed run that Backspace can take back.
+        let mut end_inserted = as_inserted(&s.mode(), &settings, &end_text);
+        let mut end_risky = false;
         let how = if end_text.is_empty() {
             s.release();
             Some("typed")
@@ -1625,11 +1687,14 @@ impl Controller {
             };
             let n = self.native.clone();
             let paste = paste_only(s.app.as_ref());
+            let shown = t.clone();
             let ok = self.same_window(s)
                 && rt::spawn_blocking(move || n.type_live(&t, paste))
                     .await
                     .unwrap_or(false);
             if ok {
+                end_inserted = shown;
+                end_risky = paste;
                 s.release();
                 Some("typed")
             } else {
@@ -1648,6 +1713,19 @@ impl Controller {
                 .join(" "),
         );
         let engine = "stream";
+        let undo = {
+            let unsure = s.stream.lock().unwrap().unsure
+                || frozen
+                || end_risky
+                || end_inserted.contains(variables::CURSOR_MARK);
+            let total = typed.iter().map(|p| p.chars().count() + 1).sum::<usize>()
+                + end_inserted.chars().count();
+            if unsure || how != Some("typed") || total == 0 || end_inserted.contains('\n') {
+                Undo::None
+            } else {
+                Undo::Keys(total)
+            }
+        };
         self.state.lock().unwrap().last_text = text.clone();
         let words = prompts::count_words(&text);
         let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;
@@ -1681,6 +1759,7 @@ impl Controller {
             pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
             how: how.unwrap_or("failed"),
             at: now_ms(),
+            undo,
         });
         self.ui.event(UiEvent::History);
         match warning {
@@ -1997,11 +2076,7 @@ impl Controller {
         settings: &Settings,
         undo_first: Option<&(dyn Fn() -> bool + Send + Sync)>,
     ) -> Option<&'static str> {
-        let insert = if s.mode() == "dictate" && settings.trailing_space && !text.contains('\n') {
-            format!("{text} ")
-        } else {
-            text.to_string()
-        };
+        let insert = as_inserted(&s.mode(), settings, text);
         if !s.reserved.load(Ordering::SeqCst) {
             self.reserve_slot(s);
         }
@@ -2168,6 +2243,11 @@ impl Controller {
                 ok
             };
             let how = self.deliver(&s, &text, &settings, Some(&check)).await;
+            let undo = undo_for(
+                how,
+                &as_inserted(&s.mode(), &settings, &text),
+                is_pure_paste(target.as_ref(), &settings),
+            );
             let text = variables::plain(&text);
             let pid = now_pid
                 .lock()
@@ -2179,6 +2259,7 @@ impl Controller {
                 pid,
                 how: how.unwrap_or("failed"),
                 at: now_ms(),
+                undo,
             });
             let words = prompts::count_words(&text);
             {
@@ -2249,6 +2330,9 @@ impl Controller {
         rt::spawn(async move { f(me).await });
     }
 }
+
+mod fix;
+pub use fix::save_edit;
 
 #[cfg(test)]
 #[path = "controller_tests.rs"]

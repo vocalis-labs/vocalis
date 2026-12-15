@@ -35,7 +35,7 @@ use hotkeys::{HotkeyEvent, Hotkeys};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use store::Store;
@@ -140,6 +140,110 @@ fn open_setup_window(app: &AppHandle) {
         .maximizable(false)
         .center()
         .build();
+}
+
+const FIX_W: f64 = 420.0;
+const FIX_H: f64 = 320.0;
+/// The Fix-last window's data, for a page that loads after the event.
+static FIX_VIEW: Mutex<Option<Value>> = Mutex::new(None);
+static FIX_SHOWN_AT: AtomicI64 = AtomicI64::new(0);
+
+/// Opens Fix last next to the mouse. The controller looks at the app in
+/// front first, because the window takes the focus.
+fn open_fixlast(app: &AppHandle, c: &Arc<Controller>) {
+    let view = c.fix_open();
+    if view["ok"] != json!(true) {
+        let msg = view["error"].as_str().unwrap_or("Nothing to fix");
+        Ui::flash(&TauriUi, "info", msg);
+        return;
+    }
+    *FIX_VIEW.lock().unwrap() = Some(view.clone());
+    let w = match app.get_webview_window("fixlast") {
+        Some(w) => w,
+        None => {
+            let built = WebviewWindowBuilder::new(
+                app,
+                "fixlast",
+                WebviewUrl::App("fixlast/index.html".into()),
+            )
+            .title("Fix last")
+            .inner_size(FIX_W, FIX_H)
+            .decorations(false)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .visible(false)
+            .build();
+            let Ok(w) = built else { return };
+            let wc = w.clone();
+            w.on_window_event(move |e| {
+                // Clicking elsewhere closes it, but not the moment it opens.
+                if let tauri::WindowEvent::Focused(false) = e
+                    && types::now_ms() - FIX_SHOWN_AT.load(Ordering::SeqCst) > 500
+                {
+                    let _ = wc.hide();
+                }
+            });
+            w
+        }
+    };
+    if let Some((x, y, ww, wh, scale)) = work_area_at_cursor(app) {
+        let (cx, cy) = win::cursor();
+        let (pw, ph) = ((FIX_W * scale).round(), (FIX_H * scale).round());
+        let left = (cx as f64 + 12.0 * scale).clamp(x, (x + ww - pw).max(x));
+        let top = (cy as f64 + 18.0 * scale).clamp(y, (y + wh - ph).max(y));
+        let _ = w.set_size(PhysicalSize::new(pw as u32, ph as u32));
+        let _ = w.set_position(PhysicalPosition::new(left as i32, top as i32));
+    }
+    FIX_SHOWN_AT.store(types::now_ms(), Ordering::SeqCst);
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = w.emit("fix:open", view);
+}
+
+#[tauri::command]
+async fn fixlast_state(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["fixlast"])?;
+    Ok(FIX_VIEW.lock().unwrap().clone().unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+async fn fixlast_apply(
+    app: AppHandle,
+    window: WebviewWindow,
+    action: String,
+    text: String,
+) -> CmdResult<Value> {
+    guard(&window, &["fixlast"])?;
+    // Out of the way first, so the app it came from is in front again.
+    let _ = window.hide();
+    let c = state(&app).controller.clone();
+    let out = c.fix_apply(&action, &text).await;
+    if out["learned"].as_array().is_some_and(|l| !l.is_empty()) {
+        let s = state(&app).store.lock().unwrap().settings().clone();
+        send_app(
+            &app,
+            "settings",
+            serde_json::to_value(&s).unwrap_or_default(),
+        );
+    }
+    if out["ok"] != json!(true) {
+        Ui::flash(
+            &TauriUi,
+            "error",
+            out["error"].as_str().unwrap_or("Could not fix that"),
+        );
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn fixlast_close(window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["fixlast"])?;
+    let _ = window.hide();
+    Ok(())
 }
 
 fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> Option<WebviewWindow> {
@@ -787,40 +891,12 @@ async fn edit_history(
     text: String,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
-    if text.len() > 100_000 {
-        return Ok(json!({ "ok": false, "error": "Invalid edit" }));
-    }
     let st = state(&app);
     let mut store = st.store.lock().unwrap();
-    let Some(entry) = store.get_history(&id).cloned() else {
-        return Ok(json!({ "ok": false, "error": "This dictation no longer exists" }));
-    };
-    let after = text.trim().to_string();
-    if after.is_empty() {
-        return Ok(json!({ "ok": false, "error": "The text cannot be empty" }));
-    }
-    let before = if entry.text.is_empty() {
-        entry.raw.clone()
-    } else {
-        entry.text.clone()
-    };
-    let words = prompts::count_words(&after);
-    let a2 = after.clone();
-    store.update_history(&id, move |h| {
-        h.text = a2;
-        h.words = words;
-        h.edited = Some(true);
-    });
-    let s = store.settings().clone();
-    let mut learned = vec![];
-    if s.learn_from_edits && !before.is_empty() && before != after {
-        learned = memory::learn_corrections(&before, &after);
-        if !learned.is_empty() {
-            let merged = memory::merge_corrections(&s.corrections, &learned, 300);
-            store.update_settings(&json!({ "corrections": merged }));
-        }
-    }
-    Ok(json!({ "ok": true, "learned": learned, "settings": store.settings() }))
+    Ok(match controller::save_edit(&mut store, &id, &text) {
+        Ok(learned) => json!({ "ok": true, "learned": learned, "settings": store.settings() }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
 }
 
 #[tauri::command]
@@ -1444,6 +1520,9 @@ impl Native for RealNative {
     fn undo(&self) {
         input::tap(0x5A, &[0x11]);
     }
+    fn erase(&self, n: usize) -> bool {
+        input::erase(n)
+    }
     fn type_live(&self, text: &str, paste: bool) -> bool {
         let (text, back) = variables::split_cursor(text);
         let go = || {
@@ -1520,6 +1599,7 @@ fn main() {
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
+            fixlast_state, fixlast_apply, fixlast_close,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models
         ])
@@ -1553,6 +1633,7 @@ fn main() {
 
             // Hotkeys drive the controller.
             let c = controller.clone();
+            let handle_for_fix = handle.clone();
             tauri::async_runtime::spawn(async move {
                 while let Some(ev) = rx.recv().await {
                     match ev {
@@ -1563,6 +1644,7 @@ fn main() {
                         HotkeyEvent::ModeChange(m) => c.on_mode(m.as_str()),
                         HotkeyEvent::Escape => c.on_escape(),
                         HotkeyEvent::PasteLast => c.spawn(|c| async move { c.paste_last_here().await }),
+                        HotkeyEvent::FixLast => open_fixlast(&handle_for_fix, &c),
                     }
                 }
             });

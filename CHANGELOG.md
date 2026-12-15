@@ -11,6 +11,13 @@ release.
 ## [1.7.0] - 2026-12-15
 
 ### Added
+- Fix last (Alt+Shift+F): a small window next to the cursor with what you
+  just dictated. Undo removes it, "As heard" puts back the words before
+  tidying, and Edit replaces the text and teaches Vocalis your corrections.
+  It only changes the text in the app when it is sure to remove exactly what
+  Vocalis typed (same app, nothing typed since); in Notepad, which takes
+  pastes, a dictation typed sentence by sentence can be edited in History
+  but not taken back from here.
 - Settings has a Diagnostics section. It checks your API key, the models
   you chose, your microphone and the shortcut hook, and lists how long
   your last 20 dictations took (numbers only, never your words).

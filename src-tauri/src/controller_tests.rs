@@ -138,6 +138,10 @@ struct FakeNative {
     clipboard_reads: AtomicUsize,
     /// Left presses sent after typing, for `{cursor}`.
     caret: Mutex<Vec<usize>>,
+    /// Backspace runs sent, each taking characters off the pretend text box.
+    erased: Mutex<Vec<usize>>,
+    /// When the person last typed (the fake clock of `last_user_key_at`).
+    user_key_at: std::sync::atomic::AtomicI64,
 }
 
 struct FakeMic {
@@ -194,6 +198,14 @@ impl Native for FakeNative {
     fn undo(&self) {
         self.undos.fetch_add(1, Ordering::SeqCst);
     }
+    fn erase(&self, n: usize) -> bool {
+        self.erased.lock().unwrap().push(n);
+        let mut s = self.screen.lock().unwrap();
+        for _ in 0..n {
+            s.pop();
+        }
+        true
+    }
     fn type_live(&self, text: &str, paste: bool) -> bool {
         if paste {
             self.live_pastes.fetch_add(1, Ordering::SeqCst);
@@ -215,7 +227,7 @@ impl Native for FakeNative {
         self.holding.load(Ordering::SeqCst)
     }
     fn last_user_key_at(&self) -> i64 {
-        0
+        self.user_key_at.load(Ordering::SeqCst)
     }
     fn reset_hotkeys(&self) {
         self.resets.fetch_add(1, Ordering::SeqCst);
@@ -1788,4 +1800,183 @@ async fn a_toggle_press_that_becomes_command_is_hold_to_talk() {
     let s = r.c.state.lock().unwrap().current.clone().unwrap();
     assert!(!s.hands_free.load(Ordering::SeqCst));
     r.c.cancel(true);
+}
+
+// ---------- Fix last ----------
+
+/// One finished dictation of "Hello wurld." (heard as "hello wurld") in Notepad.
+async fn fix_rig() -> Rig {
+    let r = rig(json!({}));
+    r.live("hello wurld");
+    r.queue(text("Hello wurld."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello wurld. ");
+    r
+}
+
+#[test]
+fn only_exact_insertions_can_be_taken_back() {
+    assert_eq!(undo_for(Some("typed"), "Hello. ", false), Undo::Keys(7));
+    assert_eq!(undo_for(Some("typed"), "Ça va ", false), Undo::Keys(6));
+    assert_eq!(undo_for(Some("pasted"), "Hello. ", true), Undo::CtrlZ);
+    // A paste after typing was blocked part way is neither.
+    assert_eq!(undo_for(Some("pasted"), "Hello. ", false), Undo::None);
+    assert_eq!(undo_for(Some("failed"), "Hello. ", true), Undo::None);
+    assert_eq!(undo_for(None, "Hello. ", true), Undo::None);
+    assert_eq!(undo_for(Some("typed"), "", false), Undo::None);
+    // Line breaks and cursor marks make a Backspace count unreliable.
+    assert_eq!(undo_for(Some("typed"), "a\nb", false), Undo::None);
+    assert_eq!(undo_for(Some("typed"), "a\u{E000}b", false), Undo::None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_edit_replaces_the_text_and_teaches_the_word() {
+    let r = fix_rig().await;
+    let v = r.c.fix_open();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["text"], "Hello wurld.");
+    assert_eq!(v["raw"], "hello wurld");
+    assert_eq!(v["canReplace"], true);
+    let out = r.c.fix_apply("edit", "Hello world.").await;
+    assert_eq!(
+        (out["ok"].clone(), out["replaced"].clone()),
+        (json!(true), json!(true))
+    );
+    assert_eq!(r.screen(), "Hello world. ");
+    assert_eq!(
+        *r.n.erased.lock().unwrap(),
+        vec![13],
+        "only what Vocalis typed"
+    );
+    let h = r.history();
+    assert_eq!(h[0].text, "Hello world.");
+    assert_eq!(h[0].edited, Some(true));
+    let learned = r.store.lock().unwrap().settings().corrections.clone();
+    assert!(learned.iter().any(|c| c.to == "world"), "{learned:?}");
+    // The window is spent: the next fix needs the shortcut again.
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], false);
+    // But the new text can be fixed in turn.
+    assert_eq!(r.c.fix_open()["text"], "Hello world.");
+    assert_eq!(r.c.fix_open()["canReplace"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_undo_removes_exactly_the_dictation() {
+    let r = fix_rig().await;
+    r.n.screen.lock().unwrap().insert_str(0, "Before. ");
+    r.c.fix_open();
+    let out = r.c.fix_apply("undo", "").await;
+    assert_eq!(out["ok"], true);
+    assert_eq!(r.screen(), "Before. ");
+    assert_eq!(r.c.fix_open()["ok"], false, "nothing left to fix");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_can_put_back_the_words_as_heard() {
+    let r = fix_rig().await;
+    r.c.fix_open();
+    let out = r.c.fix_apply("raw", "").await;
+    assert_eq!(out["ok"], true);
+    assert_eq!(r.screen(), "hello wurld ");
+    assert!(r.history()[0].edited.is_none(), "raw is not a correction");
+    assert!(r.store.lock().unwrap().settings().corrections.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_leaves_the_app_alone_after_typing_or_another_app() {
+    // Typed after the dictation.
+    let r = fix_rig().await;
+    r.n.user_key_at.store(now_ms() + 10_000, Ordering::SeqCst);
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], false);
+    assert!(v["why"].as_str().unwrap().contains("typed"));
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], false);
+    assert_eq!(r.c.fix_apply("raw", "").await["ok"], false);
+    // Edit still saves and teaches, without touching the app.
+    let out = r.c.fix_apply("edit", "Hello world.").await;
+    assert_eq!(
+        (out["ok"].clone(), out["replaced"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!(r.screen(), "Hello wurld. ");
+    assert!(r.n.erased.lock().unwrap().is_empty());
+    assert_eq!(r.history()[0].text, "Hello world.");
+
+    // Another app in front.
+    let r = fix_rig().await;
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "chrome.exe".into(),
+        title: "Other".into(),
+        pid: 200,
+        hwnd: 0,
+    });
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], false);
+    assert!(v["why"].as_str().unwrap().contains("Switch back"));
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], false);
+    assert_eq!(r.screen(), "Hello wurld. ");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_takes_back_a_sentence_by_sentence_dictation_too() {
+    let r = rig(json!({}));
+    // Notepad only takes pastes, which cannot be counted back; use an editor
+    // that takes typing.
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "code.exe".into(),
+        title: "notes".into(),
+        pid: 100,
+        hwnd: 0,
+    });
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], true, "{v}");
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], true);
+    assert_eq!(r.screen(), "");
+    assert_eq!(*r.n.erased.lock().unwrap(), vec![35]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_refuses_a_snippet_with_a_cursor_and_an_empty_edit() {
+    let r = rig(json!({ "snippets": [{ "trigger": "sign off", "text": "Hi {cursor} there" }] }));
+    r.live("sign off");
+    r.queue(text("sign off"));
+    r.dictate("dictate").await;
+    let v = r.c.fix_open();
+    assert_eq!(
+        v["canReplace"], false,
+        "the caret moved, a Backspace count would be wrong"
+    );
+    let r = fix_rig().await;
+    r.c.fix_open();
+    assert_eq!(r.c.fix_apply("edit", "   ").await["ok"], false);
+    assert_eq!(r.screen(), "Hello wurld. ", "nothing was removed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_with_nothing_dictated_says_so() {
+    let r = rig(json!({}));
+    assert_eq!(r.c.fix_open()["ok"], false);
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_does_not_count_back_pastes_in_notepad() {
+    let r = rig(json!({}));
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], false, "several pastes: no exact way back");
+    assert!(r.c.fix_apply("undo", "").await["ok"] == false);
+    assert!(r.n.erased.lock().unwrap().is_empty());
 }

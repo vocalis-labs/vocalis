@@ -83,6 +83,7 @@ Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
 | Double-tap `Ctrl` + `Win` | Hands-free: words are typed as you speak; press `Ctrl` + `Win` once to stop |
 | Hold `Ctrl` + `Win` + `Alt` | Command mode: select text first, then say what to do with it ("make this more polite", "translate to English") |
 | `Alt` + `Shift` + `Z` | Paste your last dictation again |
+| `Alt` + `Shift` + `F` | Fix last: undo, put back the words as heard, or edit what was just typed |
 | `Esc` | Cancel |
 
 While recording, the small pill at the bottom of the screen has buttons: **✕** cancel,
