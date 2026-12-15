@@ -465,6 +465,32 @@ async fn snippets_and_multiline() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_dictation_leaves_a_timing_with_numbers_only() {
+    let r = rig(json!({}));
+    assert!(r.c.timings().is_empty());
+    r.live("secret words here");
+    r.queue(text("Secret words here"));
+    r.dictate("dictate").await;
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("Secret words here My name is Maria. ").await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    let t = r.c.timings();
+    assert_eq!(t.len(), 2);
+    assert_eq!(t[0].engine, "stream", "newest first");
+    assert_eq!(t[1].engine, "hybrid");
+    assert_eq!(t[1].recorded_ms, 1000);
+    assert!(t[0].recorded_ms >= 5000 && t[0].at >= t[1].at);
+    let shown = serde_json::to_string(&t).unwrap();
+    assert!(!shown.contains("ecret") && !shown.contains("Maria"));
+    // Erase all forgets them.
+    r.c.forget();
+    assert!(r.c.timings().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn command_mode_sends_selection_and_instruction() {
     let r = rig(json!({}));
     *r.n.selection.lock().unwrap() = "teh cat".into();

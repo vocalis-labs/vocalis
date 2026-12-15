@@ -1454,8 +1454,73 @@ function settings() {
       )
     )
   );
+  out.push(diagnosticsSection());
   out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
   return out;
+}
+
+// ---------- diagnostics ----------
+const DIAG_ROWS = [
+  ['key', 'API key', 'Gemini accepts the key you saved.'],
+  ['model', 'Models', 'The live and text models you chose are available.'],
+  ['mic', 'Microphone', 'A microphone is connected.'],
+  ['hook', 'Shortcut hook', 'Windows delivers your shortcut keys to Vocalis. If it stops, Vocalis installs it again by itself.'],
+];
+const DIAG_STATE = { ok: 'Working', bad: 'Problem', unknown: 'Not tested' };
+
+function diagnosticsSection() {
+  const body = h('div', { class: 'card rows' });
+  const times = h('div', { class: 'card rows' });
+  const button = h('button', { class: 'btn', type: 'button', text: 'Run checks' });
+  const paintTimes = (r) => {
+    const list = r ? r.timings : [];
+    times.replaceChildren(
+      ...(list.length
+        ? [
+            setRow('Median wait', 'From the end of your speech to the text appearing.', h('span', { class: 'mono', text: `${r.medianWaitMs} ms` })),
+            ...list.map((t) =>
+              h(
+                'div',
+                { class: 'set diag-time' },
+                h('span', { class: 'mono', text: new Date(t.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
+                h('span', { class: 'hint', text: `spoke ${t.recordedMs} ms · typed after ${t.waitMs} ms · ${t.engine}` })
+              )
+            ),
+          ]
+        : [h('div', { class: 'empty' }, h('strong', { text: 'No dictations yet' }), 'Timings of your last 20 dictations appear here. They hold numbers only, never your words, and are forgotten when Vocalis closes.')])
+    );
+  };
+  const paint = (r) => {
+    body.replaceChildren(
+      ...DIAG_ROWS.map(([id, title, idle]) => {
+        const c = r && r[id];
+        return setRow(title, c ? c.detail : idle, c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] || c.state }) : h('span', { class: 'hint', text: '—' }));
+      })
+    );
+    paintTimes(r);
+  };
+  const run = async () => {
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      paint(await api.diagnostics(true));
+    } catch {
+      note('The checks could not run');
+    }
+    button.disabled = false;
+    button.textContent = 'Run checks';
+  };
+  button.onclick = run;
+  paint(null);
+  api.diagnostics(false).then(paint, () => {});
+  return h(
+    'section',
+    { class: 'section' },
+    h('div', { class: 'section-head' }, h('h2', { text: 'Diagnostics' }), button),
+    body,
+    h('p', { class: 'hint gap-top', text: 'The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.' }),
+    times
+  );
 }
 
 // ---------- about ----------
