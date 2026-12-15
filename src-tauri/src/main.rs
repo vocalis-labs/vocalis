@@ -15,6 +15,7 @@ mod input;
 mod lang;
 mod live;
 mod memory;
+mod mics;
 mod people;
 mod prompts;
 mod providers;
@@ -1018,6 +1019,81 @@ async fn mics(window: WebviewWindow) -> CmdResult<Vec<String>> {
     Ok(audio::list_inputs())
 }
 
+/// The microphones connected now, which are Bluetooth headsets, and which
+/// one Vocalis would use at this moment.
+#[tauri::command]
+async fn mic_info(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let names = tokio::task::spawn_blocking(audio::list_inputs)
+        .await
+        .map_err(|e| e.to_string())?;
+    let s = state(&app).store.lock().unwrap().settings().clone();
+    let mut active = mics::pick(&s.mic_priority, &s.mic_device_id, &names);
+    if active == "default" {
+        active = audio::default_input_name().unwrap_or(active);
+    }
+    let list: Vec<Value> = names
+        .iter()
+        .map(|n| json!({ "name": n, "bluetooth": mics::is_bluetooth_headset(n) }))
+        .collect();
+    Ok(json!({ "mics": list, "active": active }))
+}
+
+static MIC_TESTING: AtomicBool = AtomicBool::new(false);
+
+/// Listens to the microphone for a few seconds, sends the level to the page
+/// as it goes, and says how it sounded. Nothing is kept or sent anywhere.
+#[tauri::command]
+async fn mic_test(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let st = state(&app);
+    if st.controller.is_recording() || st.controller.busy() {
+        return Ok(json!({ "ok": false, "error": "Finish dictating first" }));
+    }
+    if MIC_TESTING.swap(true, Ordering::SeqCst) {
+        return Ok(json!({ "ok": false, "error": "Already listening" }));
+    }
+    let settings = st.store.lock().unwrap().settings().clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let names = audio::list_inputs();
+        let device = mics::pick(&settings.mic_priority, &settings.mic_device_id, &names);
+        let shown = if device == "default" {
+            audio::default_input_name().unwrap_or_default()
+        } else {
+            device.clone()
+        };
+        let a = app.clone();
+        let rec = open_mic(
+            &device,
+            Box::new(|_| {}),
+            Box::new(move |rms: f32| {
+                let _ = a.emit_to(
+                    "app",
+                    "app:event",
+                    json!({ "type": "miclevel", "data": rms }),
+                );
+            }),
+            Box::new(|| {}),
+        );
+        let rec = match rec {
+            Ok(r) => r,
+            Err(e) => return json!({ "ok": false, "error": e }),
+        };
+        std::thread::sleep(Duration::from_secs(4));
+        let peak = rec.stop();
+        json!({
+            "ok": true,
+            "device": shown,
+            "bluetooth": mics::is_bluetooth_headset(&shown),
+            "verdict": mics::verdict(peak),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string());
+    MIC_TESTING.store(false, Ordering::SeqCst);
+    out
+}
+
 /// The Diagnostics page: four quick checks (when `run`) and the timing of
 /// the last dictations. The only request is the list of Gemini models, which Settings already asks
 /// for; nothing here carries text, app names or the key.
@@ -1341,6 +1417,7 @@ async fn setup_record(
                 Box::new(move |rms: f32| {
                     let _ = app2.emit_to("setup", "setup:level", rms);
                 }),
+                Box::new(|| {}),
             );
             match rec {
                 Ok(rec) => {
@@ -1563,13 +1640,17 @@ impl Native for RealNative {
             h.reset();
         }
     }
+    fn input_names(&self) -> Vec<String> {
+        audio::list_inputs()
+    }
     fn start_mic(
         &self,
         device: &str,
         on_chunk: Box<dyn FnMut(Vec<u8>) + Send>,
         on_level: Box<dyn FnMut(f32) + Send>,
+        on_lost: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Mic>, String> {
-        open_mic(device, on_chunk, on_level)
+        open_mic(device, on_chunk, on_level, on_lost)
     }
 }
 
@@ -1577,12 +1658,13 @@ fn open_mic(
     device: &str,
     on_chunk: Box<dyn FnMut(Vec<u8>) + Send>,
     on_level: Box<dyn FnMut(f32) + Send>,
+    on_lost: Box<dyn Fn() + Send + Sync>,
 ) -> Result<Box<dyn Mic>, String> {
     #[cfg(debug_assertions)]
     if let Ok(path) = std::env::var("VOCALIS_FAKE_MIC") {
         return file_mic::start(&path, on_chunk, on_level);
     }
-    audio::Recorder::start(device, on_chunk, on_level)
+    audio::Recorder::start(device, on_chunk, on_level, on_lost)
         .map(|r| Box::new(RecMic(r)) as Box<dyn Mic>)
         .map_err(|e| e.message())
 }
@@ -1598,7 +1680,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models

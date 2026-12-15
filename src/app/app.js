@@ -1069,6 +1069,81 @@ function seg(options, value, onchange) {
   return wrap;
 }
 
+// ---------- microphone order and test ----------
+let micLevelSink = null;
+
+const MIC_VERDICTS = {
+  good: 'Sounds good.',
+  quiet: 'Very quiet. Move closer, or raise the microphone level in Windows Sound settings.',
+  loud: 'Too loud, the sound is cut off. Lower the microphone level in Windows Sound settings.',
+  silent: 'No sound came in. Check that this is the right microphone and that it is not muted.',
+};
+const BLUETOOTH_NOTE = 'A Bluetooth headset microphone sounds muffled, and it makes your music tinny while it is open. A wired or built-in microphone is usually clearer.';
+
+function micRows(s) {
+  let list = [...(s.micPriority || [])];
+  let info = { mics: [], active: '' };
+  const order = h('div', { class: 'mic-order' });
+  const warn = h('p', { class: 'hint mic-warn', hidden: true });
+
+  const change = async (next) => {
+    list = next;
+    await save({ micPriority: list });
+    info = await api.micInfo().catch(() => info);
+    paint();
+  };
+  const tool = (label, text, fn, disabled) => h('button', { class: 'btn mic-tool', type: 'button', text, 'aria-label': label, disabled: disabled || null, onclick: fn });
+
+  function paint() {
+    const here = new Set(info.mics.map((m) => m.name));
+    const items = list.map((name, i) =>
+      h(
+        'div',
+        { class: 'mic-item' },
+        h('span', { class: 'mic-name', text: name + (here.has(name) ? '' : ' (not connected)') }),
+        tool('Move up', '↑', () => change(list.map((_, k) => list[k === i - 1 ? i : k === i ? i - 1 : k])), i === 0),
+        tool('Move down', '↓', () => change(list.map((_, k) => list[k === i + 1 ? i : k === i ? i + 1 : k])), i === list.length - 1),
+        tool('Remove', '✕', () => change(list.filter((_, k) => k !== i)))
+      )
+    );
+    const add = h('select', { class: 'select', 'aria-label': 'Add a microphone' }, h('option', { value: '', text: 'Add a microphone…' }));
+    for (const m of info.mics) if (!list.includes(m.name) && list.length < 8) add.append(h('option', { value: m.name, text: m.name }));
+    add.onchange = () => add.value && change([...list, add.value]);
+    order.replaceChildren(...items, add);
+    const act = info.mics.find((m) => m.name === info.active);
+    warn.hidden = !act?.bluetooth;
+    warn.textContent = act?.bluetooth ? `${info.active}: ${BLUETOOTH_NOTE}` : '';
+  }
+  api
+    .micInfo()
+    .then((i) => {
+      info = i;
+      paint();
+    })
+    .catch(paint);
+
+  const bar = h('span', { class: 'meter-bar' });
+  const result = h('p', { class: 'hint', role: 'status' });
+  const go = h('button', { class: 'btn', type: 'button', text: 'Test microphone' });
+  go.onclick = async () => {
+    go.disabled = true;
+    result.textContent = 'Listening for a few seconds. Say something.';
+    micLevelSink = (rms) => {
+      bar.style.width = `${Math.min(100, Math.round(Math.sqrt(Math.max(0, rms)) * 140))}%`;
+    };
+    const r = await api.micTest().catch((e) => ({ ok: false, error: String(e) }));
+    micLevelSink = null;
+    bar.style.width = '0%';
+    go.disabled = false;
+    result.textContent = r.ok ? `${r.device || 'Microphone'}: ${MIC_VERDICTS[r.verdict] || ''}${r.bluetooth ? ` ${BLUETOOTH_NOTE}` : ''}` : r.error;
+  };
+
+  return [
+    setRow('Microphone order', 'If your first choice is not connected, the next one is used. Leave empty to use the microphone above.', h('div', { class: 'mic-box' }, order, warn), true),
+    setRow('Test microphone', 'Shows the level for a few seconds. Nothing is recorded or sent.', h('div', { class: 'mic-box' }, h('div', { class: 'btn-line' }, go, h('span', { class: 'meter' }, bar)), result), true),
+  ];
+}
+
 function hotkeyButton(name) {
   const b = h('button', { class: 'hk-btn', type: 'button', title: 'Click, then press the new keys' }, keycaps(S.settings.hotkeys[name]));
   b.onclick = async () => {
@@ -1550,6 +1625,7 @@ function settings() {
         'div',
         { class: 'card rows' },
         setRow('Microphone', null, mic),
+        ...micRows(s),
         setRow(
           'Voice check',
           'Read two short paragraphs, one Bangla and one English. Vocalis checks your microphone and language, and remembers words it got wrong.',
@@ -2089,6 +2165,8 @@ api.onEvent(async (ev) => {
   } else if (ev.type === 'settings') {
     S.settings = ev.data;
     renderChrome();
+  } else if (ev.type === 'miclevel') {
+    micLevelSink?.(ev.data);
   } else if (ev.type === 'navigate') {
     go(ev.data);
   } else if (ev.type === 'update') {

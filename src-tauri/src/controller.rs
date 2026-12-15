@@ -11,12 +11,12 @@ use crate::providers::{self, Provider};
 use crate::store::Store;
 use crate::types::*;
 use crate::variables::{self, Clock, Vars};
-use crate::{lang, memory, prompts, voice, wav};
+use crate::{lang, memory, mics, prompts, voice, wav};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::{self as rt, JoinHandle};
@@ -106,6 +106,17 @@ const KEY_OVERLAYS: &[&str] = &[
     "searchhost.exe",
     "shellexperiencehost.exe",
 ];
+
+/// No audio for this long: the microphone is gone even if Windows said nothing.
+const MIC_STALL_MS: i64 = if cfg!(test) { 600_000 } else { 2500 };
+
+fn mic_stalled(last_chunk: i64, now: i64) -> bool {
+    stalled(last_chunk, now, MIC_STALL_MS)
+}
+
+fn stalled(last_chunk: i64, now: i64, limit: i64) -> bool {
+    now - last_chunk > limit
+}
 
 /// A sentence not written after this long is asked for a second time.
 const HEDGE_MS: u64 = if cfg!(test) { 400 } else { 5000 };
@@ -387,11 +398,15 @@ pub trait Native: Send + Sync {
     fn holding_keys(&self) -> bool;
     fn last_user_key_at(&self) -> i64;
     fn reset_hotkeys(&self);
+    /// Blocking. Names of the microphones connected now.
+    fn input_names(&self) -> Vec<String>;
+    /// `on_lost` is called, once, if the device goes away while recording.
     fn start_mic(
         &self,
         device: &str,
         on_chunk: Box<dyn FnMut(Vec<u8>) + Send>,
         on_level: Box<dyn FnMut(f32) + Send>,
+        on_lost: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Mic>, String>;
 }
 
@@ -443,6 +458,10 @@ struct Session {
     streamer: Mutex<Option<JoinHandle<()>>>,
     /// Vocalis muted the speakers for this recording.
     muted: AtomicBool,
+    /// When audio last arrived, and a microphone change is under way.
+    last_chunk: AtomicI64,
+    switching: AtomicBool,
+    switches: AtomicU32,
 }
 
 #[derive(Default)]
@@ -502,6 +521,9 @@ impl Session {
             stream: Mutex::new(Stream::default()),
             streamer: Mutex::new(None),
             muted: AtomicBool::new(false),
+            last_chunk: AtomicI64::new(now_ms()),
+            switching: AtomicBool::new(false),
+            switches: AtomicU32::new(0),
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
@@ -525,6 +547,7 @@ impl Session {
         {
             return;
         }
+        self.last_chunk.store(now_ms(), Ordering::SeqCst);
         let mut c = self.chunks.lock().unwrap();
         if c.len() > MAX_BYTES {
             return;
@@ -885,21 +908,11 @@ impl Controller {
             "ov:start",
             json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" }),
         );
-        let weak = Arc::downgrade(&s);
-        let ui = self.ui.clone();
-        let started = self.native.start_mic(
-            &settings.mic_device_id,
-            Box::new(move |data| {
-                if let Some(s) = weak.upgrade() {
-                    s.on_chunk(data);
-                }
-            }),
-            Box::new(move |rms| ui.send("ov:level", json!(rms))),
-        );
-        match started {
+        match self.open_mic(&s, &settings) {
             Ok(m) => *s.mic.lock().unwrap() = Some(m),
             Err(message) => return self.on_mic_error(&s, &message),
         }
+        self.spawn_mic_watch(&s);
         if mode == "dictate" && settings.stream_typing {
             self.spawn_streamer(&s);
         }
@@ -970,6 +983,105 @@ impl Controller {
                 if due {
                     c.stop().await;
                     return;
+                }
+            }
+        });
+    }
+
+    /// Opens the microphone for `s`: the first of the person's preferred
+    /// microphones that is connected, else the one chosen in Settings.
+    fn open_mic(&self, s: &Arc<Session>, settings: &Settings) -> Result<Box<dyn Mic>, String> {
+        let device = if settings.mic_priority.is_empty() && settings.mic_device_id == "default" {
+            "default".to_string()
+        } else {
+            mics::pick(
+                &settings.mic_priority,
+                &settings.mic_device_id,
+                &self.native.input_names(),
+            )
+        };
+        let weak = Arc::downgrade(s);
+        let ui = self.ui.clone();
+        let (me, id) = (self.me.clone(), s.id);
+        self.native.start_mic(
+            &device,
+            Box::new(move |data| {
+                if let Some(s) = weak.upgrade() {
+                    s.on_chunk(data);
+                }
+            }),
+            Box::new(move |rms| ui.send("ov:level", json!(rms))),
+            Box::new(move || {
+                if let Some(c) = me.upgrade() {
+                    c.spawn(move |c| async move { c.switch_mic(id).await });
+                }
+            }),
+        )
+    }
+
+    /// The microphone vanished or went quiet for good (unplugged, a Bluetooth
+    /// headset that dropped): carry on with the next one, keeping what was
+    /// recorded so far. After three tries, or if none opens, the dictation
+    /// ends and what was heard is written.
+    async fn switch_mic(&self, id: u64) {
+        let s = match self.state.lock().unwrap().current.clone() {
+            Some(s) if s.id == id && !s.cancelled() => s,
+            _ => return,
+        };
+        if s.switching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let tries = s.switches.fetch_add(1, Ordering::SeqCst);
+        // Let Windows settle its device list.
+        sleep(400).await;
+        let reopened = if tries < 3 {
+            let (c, s2) = (self.arc(), s.clone());
+            let settings = self.settings();
+            rt::spawn_blocking(move || c.open_mic(&s2, &settings))
+                .await
+                .unwrap_or_else(|_| Err("Microphone failed".into()))
+        } else {
+            Err("The microphone keeps dropping out".into())
+        };
+        match reopened {
+            Ok(m) => {
+                // The old one is dropped (released) here.
+                *s.mic.lock().unwrap() = Some(m);
+                s.last_chunk.store(now_ms(), Ordering::SeqCst);
+                s.switching.store(false, Ordering::SeqCst);
+            }
+            Err(_) => {
+                s.switching.store(false, Ordering::SeqCst);
+                if self.current_id() == Some(id) {
+                    self.stop().await;
+                    self.ui
+                        .flash("warning", "The microphone was lost. Typed what was heard");
+                }
+            }
+        }
+    }
+
+    /// Notices a microphone that stopped sending audio without saying so.
+    fn spawn_mic_watch(&self, s: &Arc<Session>) {
+        let me = self.me.clone();
+        let weak = Arc::downgrade(s);
+        rt::spawn(async move {
+            loop {
+                sleep(500).await;
+                let (Some(c), Some(s)) = (me.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                if s.cancelled()
+                    || s.audio_done.load(Ordering::SeqCst)
+                    || c.current_id() != Some(s.id)
+                {
+                    return;
+                }
+                if mic_stalled(s.last_chunk.load(Ordering::SeqCst), now_ms())
+                    && !s.switching.load(Ordering::SeqCst)
+                {
+                    let id = s.id;
+                    c.spawn(move |c| async move { c.switch_mic(id).await });
                 }
             }
         });
