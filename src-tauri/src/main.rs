@@ -1277,7 +1277,7 @@ fn main() {
                 while let Some(ev) = rx.recv().await {
                     match ev {
                         HotkeyEvent::Start { mode, hands_free } => c.start(mode.as_str(), hands_free),
-                        HotkeyEvent::Stop => c.spawn(|c| async move { c.stop().await }),
+                        HotkeyEvent::Stop => c.spawn(|c| async move { c.stop_from_hotkey().await }),
                         HotkeyEvent::Cancel { silent } => c.cancel(silent),
                         HotkeyEvent::Lock => c.on_lock(),
                         HotkeyEvent::ModeChange(m) => c.on_mode(m.as_str()),

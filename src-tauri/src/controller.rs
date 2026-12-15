@@ -714,7 +714,9 @@ impl Controller {
         if let Some(t) = s.timer.lock().unwrap().take() {
             t.abort();
         }
-        self.native.reset_hotkeys();
+        if reset_hotkeys {
+            self.native.reset_hotkeys();
+        }
         self.state.lock().unwrap().processing.push(s.clone());
         if !s.reserved.load(Ordering::SeqCst) {
             self.reserve_slot(&s);
@@ -749,6 +751,18 @@ impl Controller {
             let pcm = std::mem::take(&mut *s.chunks.lock().unwrap());
             if let Err(e) = self.process(&s, &pcm, false).await
                 && !s.cancelled()
+        self.stop_inner(true).await
+    }
+
+    /// Stop that came from the shortcut. The hotkey machine has already
+    /// ended this dictation and may hold the start of the next one by now,
+    /// so it is not reset: a reset here could leave that next recording
+    /// running with no shortcut able to end it.
+    pub async fn stop_from_hotkey(&self) {
+        self.stop_inner(false).await
+    }
+
+    async fn stop_inner(&self, reset_hotkeys: bool) {
                 && e.kind != Kind::Cancelled
             {
                 self.record_failure(&s, Some(&pcm), &e);
