@@ -57,6 +57,8 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/lang.rs         language and script checks
   src/memory.rs       learned corrections and dictionary
   src/hotkeys.rs      keyboard hook and shortcut state machine
+  src/hookwatch.rs    when to install a dead keyboard hook again
+  src/diagnostics.rs  the Diagnostics page: checks and dictation timings
   src/input.rs        typing and pasting into other apps
   src/audio.rs        microphone capture
   src/store.rs        encrypted settings and history (DPAPI)

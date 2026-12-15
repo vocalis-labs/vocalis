@@ -114,6 +114,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 - Every recording is kept (encrypted) until it is typed; a failed dictation can be retried.
 - Works in browsers, Office, chat apps, terminals and code editors; pastes where an app mishandles typed keys.
 - Optional: mute music and videos while you dictate.
+- If Windows drops the keyboard hook (after sleep, say), Vocalis installs it again by itself. Settings > Diagnostics checks your key, models, microphone and shortcut.
 
 **Private**
 - Encrypted history with search, edit, retry and export to Markdown; automatic deletion
