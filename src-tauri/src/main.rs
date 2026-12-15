@@ -652,6 +652,25 @@ async fn export_history(app: AppHandle, window: WebviewWindow) -> CmdResult<Stri
     Ok(path.display().to_string())
 }
 
+/// The recording of one dictation for playback: 16 kHz mono 16-bit PCM,
+/// decrypted in memory and sent to the page as raw bytes. Nothing is written
+/// to disk unencrypted.
+#[tauri::command]
+async fn history_audio(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> CmdResult<tauri::ipc::Response> {
+    guard(&window, &["app"])?;
+    let pcm = state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .load_audio(&id)
+        .ok_or_else(|| "The recording for this dictation was not kept".to_string())?;
+    Ok(tauri::ipc::Response::new(pcm))
+}
+
 #[tauri::command]
 async fn retry_history(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
     guard(&window, &["app"])?;
@@ -1212,7 +1231,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
-            export_history, retry_history, edit_history, copy_text, record_hotkey,
+            export_history, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, toast_action, setup_state, setup_record, setup_learn, setup_finish
         ])
         .setup(move |app| {
