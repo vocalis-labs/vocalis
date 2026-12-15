@@ -17,6 +17,7 @@ mod speaker;
 mod store;
 mod types;
 mod update;
+mod voice;
 mod wav;
 mod win;
 
