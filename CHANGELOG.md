@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-15
+
 ### Fixed
 - Text appears sooner after a dictation ends. Since 1.5.1, English
   dictations whose live transcript used Bengali letters were sent to
@@ -129,7 +131,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/vocalis-labs/vocalis/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/vocalis-labs/vocalis/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/vocalis-labs/vocalis/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/vocalis-labs/vocalis/compare/v1.4.0...v1.4.1
