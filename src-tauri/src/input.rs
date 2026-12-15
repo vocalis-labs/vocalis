@@ -32,6 +32,7 @@ const TYPE_LIMIT: usize = 8000;
 const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
 const VK_LEFT: u16 = 0x25;
+const VK_BACK: u16 = 0x08;
 /// Most Left presses sent for one `{cursor}`.
 const MAX_CARET_STEPS: usize = 2000;
 /// Unassigned key sent around a lifted Win or Alt so Windows does not open
@@ -271,6 +272,27 @@ pub fn caret_left(n: usize) -> bool {
     wait_modifiers_released(Duration::from_millis(1500));
     let events: Vec<INPUT> = (0..n.min(MAX_CARET_STEPS))
         .flat_map(|_| [vk_event(VK_LEFT, false), vk_event(VK_LEFT, true)])
+        .collect();
+    events.chunks(BATCH * 2).all(|chunk| {
+        let ok = send(chunk) == chunk.len();
+        sleep(Duration::from_millis(5));
+        ok
+    })
+}
+
+/// Presses Backspace `n` times, to take back text that was just typed.
+/// Nothing is sent when `n` is more than a dictation can be, so a wrong
+/// count can never wipe a page.
+pub fn erase(n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if n > MAX_CARET_STEPS {
+        return false;
+    }
+    wait_modifiers_released(Duration::from_millis(1500));
+    let events: Vec<INPUT> = (0..n)
+        .flat_map(|_| [vk_event(VK_BACK, false), vk_event(VK_BACK, true)])
         .collect();
     events.chunks(BATCH * 2).all(|chunk| {
         let ok = send(chunk) == chunk.len();

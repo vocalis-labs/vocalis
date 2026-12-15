@@ -1,0 +1,100 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--card);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  overflow: hidden;
+}
+.fix {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.head h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.head .app {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.said {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--sunken);
+  border-radius: var(--r-control);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.why {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--raised);
+}
+.btn.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.btn[disabled] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+textarea {
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
+  resize: none;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+}
+textarea:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}

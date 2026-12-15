@@ -78,10 +78,14 @@ pub enum HotkeyEvent {
     Escape,
     /// Alt+Shift+Z: paste the last dictation again.
     PasteLast,
+    /// Alt+Shift+F: the Fix-last window.
+    FixLast,
 }
 
 /// Id of the Alt+Shift+Z hotkey registered with RegisterHotKey.
 const PASTE_LAST_ID: i32 = 0x5641;
+/// Id of the Alt+Shift+F hotkey.
+const FIX_LAST_ID: i32 = 0x5642;
 
 // ---------------------------------------------------------------------------
 // Key names <-> codes
@@ -863,7 +867,10 @@ impl Inner {
         } else {
             vk
         };
-        if down && vk != MASK_VK && vk != VK_NONE {
+        // Typing counts; holding Alt or Shift, or the Fix-last shortcut
+        // itself, does not (Fix-last asks whether anything was typed since).
+        let fix_chord = vk == b'F' as u16 && os_key_down(0x12) && os_key_down(0x10);
+        if down && vk != MASK_VK && vk != VK_NONE && !is_modifier(code) && !fix_chord {
             self.last_user_key_at.store(now_ms(), Ordering::Relaxed);
         }
         let now = self.mono();
@@ -1061,6 +1068,12 @@ fn hook_thread(
                 MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
                 b'Z' as u32,
             );
+            RegisterHotKey(
+                std::ptr::null_mut(),
+                FIX_LAST_ID,
+                MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                b'F' as u32,
+            );
         }
 
         loop {
@@ -1081,6 +1094,11 @@ fn hook_thread(
                 && msg.wParam == PASTE_LAST_ID as usize
             {
                 let _ = inner.tx.send(HotkeyEvent::PasteLast);
+            } else if msg.hwnd.is_null()
+                && msg.message == windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY
+                && msg.wParam == FIX_LAST_ID as usize
+            {
+                let _ = inner.tx.send(HotkeyEvent::FixLast);
             } else if msg.hwnd.is_null() && msg.message == WM_REHOOK {
                 if !hook.is_null() {
                     UnhookWindowsHookEx(hook);
@@ -1098,6 +1116,10 @@ fn hook_thread(
         windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
             std::ptr::null_mut(),
             PASTE_LAST_ID,
+        );
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
+            std::ptr::null_mut(),
+            FIX_LAST_ID,
         );
         inner.stop.store(true, Ordering::SeqCst);
         inner.hook_installed.store(false, Ordering::SeqCst);

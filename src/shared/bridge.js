@@ -57,6 +57,12 @@
       action: (name, id) => invoke('overlay_action', { name, id: id ?? null }),
       hitArea: (rects) => invoke('overlay_hit', { rects }),
     },
+    fixlast: {
+      state: () => invoke('fixlast_state'),
+      apply: (action, text) => invoke('fixlast_apply', { action, text: text || '' }),
+      close: () => invoke('fixlast_close'),
+      onOpen: on('fix:open'),
+    },
     setup: {
       state: () => invoke('setup_state'),
       setKey: (key) => invoke('set_key', { key }),
