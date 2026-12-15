@@ -8,7 +8,7 @@ use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
 use crate::live::LiveTranscriber;
 use crate::store::Store;
 use crate::types::*;
-use crate::{lang, memory, prompts, wav};
+use crate::{lang, memory, prompts, voice, wav};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -21,7 +21,9 @@ use tokio::sync::oneshot;
 
 pub const BYTES_PER_MS: usize = 32; // 16 kHz * 2 bytes
 const MIN_SPEECH_MS: usize = 300;
-const SILENCE_PEAK: f32 = 0.012;
+/// Below this peak a dictation with no live text counts as silence. Kept low
+/// so a voice from across the room is still written.
+const SILENCE_PEAK: f32 = 0.005;
 const MAX_BYTES: usize = 360 * 1000 * BYTES_PER_MS;
 /// Apps that garble simulated keystrokes (Windows 11 Notepad drops and repeats
 /// characters of any fast key input): text is pasted there instead.
@@ -108,21 +110,9 @@ const HEDGE_MS: u64 = if cfg!(test) { 400 } else { 5000 };
 /// 50 ms of 16 kHz mono 16-bit audio.
 pub const FRAME_BYTES: usize = 1600;
 
-/// Loudness (RMS) of each whole 50 ms frame.
+/// Loudness of each whole 50 ms frame, without the hum below 120 Hz.
 pub fn frame_rms(pcm: &[u8]) -> Vec<f64> {
-    pcm.as_chunks::<FRAME_BYTES>()
-        .0
-        .iter()
-        .map(|f| {
-            let sum: f64 = f
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&b| (i16::from_le_bytes(b) as f64).powi(2))
-                .sum();
-            (sum / (FRAME_BYTES / 2) as f64).sqrt()
-        })
-        .collect()
+    voice::levels(pcm)
 }
 
 /// A frame is speech when it is clearly above the recording's quiet floor
@@ -131,7 +121,7 @@ pub fn speech_threshold(frames: &[f64]) -> f64 {
     let mut sorted = frames.to_vec();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let floor = sorted.get(sorted.len() / 50).copied().unwrap_or(0.0);
-    (floor * 1.8).max(150.0)
+    (floor * 2.0).max(60.0)
 }
 
 /// A pause this long ends a sentence (frames).
@@ -393,6 +383,8 @@ struct Session {
     audio_done: AtomicBool,
     cancel: Cancel,
     live: Option<LiveTranscriber>,
+    /// Brings quiet speech up before it goes to the live service.
+    agc: Mutex<voice::Agc>,
     mic: Mutex<Option<Box<dyn Mic>>>,
     peak: Mutex<f32>,
     live_text: Mutex<String>,
@@ -416,6 +408,7 @@ struct Stream {
     scan: usize,
     /// Loudness of each 50 ms frame of the recording so far.
     frames: Vec<f64>,
+    levels: voice::Levels,
     /// Phrases on screen, in order.
     typed: Vec<String>,
     /// Phrases written but not typed: focus moved away or typing was blocked.
@@ -443,6 +436,7 @@ impl Session {
             audio_done: AtomicBool::new(false),
             cancel: Cancel::default(),
             live,
+            agc: Mutex::new(voice::Agc::new()),
             mic: Mutex::new(None),
             peak: Mutex::new(peak),
             live_text: Mutex::new(String::new()),
@@ -479,7 +473,7 @@ impl Session {
         c.extend_from_slice(&data);
         drop(c);
         if let Some(l) = &self.live {
-            l.push(&data);
+            l.push(&self.agc.lock().unwrap().process(&data));
         }
     }
     fn release(&self) {
@@ -542,8 +536,10 @@ fn sleep(ms: u64) -> tokio::time::Sleep {
     tokio::time::sleep(Duration::from_millis(ms))
 }
 
+/// Audio for the text model, with quiet or distant speech brought up.
 fn wav_part(pcm: &[u8]) -> Value {
-    json!({ "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(wav::pcm16_to_wav(pcm)) } })
+    let wav = wav::pcm16_to_wav(&voice::enhance(pcm));
+    json!({ "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(wav) } })
 }
 
 impl Controller {
@@ -1389,7 +1385,7 @@ impl Controller {
                     let have = st.frames.len() * FRAME_BYTES;
                     let full = chunks.len() / FRAME_BYTES * FRAME_BYTES;
                     if full > have {
-                        let more = frame_rms(&chunks[have..full]);
+                        let more = st.levels.push(&chunks[have..full]);
                         st.frames.extend(more);
                     }
                     let threshold = speech_threshold(&st.frames);

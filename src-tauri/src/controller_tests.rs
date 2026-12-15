@@ -949,8 +949,9 @@ fn a_pause_after_speech_ends_a_sentence() {
     let frames = frame_rms(&two_sentences());
     let th = speech_threshold(&frames);
     let end = phrase_end(&frames, 0, th).expect("the pause ends the first sentence");
-    // Speech stops at 2.0 s (frame 40); 200 ms of tail are kept.
-    assert_eq!(end, 44);
+    // Speech stops at 2.0 s (frame 40); the hum filter rings on for one
+    // frame, and 200 ms of tail are kept.
+    assert_eq!(end, 45);
     assert_eq!(
         phrase_end(&frames, end, th),
         None,
@@ -959,7 +960,7 @@ fn a_pause_after_speech_ends_a_sentence() {
     // A click before a pause is not a sentence.
     let frames = frame_rms(&pcm_pattern(&[(0.5, 0.6), (2.0, 3.0)], 4.0));
     let th = speech_threshold(&frames);
-    assert_eq!(phrase_end(&frames, 0, th), Some(64));
+    assert_eq!(phrase_end(&frames, 0, th), Some(65));
     // Speech with no pause is cut after 20 s at its quietest moment.
     let mut long = pcm_pattern(&[(0.0, 30.0)], 31.0);
     let quiet = 15 * 16000 * 2; // a softer stretch at 15 s
