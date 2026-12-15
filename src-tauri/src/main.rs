@@ -1123,21 +1123,24 @@ impl Native for RealNative {
         input::tap(0x5A, &[0x11]);
     }
     fn type_live(&self, text: &str, paste: bool) -> bool {
-        if paste {
-            return input::insert_text(text, true, "paste") != "failed";
+        let go = || {
+            if paste {
+                return input::insert_text(text, true, "paste") != "failed";
+            }
+            input::wait_modifiers_released(std::time::Duration::from_millis(1500));
+            input::type_text(text).ok
+        };
+        // Hold-to-talk: the shortcut is still down while a sentence goes in.
+        match &self.hotkeys {
+            Some(h) if h.holding_keys() => input::with_held_keys_lifted(go, |vk| h.is_held(vk)),
+            _ => go(),
         }
-        input::wait_modifiers_released(std::time::Duration::from_millis(1500));
-        input::type_text(text).ok
     }
     fn mute_speakers(&self) -> bool {
         speaker::mute()
     }
     fn unmute_speakers(&self) {
         speaker::unmute()
-    }
-    fn erase(&self, chars: usize) -> bool {
-        input::wait_modifiers_released(std::time::Duration::from_millis(1500));
-        input::backspace(chars)
     }
     fn holding_keys(&self) -> bool {
         self.hotkeys.as_ref().is_some_and(|h| h.holding_keys())

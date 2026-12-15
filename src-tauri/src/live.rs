@@ -57,43 +57,6 @@ impl Segments {
             .trim()
             .to_string()
     }
-    /// The phrases that are finished, from the start: how many segments that
-    /// covers and their texts (one per segment, possibly empty). Stops at the
-    /// first phrase still being heard.
-    pub fn settled(&self) -> (usize, Vec<String>) {
-        let n = self.0.iter().take_while(|s| s.is_final).count();
-        (
-            n,
-            self.0[..n]
-                .iter()
-                .map(|s| s.text.trim().to_string())
-                .collect(),
-        )
-    }
-    /// For traces: one letter per segment, F final, C closed, O open.
-    pub fn shape(&self) -> String {
-        self.0
-            .iter()
-            .map(|s| {
-                if s.is_final {
-                    'F'
-                } else if s.closed {
-                    'C'
-                } else {
-                    'O'
-                }
-            })
-            .collect()
-    }
-    /// Everything heard from segment `n` on.
-    pub fn text_from(&self, n: usize) -> String {
-        self.0
-            .iter()
-            .skip(n)
-            .fold(String::new(), |acc, s| join(&acc, s.text.trim()))
-            .trim()
-            .to_string()
-    }
     pub fn has_open_segment(&self) -> bool {
         self.0.iter().any(|s| !s.is_final && !s.text.is_empty())
     }
@@ -271,19 +234,6 @@ impl LiveTranscriber {
         let _ = self.tx.send(Cmd::Audio(
             base64::engine::general_purpose::STANDARD.encode(pcm),
         ));
-    }
-
-    /// Finished phrases so far (see `Segments::settled`).
-    pub fn settled(&self) -> (usize, Vec<String>) {
-        self.inner.lock().unwrap().segments.settled()
-    }
-
-    pub fn text_from(&self, n: usize) -> String {
-        self.inner.lock().unwrap().segments.text_from(n)
-    }
-
-    pub fn shape(&self) -> String {
-        self.inner.lock().unwrap().segments.shape()
     }
 
     pub fn text(&self) -> String {
@@ -545,20 +495,6 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn settled_phrases_stop_at_the_one_still_being_heard() {
-        let mut g = Segments::default();
-        g.on_interim("my name");
-        g.on_final("My name is Maria.");
-        g.activity_start();
-        g.on_interim("I live");
-        assert_eq!(g.settled(), (1, vec!["My name is Maria.".to_string()]));
-        assert_eq!(g.text_from(1), "I live");
-        g.on_final("I live in Dhaka.");
-        assert_eq!(g.settled().0, 2);
-        assert_eq!(g.text_from(2), "");
-    }
 
     #[test]
     fn pause_keeps_earlier_words() {

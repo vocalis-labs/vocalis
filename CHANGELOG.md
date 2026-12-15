@@ -8,6 +8,19 @@ release.
 
 ## [Unreleased]
 
+### Changed
+- Dictations are typed sentence by sentence while you speak, both when
+  holding the shortcut and in hands-free mode. Vocalis finds the pauses in
+  its own recording and writes each sentence from its audio, so a live
+  transcript that stalls no longer holds the typing up.
+- A dictation that did not go through shows its message and a Retry
+  button in the recording pill, in place of a separate card.
+
+### Fixed
+- A sentence Gemini is slow to answer is asked for again after 5 seconds.
+- Holding Win no longer stops typing when PowerToys Shortcut Guide or
+  another Windows overlay comes to the front.
+
 ## [1.5.2] - 2026-12-15
 
 ### Fixed
