@@ -44,6 +44,42 @@ function note(text) {
   noteTimer = setTimeout(() => (n.dataset.show = 'false'), 2200);
 }
 
+// In-app question, centred over the window with the page dimmed behind it.
+// Resolves true for the main button; false for Cancel, Esc or a click
+// outside. With cancel: null it only informs.
+function ask({ title, text, ok = 'OK', cancel = 'Cancel', danger = false }) {
+  return new Promise((resolve) => {
+    const okBtn = h('button', { class: `btn ${danger ? 'danger-solid' : 'primary'}`, type: 'button', text: ok });
+    const cancelBtn = cancel ? h('button', { class: 'btn', type: 'button', text: cancel }) : null;
+    const d = h(
+      'dialog',
+      { class: 'ask', 'aria-labelledby': 'ask-title', 'aria-describedby': text ? 'ask-text' : null },
+      h(
+        'div',
+        { class: 'ask-body' },
+        h('h2', { class: 'ask-title', id: 'ask-title', text: title }),
+        text ? h('p', { class: 'ask-text', id: 'ask-text', text }) : null,
+        h('div', { class: 'ask-actions' }, cancelBtn, okBtn)
+      )
+    );
+    let answer = false;
+    okBtn.addEventListener('click', () => {
+      answer = true;
+      d.close();
+    });
+    cancelBtn?.addEventListener('click', () => d.close());
+    d.addEventListener('click', (e) => e.target === d && d.close());
+    d.addEventListener('close', () => {
+      d.remove();
+      resolve(answer);
+    });
+    document.body.append(d);
+    d.showModal();
+    // A destructive question starts on Cancel, so Enter never deletes.
+    (danger && cancelBtn ? cancelBtn : okBtn).focus();
+  });
+}
+
 async function save(partial) {
   S.settings = await api.saveSettings(partial);
   renderChrome();
@@ -479,6 +515,13 @@ function entryRow(e) {
       html: window.icon('trash-2', 16),
       onclick: async (ev) => {
         const btn = ev.currentTarget;
+        const sure = await ask({
+          title: 'Delete this dictation?',
+          text: `${e.hasAudio ? 'It and its recording are' : 'It is'} deleted from this PC. This can’t be undone.`,
+          ok: 'Delete',
+          danger: true,
+        });
+        if (!sure) return;
         btn.disabled = true;
         if (player.id === e.id) stopPlayback();
         await api.deleteHistory(e.id);
@@ -655,7 +698,13 @@ function history() {
     type: 'button',
     text: 'Clear history',
     onclick: async () => {
-      if (!confirm('Delete all history and saved recordings?')) return;
+      const sure = await ask({
+        title: 'Clear all history?',
+        text: 'Every dictation and saved recording on this PC is deleted. This can’t be undone.',
+        ok: 'Clear history',
+        danger: true,
+      });
+      if (!sure) return;
       await api.clearHistory();
       refreshState(true);
     },
@@ -664,13 +713,18 @@ function history() {
     class: 'btn',
     type: 'button',
     text: 'Export',
-    title: 'Save every dictation as a Markdown file in Documents (not encrypted)',
+    title: 'Save every dictation as a file in a folder you choose (not encrypted)',
     onclick: async () => {
+      let path;
       try {
-        await api.exportHistory();
+        path = await api.exportHistory();
       } catch (e) {
-        alert(String(e));
+        await ask({ title: 'History wasn’t exported', text: String(e), cancel: null });
+        return;
       }
+      if (!path) return; // cancelled
+      const show = await ask({ title: 'History exported', text: path, ok: 'Show in folder', cancel: 'Close' });
+      if (show) api.showExport();
     },
   });
   load();
@@ -1070,7 +1124,7 @@ function settings() {
             'aria-label': `Remove key ${k.hint}`,
             html: window.icon('x', 16),
             onclick: async () => {
-              if (keys.length === 1 && !confirm('Remove your only key? Dictation stops until you add one.')) return;
+              if (keys.length === 1 && !(await ask({ title: 'Remove your only key?', text: 'Dictation stops until you add one.', ok: 'Remove', danger: true }))) return;
               const r = await api.removeKey(i);
               Object.assign(S, { hasKey: r.hasKey, keyHint: r.keyHint, keys: r.keys });
               renderChrome();
