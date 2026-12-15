@@ -39,6 +39,76 @@ pub fn may_hold_english_in_native_script(text: &str, expected: &[String]) -> boo
                 .any(|l| l.to_ascii_lowercase().starts_with("en")))
 }
 
+/// Speech this long that the live recognizer never marked as heard means
+/// its transcript is missing words.
+const UNHEARD_SPEECH_MS: u64 = 2500;
+
+/// How much speech in the recording (ms) falls outside every stretch the
+/// live recognizer marked as speech. The live service can stop listening for
+/// a while during a long dictation; the recording still has those words, so
+/// the dictation must then go by the recording.
+///
+/// pcm: 16 kHz mono 16-bit little-endian, cut into 50 ms frames. A frame is
+/// speech when it is clearly above the recording's quiet floor (its 2nd
+/// percentile). Speech frames up to 400 ms apart form one stretch; stretches
+/// shorter than 300 ms (clicks, taps) are ignored; the rest are added up.
+pub fn unheard_speech_ms(pcm: &[u8], activity: &[(f64, Option<f64>)]) -> u64 {
+    const FRAME: usize = 800; // 50 ms of samples
+    // Without activity marks from the service there is nothing to compare.
+    if activity.is_empty() {
+        return 0;
+    }
+    let samples: Vec<i16> = pcm
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b))
+        .collect();
+    let rms: Vec<f64> = samples
+        .chunks(FRAME)
+        .map(|f| {
+            (f.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / f.len().max(1) as f64).sqrt()
+        })
+        .collect();
+    let mut sorted = rms.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let floor = sorted.get(sorted.len() / 50).copied().unwrap_or(0.0);
+    let threshold = (floor * 1.8).max(150.0);
+    let heard = |t: f64| {
+        activity
+            .iter()
+            .any(|&(a, b)| t >= a - 0.3 && b.is_none_or(|b| t <= b + 0.3))
+    };
+    let unheard: Vec<bool> = rms
+        .iter()
+        .enumerate()
+        .map(|(i, &r)| r >= threshold && !heard(i as f64 * 0.05))
+        .collect();
+    let mut total = 0u64;
+    let mut i = 0;
+    while i < unheard.len() {
+        if !unheard[i] {
+            i += 1;
+            continue;
+        }
+        // One stretch: from here until a gap of more than 8 frames.
+        let (start, mut last) = (i, i);
+        let mut j = i + 1;
+        while j < unheard.len() && j - last <= 8 {
+            if unheard[j] {
+                last = j;
+            }
+            j += 1;
+        }
+        let frames = (last - start + 1) as u64;
+        if frames >= 6 {
+            total += frames * 50;
+        }
+        i = last + 1;
+    }
+    total
+}
+
 fn native_letters(t: &str) -> usize {
     lang::script_counts(t)
         .iter()
@@ -903,7 +973,14 @@ impl Controller {
             return Ok(());
         }
         let live_text = match (&s.live, force_audio) {
-            (Some(l), false) => l.finish(Duration::from_millis(2500)).await,
+            (Some(l), false) => {
+                // Already missing speech: the recording will decide, so there
+                // is no point waiting for the rest of the live text.
+                let missed = l.error().is_some()
+                    || unheard_speech_ms(pcm, &l.activity()) >= UNHEARD_SPEECH_MS;
+                let wait = if missed { 0 } else { 2500 };
+                l.finish(Duration::from_millis(wait)).await
+            }
             _ => String::new(),
         };
         *s.live_text.lock().unwrap() = live_text.clone();
@@ -1671,7 +1748,12 @@ impl Controller {
         };
 
         let needs_ai = settings.cleanup || settings.output_language != "as-spoken";
-        let live_broken = s.live.as_ref().is_some_and(|l| l.error().is_some());
+        // A live stream that failed, or one that stopped listening for a
+        // while (the recording has speech it never heard), is incomplete:
+        // the recording decides.
+        let live_broken = s.live.as_ref().is_some_and(|l| {
+            l.error().is_some() || unheard_speech_ms(pcm, &l.activity()) >= UNHEARD_SPEECH_MS
+        });
 
         if !force_audio
             && !live_text.is_empty()
@@ -1728,7 +1810,7 @@ impl Controller {
             };
         }
         // Audio path: engine "audio", a retry, an empty transcript, or a live
-        // stream that broke part way.
+        // stream that broke or missed part of the speech.
         match listen(if live_broken { live_text } else { "" }, 45000).await {
             Ok(d) => Ok(out(d, "audio")),
             Err(e) => {

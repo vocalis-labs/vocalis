@@ -1180,6 +1180,98 @@ async fn the_english_step_is_skipped_without_english_or_native_script() {
     assert_eq!(r.calls().len(), 1);
 }
 
+/// 16 kHz PCM: `secs` of a loud tone where `loud` says so, else silence,
+/// in 50 ms steps.
+fn pcm_pattern(spans: &[(f64, f64)], total: f64) -> Vec<u8> {
+    let n = (total * 16000.0) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let t = i as f64 / 16000.0;
+        let loud = spans.iter().any(|&(a, b)| t >= a && t < b);
+        let v: i16 = if loud {
+            ((t * 440.0 * std::f64::consts::TAU).sin() * 8000.0) as i16
+        } else {
+            0
+        };
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn speech_the_live_service_never_heard_is_found() {
+    // Speech from 1 s to 30 s, the service heard only 1-11 s and 28-30 s.
+    let pcm = pcm_pattern(&[(1.0, 30.0)], 31.0);
+    let ms = unheard_speech_ms(&pcm, &[(1.0, Some(11.0)), (28.0, Some(30.0))]);
+    assert!((16000..=17500).contains(&ms), "{ms}");
+    // All heard: nothing missing.
+    assert_eq!(unheard_speech_ms(&pcm, &[(0.9, Some(30.2))]), 0);
+    // Still listening at the end counts as heard.
+    assert_eq!(unheard_speech_ms(&pcm, &[(0.9, None)]), 0);
+    // No activity marks at all: cannot tell, so nothing is flagged.
+    assert_eq!(unheard_speech_ms(&pcm, &[]), 0);
+    // Short clicks outside the heard stretches do not count.
+    let pcm = pcm_pattern(&[(1.0, 5.0), (8.0, 8.1), (9.0, 9.15)], 12.0);
+    assert_eq!(unheard_speech_ms(&pcm, &[(1.0, Some(5.0))]), 0);
+    // Several missed stretches add up.
+    let pcm = pcm_pattern(&[(1.0, 3.0), (6.0, 8.0), (11.0, 13.0)], 14.0);
+    let ms = unheard_speech_ms(&pcm, &[(1.0, Some(3.0))]);
+    assert!((3600..=4400).contains(&ms), "{ms}");
+    // Silence outside the heard stretches is fine.
+    let pcm = pcm_pattern(&[(1.0, 5.0), (12.0, 15.0)], 20.0);
+    assert_eq!(
+        unheard_speech_ms(&pcm, &[(1.0, Some(5.0)), (12.0, Some(15.0))]),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_transcript_that_missed_speech_goes_by_the_recording() {
+    // The live service heard 1-5 s and 17-20 s of a 19 s stretch of speech:
+    // its transcript lacks the middle, so the recording is sent instead.
+    let r = rig(json!({ "languages": ["en-US"] }));
+    r.live("Good morning team. Thanks and see you at three.");
+    *r.n.pcm_at_start.lock().unwrap() = pcm_pattern(&[(1.0, 20.0)], 21.0);
+    *r.n.peak.lock().unwrap() = 0.3;
+    r.c.start("dictate", false);
+    let live = r.live_handle();
+    for (kind, at) in [
+        ("ACTIVITY_START", "1.0s"),
+        ("ACTIVITY_END", "5.0s"),
+        ("ACTIVITY_START", "17.0s"),
+        ("ACTIVITY_END", "20.0s"),
+    ] {
+        live.feed(&json!({ "voiceActivity": { "type": kind, "audioOffset": at } }).to_string());
+    }
+    r.queue(text(
+        "Good morning team. Here is the whole middle part. Thanks and see you at three.",
+    ));
+    r.c.stop().await;
+    assert_eq!(
+        r.inserted(),
+        vec!["Good morning team. Here is the whole middle part. Thanks and see you at three. "]
+    );
+    let calls = r.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].1.iter().any(is_audio), "the recording was sent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_transcript_that_heard_everything_needs_no_recording() {
+    let r = rig(json!({ "languages": ["en-US"] }));
+    r.live("good morning team");
+    *r.n.pcm_at_start.lock().unwrap() = pcm_pattern(&[(1.0, 4.0)], 5.0);
+    *r.n.peak.lock().unwrap() = 0.3;
+    r.c.start("dictate", false);
+    let live = r.live_handle();
+    live.feed(r#"{"voiceActivity":{"type":"ACTIVITY_START","audioOffset":"1.0s"}}"#);
+    live.feed(r#"{"voiceActivity":{"type":"ACTIVITY_END","audioOffset":"4.1s"}}"#);
+    r.queue(text("Good morning team."));
+    r.c.stop().await;
+    assert_eq!(r.inserted(), vec!["Good morning team. "]);
+    assert!(!r.calls()[0].1.iter().any(is_audio));
+}
+
 #[test]
 fn english_spelled_in_bengali_letters_is_recognised() {
     assert!(english_spelled_in_native_script(
