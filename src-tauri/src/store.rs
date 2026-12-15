@@ -331,7 +331,11 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     if let Some(arr) = i.get("micPriority").and_then(Value::as_array) {
         let mut out: Vec<String> = Vec::new();
         for n in arr.iter().filter_map(|n| js_str(Some(n), 300)) {
-            if out.len() < 8 && !n.is_empty() && n != "default" && !out.iter().any(|o| o == n) {
+            if out.len() < 8
+                && !js_trim(n).is_empty()
+                && n != "default"
+                && !out.iter().any(|o| o == n)
+            {
                 out.push(n.to_string());
             }
         }
@@ -1609,6 +1613,24 @@ mod tests {
             &d,
         );
         assert_eq!((s.silence_stop_seconds, s.toggle_mode), (0, false));
+    }
+
+    #[test]
+    fn the_microphone_order_is_cleaned() {
+        let d = defaults();
+        let long = "x".repeat(400);
+        let s = sanitize(
+            &json!({ "micPriority": ["A", "A", "default", "B", " ", "\t\n", "", long, "C", 5] }),
+            &d,
+        );
+        assert_eq!(s.mic_priority, ["A", "B", "C"]);
+        // At most 8 are kept.
+        let nine: Vec<String> = (0..9).map(|i| format!("Mic {i}")).collect();
+        let s = sanitize(&json!({ "micPriority": nine }), &d);
+        assert_eq!(s.mic_priority.len(), 8);
+        // Not a list: left as it was.
+        let s = sanitize(&json!({ "micPriority": "A" }), &d);
+        assert!(s.mic_priority.is_empty());
     }
 
     #[test]
