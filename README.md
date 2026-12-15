@@ -141,6 +141,9 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
   the data to improve its products; use a paid key if that matters to you.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
+- A backup file (Settings > Privacy) is encrypted with a password you choose. It never
+  holds your API key or recordings, and holds your history only if you tick it. Nothing
+  is uploaded: you save the file where you want it.
 - Vocalis has no telemetry, no analytics and no server of its own. Update checks only
   download the release list from GitHub.
 

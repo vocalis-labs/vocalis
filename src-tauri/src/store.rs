@@ -448,7 +448,7 @@ fn new_id() -> String {
 
 /// Fills `buf` from the operating system's secure random source. Keys and
 /// nonces must never come from anything weaker, so a failure is fatal.
-fn os_random(buf: &mut [u8]) {
+pub(crate) fn os_random(buf: &mut [u8]) {
     rand::rngs::SysRng
         .try_fill_bytes(buf)
         .expect("the operating system's random number generator failed");
@@ -1155,6 +1155,54 @@ impl Store {
         }
         self.save_history();
         Some(item)
+    }
+
+    /// Dictations from a backup that are not here yet: valid id, not seen
+    /// before, text only (no recording, no unknown fields).
+    fn importable(&self, items: &[Value]) -> Vec<HistoryEntry> {
+        let mut seen: HashSet<String> = self.history.iter().map(|h| h.id.clone()).collect();
+        items
+            .iter()
+            .take(MAX_HISTORY)
+            .filter_map(|v| entry_from_value(v.clone()))
+            .filter(|e| {
+                valid_id(&e.id)
+                    && e.text.len() <= 200_000
+                    && e.raw.len() <= 200_000
+                    && seen.insert(e.id.clone())
+            })
+            .map(|mut e| {
+                e.has_audio = false;
+                e.extra = Map::new();
+                e
+            })
+            .collect()
+    }
+
+    /// How many dictations of a backup `import_history` would add.
+    pub fn count_importable(&self, items: &[Value]) -> usize {
+        self.importable(items).len()
+    }
+
+    /// Adds the dictations of a backup that are not here yet, in date order.
+    /// Returns how many were added.
+    pub fn import_history(&mut self, items: &[Value]) -> usize {
+        let new = self.importable(items);
+        let added = new.len();
+        if added == 0 {
+            return 0;
+        }
+        self.history.extend(new);
+        self.history.sort_by_key(|h| std::cmp::Reverse(h.ts));
+        while self.history.len() > MAX_HISTORY {
+            if let Some(old) = self.history.pop()
+                && old.has_audio
+            {
+                self.delete_audio(&old.id);
+            }
+        }
+        self.save_history();
+        added
     }
 
     pub fn get_history(&self, id: &str) -> Option<&HistoryEntry> {
