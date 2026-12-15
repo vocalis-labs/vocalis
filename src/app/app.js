@@ -1748,6 +1748,7 @@ function settings() {
     )
   );
   out.push(diagnosticsSection());
+  out.push(labSection());
   const other = providerName();
   out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key${other ? `, and text to ${other} with yours` : ''}. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
   return out;
@@ -1761,6 +1762,123 @@ const DIAG_ROWS = [
   ['hook', 'Shortcut hook', 'Windows delivers your shortcut keys to Vocalis. If it stops, Vocalis installs it again by itself.'],
 ];
 const DIAG_STATE = { ok: 'Working', bad: 'Problem', unknown: 'Not tested' };
+
+// ---------- quality lab ----------
+let labProgressSink = null;
+
+const LAB_ENGINES = {
+  hybrid: ['Live words, tidied up', 'The default.'],
+  audio: ['Listen to the recording', 'Slower, can catch what the live words missed.'],
+  'live-raw': ['Live words only', 'No tidy-up at all.'],
+};
+
+function labSection() {
+  const body = h('div', { class: 'lab' });
+  const out = h('div', { class: 'lab-out', role: 'status' });
+  const head = h('div', { class: 'section-head' }, h('h2', { text: 'Quality Lab' }));
+  let plan = null;
+  let running = false;
+
+  const paintResults = (r) => {
+    if (!r.ok) return out.replaceChildren(h('p', { class: 'hint', text: r.error }));
+    const rows = r.results.filter((x) => x.n > 0);
+    const best = rows.reduce((m, x) => (m === null || x.wer < m ? x.wer : m), null);
+    const pct = (v) => `${(v * 100).toFixed(1)}%`;
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    const notes = [];
+    if (r.failure) notes.push(`Stopped early: ${r.failure}`);
+    else if (r.stopped) notes.push('Stopped before the end, so these numbers use fewer dictations.');
+    if (!rows.length) notes.push('Nothing could be measured.');
+    out.replaceChildren(
+      ...(rows.length
+        ? [
+            h(
+              'table',
+              { class: 'lab-table' },
+              h('thead', {}, h('tr', {}, ...['Engine', 'Words wrong', 'Typical time', 'Requests', 'Dictations'].map((t) => h('th', { text: t })))),
+              h(
+                'tbody',
+                {},
+                ...r.results.map((x) =>
+                  h(
+                    'tr',
+                    { class: x.n > 0 && x.wer === best ? 'best' : '' },
+                    h('td', {}, h('strong', { text: LAB_ENGINES[x.engine][0] }), h('div', { class: 'hint', text: LAB_ENGINES[x.engine][1] })),
+                    h('td', { text: x.n ? pct(x.wer) : '-' }),
+                    h('td', { text: x.n ? secs(x.medianMs) : '-' }),
+                    h('td', { text: String(x.calls) }),
+                    h('td', { text: String(x.n) })
+                  )
+                )
+              )
+            ),
+            h('p', { class: 'hint', text: '"Words wrong" is how far each engine is from the text you corrected yourself, so lower is better. Case and punctuation are not counted. Switch engine in Settings > Dictation if another one suits your voice better.' }),
+          ]
+        : []),
+      ...notes.map((t) => h('p', { class: 'hint', text: t }))
+    );
+  };
+
+  const paint = () => {
+    if (!plan || !plan.ok) return body.replaceChildren(h('p', { class: 'hint', text: 'Not available right now.' }));
+    if (!plan.enough) {
+      const why = plan.keepAudio !== 'all' ? ' Recordings are only kept for corrected dictations when "Keep recordings" is set to All.' : '';
+      return body.replaceChildren(
+        h('p', { class: 'hint', text: `Compares the ways Vocalis can write your words, using dictations you corrected in History. You have ${plan.entries} with a recording; the test needs ${plan.min}.${why}` })
+      );
+    }
+    const agree = h('input', { type: 'checkbox' });
+    const go = h('button', { class: 'btn primary', type: 'button', text: 'Test on my history', disabled: true });
+    const stop = h('button', { class: 'btn', type: 'button', text: 'Stop', hidden: true });
+    const prog = h('span', { class: 'hint' });
+    agree.onchange = () => (go.disabled = !agree.checked || running);
+    const usd = plan.usd < 0.01 ? 'under 1 cent' : `about $${plan.usd.toFixed(2)}`;
+    go.onclick = async () => {
+      running = true;
+      go.disabled = true;
+      agree.disabled = true;
+      stop.hidden = false;
+      out.replaceChildren();
+      prog.textContent = 'Starting...';
+      labProgressSink = (p) => (prog.textContent = `${p.done} of ${p.total} dictations done`);
+      let r;
+      try {
+        r = await api.labRun(agree.checked);
+      } catch {
+        r = { ok: false, error: 'The test could not run.' };
+      }
+      labProgressSink = null;
+      running = false;
+      stop.hidden = true;
+      stop.disabled = false;
+      agree.disabled = false;
+      go.disabled = !agree.checked;
+      prog.textContent = '';
+      paintResults(r);
+    };
+    stop.onclick = () => {
+      stop.disabled = true;
+      prog.textContent = 'Stopping after the current request...';
+      api.labStop();
+    };
+    body.replaceChildren(
+      h('p', { class: 'hint', text: `Runs ${plural(plan.entries, 'dictation', 'dictations')} you corrected in History (up to 20, newest first) through each way of writing your words, and shows which one gets closest to your corrections.` }),
+      h('label', { class: 'check' }, agree, `Send ${plural(plan.entries, 'recording', 'recordings')} to Gemini again: about ${plural(plan.calls, 'request', 'requests')}, ${usd} on a paid plan (nothing on a free key).`),
+      h('div', { class: 'btn-line' }, go, stop, prog),
+      out,
+      h('p', { class: 'hint gap-top', text: 'The recordings go to your AI provider for this test, like when you dictate. The results stay on this screen: your words are not shown, logged or saved.' })
+    );
+  };
+  paint();
+  api.labPlan().then(
+    (p) => {
+      plan = p;
+      paint();
+    },
+    () => paint()
+  );
+  return h('section', { class: 'section' }, head, body);
+}
 
 function diagnosticsSection() {
   const body = h('div', { class: 'card rows' });
@@ -2167,6 +2285,8 @@ api.onEvent(async (ev) => {
     renderChrome();
   } else if (ev.type === 'miclevel') {
     micLevelSink?.(ev.data);
+  } else if (ev.type === 'labprogress') {
+    labProgressSink?.(ev.data);
   } else if (ev.type === 'navigate') {
     go(ev.data);
   } else if (ev.type === 'update') {

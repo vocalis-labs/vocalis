@@ -117,6 +117,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 - Works in browsers, Office, chat apps, terminals and code editors; pastes where an app mishandles typed keys.
 - Optional: mute music and videos while you dictate.
 - If Windows drops the keyboard hook (after sleep, say), Vocalis installs it again by itself. Settings > Diagnostics checks your key, models, microphone and shortcut.
+- Settings > Quality Lab compares the ways Vocalis can write your words, using dictations you corrected in History (with recordings kept). It asks first, because the recordings are sent to Gemini again, and it shows only numbers, never your words.
 
 **Private**
 - Encrypted history with search, edit, retry and export to Markdown; automatic deletion

@@ -2082,3 +2082,154 @@ fn a_microphone_that_sends_nothing_for_a_while_is_noticed() {
         "tests never time out"
     );
 }
+
+// ---------- Quality Lab ----------
+
+impl Rig {
+    /// A dictation the person corrected: `raw` is what the live stream
+    /// heard, `said` their corrected text. `audio` keeps the recording.
+    fn corrected(&self, raw: &str, said: &str, audio: bool, edited: bool) {
+        let mut st = self.store.lock().unwrap();
+        let e = st
+            .add_history(
+                HistoryEntry {
+                    status: "ok".into(),
+                    mode: "dictate".into(),
+                    raw: raw.into(),
+                    text: said.into(),
+                    duration_ms: 4000,
+                    ..Default::default()
+                },
+                audio.then(|| vec![1u8; 32_000]).as_deref(),
+            )
+            .expect("kept");
+        if edited {
+            st.update_history(&e.id, |h| h.edited = Some(true));
+        }
+    }
+}
+
+fn engine<'a>(out: &'a Value, name: &str) -> &'a Value {
+    out["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["engine"] == name)
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_needs_consent_and_enough_corrected_dictations() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    for _ in 0..2 {
+        r.corrected("hello wrld", "hello world", true, true);
+    }
+    let out = r.c.lab_run(false, |_, _| {}).await;
+    assert_eq!(out["ok"], false);
+    assert!(r.calls().is_empty(), "nothing is sent without consent");
+    let plan = r.c.lab_plan();
+    assert_eq!(plan["entries"], 2);
+    assert_eq!(plan["enough"], false);
+    let out = r.c.lab_run(true, |_, _| {}).await;
+    assert_eq!(out["ok"], false, "two is too few");
+    assert!(r.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_only_uses_corrected_dictations_that_still_have_a_recording() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    r.corrected("a", "a b", true, true);
+    r.corrected("a", "a b", true, false); // never corrected
+    r.corrected("a", "a b", false, true); // recording gone
+    r.corrected("a", "  ", true, true); // nothing to compare with
+    let plan = r.c.lab_plan();
+    assert_eq!(plan["entries"], 1);
+    assert!(plan["calls"].as_u64().unwrap() >= 1);
+    assert!(plan["usd"].as_f64().unwrap() >= 0.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_scores_each_engine_against_the_corrected_text() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    for _ in 0..3 {
+        r.corrected(
+            "send the report tomorow",
+            "Send the report tomorrow.",
+            true,
+            true,
+        );
+        // hybrid first, then audio, in the order the lab asks.
+        r.queue(text("Send the report tomorrow."));
+        r.queue(text("Send a report tomorrow."));
+    }
+    let seen = Arc::new(Mutex::new(vec![]));
+    let s2 = seen.clone();
+    let out =
+        r.c.lab_run(true, move |d, t| s2.lock().unwrap().push((d, t)))
+            .await;
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["entries"], 3);
+    assert_eq!(*seen.lock().unwrap(), vec![(1, 3), (2, 3), (3, 3)]);
+
+    let hybrid = engine(&out, "hybrid");
+    assert_eq!(hybrid["n"], 3);
+    assert_eq!(hybrid["wer"], 0.0);
+    assert_eq!(hybrid["calls"], 3);
+    let audio = engine(&out, "audio");
+    assert_eq!(audio["calls"], 3);
+    assert!(
+        (audio["wer"].as_f64().unwrap() - 0.25).abs() < 1e-9,
+        "one of four words"
+    );
+    let live = engine(&out, "live-raw");
+    assert_eq!(live["calls"], 0, "the live words need no request");
+    assert!(
+        (live["wer"].as_f64().unwrap() - 0.25).abs() < 1e-9,
+        "tomorow"
+    );
+
+    // Only the recordings travelled; the settings were not touched.
+    assert_eq!(
+        r.calls()
+            .iter()
+            .filter(|c| c.1.iter().any(is_audio))
+            .count(),
+        3
+    );
+    assert_eq!(r.store.lock().unwrap().settings().engine, "hybrid");
+    // The dictations themselves are unchanged and nothing new was added.
+    assert_eq!(r.history().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_stops_at_the_first_quota_or_key_error() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    for _ in 0..4 {
+        r.corrected("hello wrld", "hello world", true, true);
+    }
+    r.queue(err("Quota used up", Kind::Quota));
+    let out = r.c.lab_run(true, |_, _| {}).await;
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["failure"], "Quota used up");
+    assert_eq!(r.calls().len(), 1, "no request after the quota error");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_can_be_stopped() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    for _ in 0..4 {
+        r.corrected("hello wrld", "hello world", true, true);
+        r.queue(text("hello world"));
+        r.queue(text("hello world"));
+    }
+    let c = r.c.clone();
+    let out =
+        r.c.lab_run(true, move |done, _| {
+            if done == 1 {
+                c.lab_stop();
+            }
+        })
+        .await;
+    assert_eq!(out["stopped"], true);
+    assert_eq!(engine(&out, "hybrid")["n"], 1);
+}

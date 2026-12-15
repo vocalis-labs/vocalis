@@ -692,6 +692,12 @@ p {
 .backup-panel[hidden] { display: none; }
 .backup-panel .check { display: flex; gap: 8px; align-items: center; }
 .backup-step { display: grid; gap: 10px; }
+.lab { display: grid; gap: 10px; }
+.lab-out { display: grid; gap: 10px; }
+.lab-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lab-table th, .lab-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lab-table th { font-weight: 600; color: var(--text-2); }
+.lab-table tr.best td:nth-child(2) { color: var(--ok); font-weight: 600; }
 .btn-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .mic-box { display: grid; gap: 8px; min-width: 0; }
 .mic-order { display: grid; gap: 6px; }

@@ -8,8 +8,6 @@ release.
 
 ## [Unreleased]
 
-## [1.7.0] - 2026-12-15
-
 ### Added
 - Fix last (Alt+Shift+F): a small window next to the cursor with what you
   just dictated. Undo removes it, "As heard" puts back the words before
@@ -24,6 +22,24 @@ release.
   charging. "Test microphone" shows the level for a few seconds and says if
   it is too quiet or too loud. A Bluetooth headset microphone gets a short
   warning, because it sounds muffled.
+- Quality Lab (Settings): "Test on my history" takes up to 20 dictations
+  you corrected in History and runs their recordings through each way of
+  writing your words (live words tidied up, listening to the recording,
+  live words only). It shows how far each one is from your own corrections,
+  how long it takes and how many requests it needs. It asks first, shows the
+  rough cost, can be stopped, and keeps no results: they stay on the screen.
+- Hands-free can stop by itself when you go quiet: Settings > Dictation >
+  "Stop hands-free when I go quiet" (off by default; 3, 5, 10 or 20 seconds).
+- "Press once to start, again to stop" in Settings > Shortcuts, for people
+  who prefer not to hold keys down.
+
+### Fixed
+- If the microphone is unplugged or drops out while you dictate, Vocalis
+  carries on with the next one instead of recording silence.
+
+## [1.7.0] - 2026-12-15
+
+### Added
 - Settings has a Diagnostics section. It checks your API key, the models
   you chose, your microphone and the shortcut hook, and lists how long
   your last 20 dictations took (numbers only, never your words).
@@ -43,10 +59,6 @@ release.
   translates and runs commands with its own key, stored encrypted like
   the Gemini key. Real-time transcription still uses Gemini Live, so a
   Gemini key is still needed. Gemini stays the default.
-- Hands-free can stop by itself when you go quiet: Settings > Dictation >
-  "Stop hands-free when I go quiet" (off by default; 3, 5, 10 or 20 seconds).
-- "Press once to start, again to stop" in Settings > Shortcuts, for people
-  who prefer not to hold keys down.
 
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that
@@ -55,8 +67,6 @@ release.
   the folder used last time, and offers to show the file in Explorer.
 
 ### Fixed
-- If the microphone is unplugged or drops out while you dictate, Vocalis
-  carries on with the next one instead of recording silence.
 - Quiet or distant speech is written much better. Hum and rumble below
   120 Hz are filtered out and speech is brought up to a steady level before
   it goes to Gemini, so sentence-by-sentence typing also works for a voice

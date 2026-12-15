@@ -16,7 +16,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::{self as rt, JoinHandle};
@@ -657,6 +657,13 @@ pub struct Controller {
     ui: Arc<dyn Ui>,
     state: Mutex<State>,
     seq: AtomicU64,
+    /// Requests sent to the AI so far, for the Quality Lab's counts.
+    ai_calls: AtomicUsize,
+    /// The latest AI error, so the Quality Lab can tell a quota or key
+    /// problem from one bad answer.
+    last_ai_error: Mutex<Option<GeminiError>>,
+    lab_running: AtomicBool,
+    lab_stop: AtomicBool,
     me: Weak<Controller>,
 }
 
@@ -684,6 +691,10 @@ impl Controller {
             ui,
             state: Mutex::new(State::default()),
             seq: AtomicU64::new(0),
+            ai_calls: AtomicUsize::new(0),
+            last_ai_error: Mutex::new(None),
+            lab_running: AtomicBool::new(false),
+            lab_stop: AtomicBool::new(false),
             me: me.clone(),
         })
     }
@@ -707,6 +718,21 @@ impl Controller {
     /// dictations. Another provider's errors come back as they are: the
     /// request never moves to Gemini on its own.
     async fn ask_ai(
+        &self,
+        key: String,
+        model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> Result<Detail, GeminiError> {
+        self.ai_calls.fetch_add(1, Ordering::SeqCst);
+        let r = self.ask_ai_once(key, model, req, cancel).await;
+        if let Err(e) = &r {
+            *self.last_ai_error.lock().unwrap() = Some(e.clone());
+        }
+        r
+    }
+
+    async fn ask_ai_once(
         &self,
         key: String,
         model: String,
@@ -2445,6 +2471,7 @@ impl Controller {
 
 mod fix;
 pub use fix::save_edit;
+mod lab;
 
 #[cfg(test)]
 #[path = "controller_tests.rs"]
