@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-15
+
 ### Fixed
 - Hold-to-talk no longer turns into hands-free by accident. If you pressed
   Ctrl+Win, let go for a moment and pressed again (a slipped finger), the
@@ -90,7 +92,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/vocalis-labs/vocalis/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/vocalis-labs/vocalis/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/vocalis-labs/vocalis/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/vocalis-labs/vocalis/compare/v1.1.0...v1.2.0
