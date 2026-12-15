@@ -17,6 +17,11 @@ release.
   copied, and `{cursor}` to leave the cursor at that spot after the text
   is typed. They are filled in on your PC; the clipboard text is never
   sent to Gemini.
+- Back up and restore (Settings > Privacy). One password-protected file holds
+  your settings, dictionary, snippets and corrections, and your history as
+  text only if you tick it. Your API key and recordings are never in it.
+  Restoring shows what the file holds first, lets you pick what to bring
+  back, and keeps what you already have.
 
 ### Changed
 - Clearing history and deleting a dictation ask first, in a dialog that

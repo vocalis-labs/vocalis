@@ -3,9 +3,11 @@
 
 mod active_app;
 mod audio;
+mod backup;
 mod controller;
 mod diagnostics;
 mod dpapi;
+mod filedialog;
 mod gemini;
 mod hookwatch;
 mod hotkeys;
@@ -918,6 +920,151 @@ async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdRes
     ))
 }
 
+// ---------- backup and restore ----------
+
+const BACKUP_FILTER: [(&str, &str); 1] =
+    [("Vocalis backup (*.vocalis-backup)", "*.vocalis-backup")];
+
+fn backup_error(e: backup::BackupError) -> Value {
+    json!({ "ok": false, "error": e.message() })
+}
+
+fn documents(app: &AppHandle) -> PathBuf {
+    app.path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_default()
+}
+
+/// Saves a backup protected by `password`. Nothing is written until the
+/// person has picked where.
+#[tauri::command]
+async fn backup_save(
+    app: AppHandle,
+    window: WebviewWindow,
+    password: String,
+    with_history: bool,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let payload = backup::build(&state(&app).store.lock().unwrap(), with_history);
+    let sealed = tokio::task::spawn_blocking(move || backup::seal(&payload, &password))
+        .await
+        .map_err(|e| e.to_string())?;
+    let file = match sealed {
+        Ok(f) => f,
+        Err(e) => return Ok(backup_error(e)),
+    };
+    let dir = documents(&app);
+    let stamp = store::utc_minute(types::now_ms())
+        .replace([' ', ':'], "-")
+        .replace("-UTC", "");
+    let name = format!("Vocalis backup {stamp}.vocalis-backup");
+    let owner = win::hwnd_of(&window) as isize;
+    let picked = tokio::task::spawn_blocking(move || {
+        filedialog::pick(owner as _, true, "Save backup", &dir, &name, &BACKUP_FILTER)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    std::fs::write(&path, file).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(json!({ "ok": true, "path": path.display().to_string() }))
+}
+
+/// Step 1 of a restore: the person picks the file.
+#[tauri::command]
+async fn backup_choose(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let picked = tokio::task::spawn_blocking(move || {
+        filedialog::pick(
+            owner as _,
+            false,
+            "Choose a backup",
+            &dir,
+            "",
+            &BACKUP_FILTER,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() as usize <= backup::MAX_FILE => {}
+        Ok(_) => return Ok(backup_error(backup::BackupError::TooBig)),
+        Err(_) => return Ok(json!({ "ok": false, "error": "The file could not be read." })),
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    backup::choose_file(path);
+    Ok(json!({ "ok": true, "name": name }))
+}
+
+/// Step 2: the password opens it, and the page learns what is inside and
+/// what it would do here. Nothing is changed yet.
+#[tauri::command]
+async fn backup_inspect(
+    app: AppHandle,
+    window: WebviewWindow,
+    password: String,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let Some(path) = backup::chosen_file() else {
+        return Ok(json!({ "ok": false, "error": "Choose the backup file first." }));
+    };
+    let opened = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|_| "The file could not be read.")?;
+        backup::open(&bytes, &password).map_err(|e| e.message())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let payload = match opened {
+        Ok(p) => p,
+        Err(e) => return Ok(json!({ "ok": false, "error": e })),
+    };
+    let plan = backup::plan(&state(&app).store.lock().unwrap(), &payload);
+    backup::keep_opened(payload);
+    Ok(json!({ "ok": true, "plan": plan }))
+}
+
+/// Step 3: restores only what the person ticked.
+#[tauri::command]
+async fn backup_restore(
+    app: AppHandle,
+    window: WebviewWindow,
+    choices: backup::Choices,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let Some(payload) = backup::take_opened() else {
+        return Ok(json!({ "ok": false, "error": "That took too long. Choose the file again." }));
+    };
+    let st = state(&app);
+    let mut store = st.store.lock().unwrap();
+    let done = backup::apply(&mut store, &payload, choices);
+    let settings = store.settings().clone();
+    drop(store);
+    backup::forget();
+    send_app(
+        &app,
+        "settings",
+        serde_json::to_value(&settings).unwrap_or_default(),
+    );
+    Ok(json!({ "ok": true, "done": done }))
+}
+
+#[tauri::command]
+async fn backup_cancel(window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    backup::forget();
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_setup(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
     guard(&window, &["app"])?;
@@ -1302,7 +1449,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish
+            open_external, erase_all, mics, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
+            backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -63,6 +63,8 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/input.rs        typing and pasting into other apps
   src/audio.rs        microphone capture
   src/store.rs        encrypted settings and history (DPAPI)
+  src/backup.rs       password-encrypted backup file (Argon2id + AES-GCM)
+  src/filedialog.rs   Windows Open and Save dialogs
   src/update.rs       automatic updates from GitHub Releases
   testdata/           golden test cases
   icons/              installer and window icons

@@ -1447,6 +1447,7 @@ function settings() {
         setRow('Delete recordings after', null, audioDays),
         setRow('Keep history', 'Failed dictations are always kept until you retry or delete them.', sw(s.historyEnabled, (v) => save({ historyEnabled: v }), 'Keep history')),
         setRow('Delete history after', null, retention),
+        ...backupRows(),
         setRow(
           'Erase all data',
           'API key, history, recordings, dictionary, snippets and settings.',
@@ -1533,6 +1534,127 @@ function diagnosticsSection() {
     h('p', { class: 'hint gap-top', text: 'The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.' }),
     times
   );
+}
+
+// ---------- backup and restore ----------
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function backupRows() {
+  const panel = h('div', { class: 'backup-panel', hidden: true });
+  const close = () => {
+    panel.hidden = true;
+    panel.replaceChildren();
+    api.backupCancel();
+  };
+  const field = (placeholder) => h('input', { class: 'input', type: 'password', placeholder, autocomplete: 'off', spellcheck: 'false' });
+  const check = (label, checked, disabled) => {
+    const box = h('input', { type: 'checkbox', checked: checked || null, disabled: disabled || null });
+    box.checked = !!checked;
+    return [box, h('label', { class: 'check' }, box, label)];
+  };
+
+  const openBackup = () => {
+    const pw = field('Password (8 or more characters)');
+    const again = field('Type it again');
+    const [hist, histLabel] = check('Include my history (the text only, never recordings)', false);
+    const msg = h('p', { class: 'hint', role: 'status' });
+    const save = h('button', { class: 'btn primary', type: 'button', text: 'Save backup…' });
+    save.onclick = async () => {
+      if (pw.value.length < 8) return void (msg.textContent = 'Use a password of at least 8 characters.');
+      if (pw.value !== again.value) return void (msg.textContent = 'The two passwords are different.');
+      save.disabled = true;
+      msg.textContent = 'Saving…';
+      try {
+        const r = await api.backupSave(pw.value, hist.checked);
+        msg.textContent = r.ok ? `Saved to ${r.path}` : r.cancelled ? '' : r.error;
+        if (r.ok) pw.value = again.value = '';
+      } catch (e) {
+        msg.textContent = String(e);
+      }
+      save.disabled = false;
+    };
+    panel.replaceChildren(
+      h('p', { class: 'hint', text: 'Saves your settings, dictionary, snippets and corrections in one file protected by this password. Your API key is never in it. If you forget the password, nobody can open the file.' }),
+      pw,
+      again,
+      histLabel,
+      h('div', { class: 'btn-line' }, save, h('button', { class: 'btn', type: 'button', text: 'Close', onclick: close })),
+      msg
+    );
+    panel.hidden = false;
+    pw.focus();
+  };
+
+  const openRestore = () => {
+    const msg = h('p', { class: 'hint', role: 'status' });
+    const choose = h('button', { class: 'btn primary', type: 'button', text: 'Choose backup file…' });
+    const cancel = h('button', { class: 'btn', type: 'button', text: 'Close', onclick: close });
+    const body = h('div', { class: 'backup-step' });
+    const showPlan = (p) => {
+      const rows = [
+        ['settings', plural(p.settings, 'setting would change', 'settings would change'), p.settings > 0],
+        ['dictionary', plural(p.dictionaryNew, 'new word', 'new words'), p.dictionaryNew > 0],
+        ['snippets', plural(p.snippetsNew, 'new snippet', 'new snippets') + (p.snippetsKept ? `; ${plural(p.snippetsKept, 'phrase you already have is', 'phrases you already have are')} kept as it is` : ''), p.snippetsNew > 0],
+        ['corrections', plural(p.correctionsNew, 'new correction', 'new corrections') + (p.correctionsKept ? `; ${p.correctionsKept} you already have kept` : ''), p.correctionsNew > 0],
+      ];
+      if (p.hasHistory) rows.push(['history', p.historyOff ? 'History is off in Settings, so it will not be restored' : plural(p.historyNew, 'dictation you do not have yet', 'dictations you do not have yet'), p.historyNew > 0 && !p.historyOff]);
+      const boxes = {};
+      const lines = rows.map(([key, text, on]) => {
+        const [box, label] = check(text, on, !on);
+        boxes[key] = box;
+        return label;
+      });
+      const go = h('button', { class: 'btn primary', type: 'button', text: 'Restore the ticked items' });
+      go.onclick = async () => {
+        const choices = Object.fromEntries(Object.keys(boxes).map((k) => [k, boxes[k].checked]));
+        go.disabled = true;
+        const r = await api.backupRestore(choices);
+        if (!r.ok) {
+          msg.textContent = r.error;
+          go.disabled = false;
+          return;
+        }
+        await refreshState(true);
+        note('Backup restored');
+      };
+      const made = p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '';
+      body.replaceChildren(h('p', { class: 'hint', text: `Made${made ? ` on ${made}` : ''} by Vocalis ${p.app || ''}. Nothing changes until you press the button, and what you already have is never overwritten.` }), ...lines, go);
+    };
+    choose.onclick = async () => {
+      const r = await api.backupChoose();
+      if (!r.ok) {
+        msg.textContent = r.cancelled ? '' : r.error;
+        return;
+      }
+      msg.textContent = '';
+      const pw = field('Backup password');
+      const open = h('button', { class: 'btn primary', type: 'button', text: 'Open' });
+      const submit = async () => {
+        open.disabled = true;
+        msg.textContent = 'Opening…';
+        const x = await api.backupInspect(pw.value);
+        open.disabled = false;
+        if (!x.ok) return void (msg.textContent = x.error);
+        msg.textContent = '';
+        showPlan(x.plan);
+      };
+      open.onclick = submit;
+      pw.onkeydown = (e) => e.key === 'Enter' && submit();
+      body.replaceChildren(h('p', { class: 'hint', text: r.name }), pw, open);
+      pw.focus();
+    };
+    panel.replaceChildren(h('p', { class: 'hint', text: 'Choose a file made by Back up. You will see what it holds before anything changes.' }), body, h('div', { class: 'btn-line' }, choose, cancel), msg);
+    panel.hidden = false;
+  };
+
+  return [
+    setRow(
+      'Back up and restore',
+      'Keep your settings, dictionary, snippets and corrections in a password-protected file, for a new PC or a fresh install.',
+      h('div', { class: 'btn-line' }, h('button', { class: 'btn', type: 'button', text: 'Back up…', onclick: openBackup }), h('button', { class: 'btn', type: 'button', text: 'Restore…', onclick: openRestore }))
+    ),
+    panel,
+  ];
 }
 
 // ---------- about ----------
