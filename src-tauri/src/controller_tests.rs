@@ -108,9 +108,9 @@ struct FakeNative {
     pcm_at_start: Mutex<Vec<u8>>,
     pcm_at_stop: Mutex<Vec<u8>>,
     peak: Mutex<f32>,
-    /// A pretend text box: everything typed, minus what was erased.
+    focuses: AtomicUsize,
+    /// A pretend text box: everything typed.
     screen: Mutex<String>,
-    erased: AtomicUsize,
     live_pastes: AtomicUsize,
     /// Speakers: muted now, and how many times Vocalis muted them.
     speaker_muted: AtomicBool,
@@ -139,7 +139,9 @@ impl Native for FakeNative {
     fn active_app(&self) -> Option<AppInfo> {
         self.app.lock().unwrap().clone()
     }
-    fn focus_app(&self, _app: &AppInfo) -> bool {
+    fn focus_app(&self, app: &AppInfo) -> bool {
+        self.focuses.fetch_add(1, Ordering::SeqCst);
+        *self.app.lock().unwrap() = Some(app.clone());
         true
     }
     fn insert_text(&self, text: &str, _restore: bool, method: &str) -> &'static str {
@@ -171,13 +173,6 @@ impl Native for FakeNative {
     }
     fn unmute_speakers(&self) {
         self.speaker_muted.store(false, Ordering::SeqCst);
-    }
-    fn erase(&self, chars: usize) -> bool {
-        let mut sc = self.screen.lock().unwrap();
-        let keep = sc.chars().count().saturating_sub(chars);
-        *sc = sc.chars().take(keep).collect();
-        self.erased.fetch_add(chars, Ordering::SeqCst);
-        true
     }
     fn holding_keys(&self) -> bool {
         self.holding.load(Ordering::SeqCst)
@@ -924,16 +919,6 @@ async fn other_errors_do_not_switch_keys() {
 
 // ---------- hands-free streaming ----------
 
-fn final_phrase(t: &str) -> String {
-    json!({ "serverContent": { "inputTranscription": { "text": t } } }).to_string()
-}
-fn interim_phrase(t: &str) -> String {
-    json!({ "serverContent": { "interimInputTranscription": { "text": t } } }).to_string()
-}
-fn speech_starts() -> String {
-    json!({ "voiceActivity": { "type": "ACTIVITY_START" } }).to_string()
-}
-
 impl Rig {
     fn live_handle(&self) -> LiveTranscriber {
         self.ai.handles.lock().unwrap().last().unwrap().handle()
@@ -953,153 +938,216 @@ impl Rig {
     }
 }
 
+/// Two sentences: speech, a pause, more speech, and a short silence (no
+/// pause long enough to end the second sentence before the key is let go).
+fn two_sentences() -> Vec<u8> {
+    pcm_pattern(&[(0.5, 2.0), (3.5, 5.0)], 5.4)
+}
+
+#[test]
+fn a_pause_after_speech_ends_a_sentence() {
+    let frames = frame_rms(&two_sentences());
+    let th = speech_threshold(&frames);
+    let end = phrase_end(&frames, 0, th).expect("the pause ends the first sentence");
+    // Speech stops at 2.0 s (frame 40); 200 ms of tail are kept.
+    assert_eq!(end, 44);
+    assert_eq!(
+        phrase_end(&frames, end, th),
+        None,
+        "the second is still going"
+    );
+    // A click before a pause is not a sentence.
+    let frames = frame_rms(&pcm_pattern(&[(0.5, 0.6), (2.0, 3.0)], 4.0));
+    let th = speech_threshold(&frames);
+    assert_eq!(phrase_end(&frames, 0, th), Some(64));
+    // Speech with no pause is cut after 20 s at its quietest moment.
+    let mut long = pcm_pattern(&[(0.0, 30.0)], 31.0);
+    let quiet = 15 * 16000 * 2; // a softer stretch at 15 s
+    for c in long[quiet..quiet + 3200].as_chunks_mut::<2>().0 {
+        *c = (i16::from_le_bytes(*c) / 4).to_le_bytes();
+    }
+    let frames = frame_rms(&long);
+    let th = speech_threshold(&frames) / 3.0;
+    let cut = phrase_end(&frames, 0, th).expect("cut");
+    assert!((300..=302).contains(&cut), "{cut}");
+}
+
+impl Rig {
+    fn arm_speech(&self, pcm: Vec<u8>) {
+        *self.n.pcm_at_start.lock().unwrap() = pcm;
+        *self.n.peak.lock().unwrap() = 0.3;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn hands_free_types_word_by_word_and_corrects_each_phrase_in_place() {
+async fn hands_free_types_each_sentence_after_its_pause() {
     let r = rig(json!({}));
-    r.arm_mic(SECOND * 3, 0.3);
-    r.c.start("dictate", true);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("my name"));
-    live.feed(&interim_phrase("my name is sak"));
-    // The last word may still be growing, so it waits.
-    r.wait_screen("my name is ").await;
-    assert!(r.c.is_recording(), "typed while still recording");
-
+    r.arm_speech(two_sentences());
     r.queue(text("My name is Maria."));
-    live.feed(&final_phrase("my name is maria"));
+    r.c.start("dictate", true);
     r.wait_screen("My name is Maria. ").await;
-
-    live.feed(&speech_starts());
-    live.feed(&interim_phrase("i live in dha"));
-    r.wait_screen("My name is Maria. i live in ").await;
-
+    assert!(r.c.is_recording(), "typed while still recording");
     r.queue(text("I live in Dhaka."));
     r.c.stop().await;
     assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
-    assert!(
-        r.inserted().is_empty(),
-        "never pasted: typed and corrected in place"
-    );
+    assert!(r.inserted().is_empty(), "typed, never pasted at the end");
     let h = r.history();
     assert_eq!(h.len(), 1);
     assert_eq!(h[0].text, "My name is Maria. I live in Dhaka.");
     assert_eq!(h[0].engine, "stream");
-    assert_eq!(r.calls().len(), 2, "one cleanup per phrase");
+    let calls = r.calls();
+    assert_eq!(calls.len(), 2, "one request per sentence");
+    assert!(
+        calls.iter().all(|c| c.1.iter().any(is_audio)),
+        "written from the recording"
+    );
+    let ask = |i: usize| calls[i].1[1]["text"].as_str().unwrap().to_string();
+    assert!(!ask(0).contains("one part of a longer dictation"));
+    assert!(
+        ask(1).contains("one part of a longer dictation") && !ask(1).contains("Maria"),
+        "the second is told it continues, but not given the text to echo"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_word_the_recognizer_changes_is_retyped() {
+async fn a_sentence_that_comes_back_empty_is_written_with_the_next() {
     let r = rig(json!({}));
-    r.arm_mic(SECOND * 3, 0.3);
+    r.arm_speech(two_sentences());
+    r.queue(text(""));
     r.c.start("dictate", true);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("I scream for you"));
-    r.wait_screen("I scream for ").await;
-    live.feed(&interim_phrase("ice cream for you all"));
-    r.wait_screen("ice cream for you ").await;
-    r.queue(text("Ice cream for you all."));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    r.queue(text("My name is Maria. I live in Dhaka."));
     r.c.stop().await;
-    assert_eq!(r.screen(), "Ice cream for you all. ");
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
+    let calls = r.calls();
+    let size = |i: usize| calls[i].1[0].to_string().len();
+    assert!(
+        size(1) > size(0),
+        "the second request has the whole recording"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn hold_to_talk_does_not_stream() {
+async fn a_sentence_gemini_sits_on_is_asked_again() {
     let r = rig(json!({}));
-    r.arm_mic(SECOND * 2, 0.3);
+    r.arm_speech(two_sentences());
+    let (_never, rx) = oneshot::channel();
+    r.queue(Reply::Gate(rx));
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
+    assert_eq!(r.calls().len(), 3, "the slow sentence was sent twice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_to_talk_types_each_sentence_while_the_keys_are_held() {
+    let r = rig(json!({}));
+    r.n.holding.store(true, Ordering::SeqCst);
+    r.arm_speech(two_sentences());
+    r.queue(text("Hello there."));
     r.c.start("dictate", false);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("hello there my"));
-    live.feed(&final_phrase("hello there"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(r.screen(), "", "never types while the keys are held");
+    r.wait_screen("Hello there. ").await;
+    r.n.holding.store(false, Ordering::SeqCst);
+    r.queue(text("How are you?"));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "Hello there. How are you? ");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_transcript_that_stalls_does_not_hold_the_typing_up() {
+    // The live service sends nothing at all; the sentences still go in.
+    let r = rig(json!({}));
+    r.arm_speech(two_sentences());
+    r.queue(text("First sentence."));
+    r.c.start("dictate", true);
+    r.wait_screen("First sentence. ").await;
+    r.queue(text("Second sentence."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "First sentence. Second sentence. ");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_dictation_without_a_pause_goes_the_usual_way() {
+    let r = rig(json!({}));
+    r.arm_speech(pcm_pattern(&[(0.3, 1.5)], 1.7));
+    r.live("hello there");
+    r.c.start("dictate", false);
     r.queue(text("Hello there."));
     r.c.stop().await;
     assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert!(
+        !r.calls()[0].1.iter().any(is_audio),
+        "the live text is cleaned up"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn wrong_script_words_are_taken_back_and_the_rest_comes_from_the_recording() {
-    let r = rig(json!({ "languages": ["bn-BD", "en-US"] }));
-    r.arm_mic(SECOND * 3, 0.3);
-    r.c.start("dictate", true);
-    let live = r.live_handle();
-    r.queue(text("আমার নাম মারিয়া।"));
-    live.feed(&final_phrase("আমার নাম মারিয়া"));
-    r.wait_screen("আমার নাম মারিয়া। ").await;
-    // Bengali speech written in Hindi letters by the recognizer.
-    live.feed(&speech_starts());
-    live.feed(&interim_phrase("मैं ढाका में रहता हूँ"));
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert_eq!(
-        r.screen(),
-        "আমার নাম মারিয়া। ",
-        "the doubtful words are not left on screen"
-    );
-    r.queue(text("আমি ঢাকায় থাকি।"));
-    r.c.stop().await;
-    assert_eq!(r.screen(), "আমার নাম মারিয়া। আমি ঢাকায় থাকি। ");
-    let last = r.calls().last().unwrap().1.clone();
-    assert!(
-        last[0].get("inlineData").is_some(),
-        "the rest is taken from the recording"
-    );
-    assert!(
-        last.last().unwrap()["text"]
-            .as_str()
-            .unwrap()
-            .contains("আমার নাম মারিয়া।"),
-        "and told what was already typed"
-    );
-    assert_eq!(r.history()[0].engine, "stream+audio");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn streaming_stops_touching_the_screen_when_focus_moves() {
+async fn sentences_wait_for_the_end_when_focus_moves() {
     let r = rig(json!({}));
     *r.n.app.lock().unwrap() = Some(AppInfo {
         pid: 7,
-        process: "notepad.exe".into(),
+        process: "code.exe".into(),
         ..Default::default()
     });
-    r.arm_mic(SECOND * 3, 0.3);
+    r.arm_speech(two_sentences());
+    r.queue(text("One two three."));
     r.c.start("dictate", true);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("one two three"));
-    r.wait_screen("one two ").await;
     *r.n.app.lock().unwrap() = Some(AppInfo {
         pid: 9,
         process: "chrome.exe".into(),
         ..Default::default()
     });
-    live.feed(&interim_phrase("one two three four five"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    r.queue(text("One, two, three, four, five."));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(r.screen(), "", "nothing typed into another window");
+    r.queue(text("Four five."));
     r.c.stop().await;
+    assert_eq!(r.inserted(), vec!["One two three. Four five. "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shortcut_guide_that_holding_win_opens_does_not_stop_the_typing() {
+    let r = rig(json!({}));
+    let notepad = AppInfo {
+        pid: 7,
+        process: "code.exe".into(),
+        ..Default::default()
+    };
+    *r.n.app.lock().unwrap() = Some(notepad);
+    r.n.holding.store(true, Ordering::SeqCst);
+    r.arm_speech(two_sentences());
+    r.queue(text("Hello there."));
+    r.c.start("dictate", false);
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        pid: 9,
+        process: "powertoys.shortcutguide.exe".into(),
+        ..Default::default()
+    });
+    r.wait_screen("Hello there. ").await;
     assert_eq!(
-        r.n.erased.load(Ordering::SeqCst),
-        0,
-        "nothing erased in another window"
+        r.n.focuses.load(Ordering::SeqCst),
+        1,
+        "the app was put back in front"
     );
-    assert_eq!(
-        r.inserted(),
-        vec!["three four five "],
-        "only the words not typed yet, as heard"
-    );
+    r.n.holding.store(false, Ordering::SeqCst);
+    r.queue(text("How are you?"));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "Hello there. How are you? ");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stream_typing_can_be_turned_off() {
     let r = rig(json!({ "streamTyping": false }));
-    r.arm_mic(SECOND * 2, 0.3);
+    r.arm_speech(two_sentences());
+    r.live("hello there how are you");
     r.c.start("dictate", true);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("hello there my"));
-    live.feed(&final_phrase("hello there"));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(r.screen(), "");
-    r.queue(text("Hello there."));
+    r.queue(text("Hello there, how are you?"));
     r.c.stop().await;
-    assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert_eq!(r.inserted(), vec!["Hello there, how are you? "]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1115,16 +1163,15 @@ async fn notepad_gets_pasted_text_because_it_garbles_typed_keys() {
     r.dictate("dictate").await;
     assert_eq!(r.n.methods.lock().unwrap().clone(), vec!["paste"]);
 
-    r.arm_mic(SECOND * 3, 0.3);
+    r.arm_speech(two_sentences());
+    r.queue(text("One two three."));
     r.c.start("dictate", true);
-    let live = r.live_handle();
-    live.feed(&interim_phrase("one two three"));
-    r.wait_screen("Hello there. one two ").await;
+    r.wait_screen("Hello there. One two three. ").await;
     assert!(
         r.n.live_pastes.load(Ordering::SeqCst) > 0,
-        "streamed words are pasted too"
+        "sentences are pasted too"
     );
-    r.queue(text("One two three."));
+    r.queue(text("Four."));
     r.c.stop().await;
 }
 

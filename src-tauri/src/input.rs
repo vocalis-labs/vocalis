@@ -10,8 +10,13 @@
 //!
 //! Every injected event carries `dwExtraInfo = INJECTED_TAG`, so the keyboard
 //! hook can ignore our own keys.
+//!
+//! `with_held_keys_lifted` lets text go in while the person still holds the
+//! push-to-talk shortcut: each SendInput call lifts the held modifiers first
+//! and presses them again after, in one atomic batch (as AutoHotkey does).
 
 use crate::types::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -26,6 +31,12 @@ const BATCH: usize = 400;
 const TYPE_LIMIT: usize = 8000;
 const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
+/// Unassigned key sent around a lifted Win or Alt so Windows does not open
+/// the Start menu or the menu bar.
+const MASK_VK: u16 = 0xE8;
+const SIDED_MODIFIERS: [u16; 8] = [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C];
+/// Set while `with_held_keys_lifted` runs.
+static LIFT: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------- typing
 
@@ -120,10 +131,54 @@ fn groups(normalised: &str) -> Vec<Group> {
     out
 }
 
+fn logically_down(vk: u16) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+/// `events` wrapped so that the modifiers in `held` are up while they run and
+/// down again after. Returns the batch and how many events come before ours.
+fn lifted(events: &[INPUT], held: &[u16]) -> (Vec<INPUT>, usize) {
+    let mask = held.iter().any(|&v| matches!(v, 0x5B | 0x5C | 0xA4 | 0xA5));
+    let mut all = Vec::with_capacity(events.len() + held.len() * 2 + 4);
+    if mask {
+        all.push(vk_event(MASK_VK, false));
+        all.push(vk_event(MASK_VK, true));
+    }
+    all.extend(held.iter().map(|&v| vk_event(v, true)));
+    let pre = all.len();
+    all.extend_from_slice(events);
+    all.extend(held.iter().rev().map(|&v| vk_event(v, false)));
+    if mask {
+        all.push(vk_event(MASK_VK, false));
+        all.push(vk_event(MASK_VK, true));
+    }
+    (all, pre)
+}
+
 fn send(events: &[INPUT]) -> usize {
     if events.is_empty() {
         return 0;
     }
+    if LIFT.load(Ordering::SeqCst) {
+        let held: Vec<u16> = SIDED_MODIFIERS
+            .iter()
+            .copied()
+            .filter(|&v| logically_down(v))
+            .collect();
+        if !held.is_empty() {
+            let (all, pre) = lifted(events, &held);
+            let sent = send_raw(&all);
+            return if sent == all.len() {
+                events.len()
+            } else {
+                sent.saturating_sub(pre).min(events.len())
+            };
+        }
+    }
+    send_raw(events)
+}
+
+fn send_raw(events: &[INPUT]) -> usize {
     unsafe {
         SendInput(
             events.len() as u32,
@@ -196,27 +251,6 @@ fn tap_inner(vk: u16, modifiers: &[u16]) -> bool {
     true
 }
 
-/// Presses Backspace `n` times (one Unicode character each in standard
-/// text boxes). Returns false if Windows blocked the keys.
-pub fn backspace(n: usize) -> bool {
-    const VK_BACK: u16 = 0x08;
-    let mut done = 0;
-    while done < n {
-        let k = (n - done).min(BATCH);
-        let ev: Vec<INPUT> = (0..k)
-            .flat_map(|_| [vk_event(VK_BACK, false), vk_event(VK_BACK, true)])
-            .collect();
-        if send(&ev) != ev.len() {
-            return false;
-        }
-        done += k;
-        if done < n {
-            sleep(Duration::from_millis(15));
-        }
-    }
-    true
-}
-
 /// Sends a key with optional modifiers (virtual-key codes), e.g.
 /// `tap(0x5A, &[VK_CONTROL])` for Ctrl+Z.
 pub fn tap(vk: u16, modifiers: &[u16]) {
@@ -232,6 +266,9 @@ fn modifier_down() -> bool {
 /// Waits (polling every 25 ms, at most `timeout`) until no Shift, Ctrl, Alt
 /// or Windows key is physically held, so injected keys do not combine with them.
 pub fn wait_modifiers_released(timeout: Duration) {
+    if LIFT.load(Ordering::SeqCst) {
+        return;
+    }
     let t0 = Instant::now();
     while t0.elapsed() < timeout {
         if !modifier_down() {
@@ -239,6 +276,31 @@ pub fn wait_modifiers_released(timeout: Duration) {
         }
         sleep(Duration::from_millis(25));
     }
+}
+
+/// True while `with_held_keys_lifted` runs.
+pub fn lifting() -> bool {
+    LIFT.load(Ordering::SeqCst)
+}
+
+/// Runs `f` (typing or pasting) while the person holds keys: every batch it
+/// sends lifts the held modifiers and presses them again. Afterwards a
+/// modifier the person let go of meanwhile (`still_held` asks the keyboard
+/// hook, which sees only real keys) is released, so none stays down.
+pub fn with_held_keys_lifted<R>(f: impl FnOnce() -> R, still_held: impl Fn(u16) -> bool) -> R {
+    LIFT.store(true, Ordering::SeqCst);
+    let r = f();
+    LIFT.store(false, Ordering::SeqCst);
+    let stuck: Vec<INPUT> = SIDED_MODIFIERS
+        .iter()
+        .copied()
+        .filter(|&v| logically_down(v) && !still_held(v))
+        .map(|v| vk_event(v, true))
+        .collect();
+    if !stuck.is_empty() {
+        send_raw(&stuck);
+    }
+    r
 }
 
 // ---------------------------------------------------------------- clipboard
@@ -554,6 +616,44 @@ pub fn capture_selection() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn summary(ev: &[INPUT]) -> Vec<(u16, bool)> {
+        ev.iter()
+            .map(|e| unsafe {
+                (
+                    e.Anonymous.ki.wVk,
+                    e.Anonymous.ki.dwFlags & KEYEVENTF_KEYUP != 0,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn held_win_and_ctrl_are_lifted_around_the_text_and_masked() {
+        let text = [vk_event(0x41, false), vk_event(0x41, true)];
+        let (all, pre) = lifted(&text, &[0xA2, 0x5B]);
+        assert_eq!(pre, 4);
+        assert_eq!(
+            summary(&all),
+            vec![
+                (MASK_VK, false),
+                (MASK_VK, true),
+                (0xA2, true),
+                (0x5B, true),
+                (0x41, false),
+                (0x41, true),
+                (0x5B, false),
+                (0xA2, false),
+                (MASK_VK, false),
+                (MASK_VK, true),
+            ],
+            "Ctrl and Win up, the text, both down again; the mask keeps Start closed"
+        );
+        // Shift alone needs no mask.
+        let (all, pre) = lifted(&text, &[0xA0]);
+        assert_eq!(pre, 1);
+        assert_eq!(all.len(), 4);
+    }
 
     #[test]
     fn normalise_line_breaks() {

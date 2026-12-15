@@ -53,27 +53,12 @@ const UNHEARD_SPEECH_MS: u64 = 2500;
 /// percentile). Speech frames up to 400 ms apart form one stretch; stretches
 /// shorter than 300 ms (clicks, taps) are ignored; the rest are added up.
 pub fn unheard_speech_ms(pcm: &[u8], activity: &[(f64, Option<f64>)]) -> u64 {
-    const FRAME: usize = 800; // 50 ms of samples
     // Without activity marks from the service there is nothing to compare.
     if activity.is_empty() {
         return 0;
     }
-    let samples: Vec<i16> = pcm
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&b| i16::from_le_bytes(b))
-        .collect();
-    let rms: Vec<f64> = samples
-        .chunks(FRAME)
-        .map(|f| {
-            (f.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / f.len().max(1) as f64).sqrt()
-        })
-        .collect();
-    let mut sorted = rms.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let floor = sorted.get(sorted.len() / 50).copied().unwrap_or(0.0);
-    let threshold = (floor * 1.8).max(150.0);
+    let rms = frame_rms(pcm);
+    let threshold = speech_threshold(&rms);
     let heard = |t: f64| {
         activity
             .iter()
@@ -107,6 +92,87 @@ pub fn unheard_speech_ms(pcm: &[u8], activity: &[(f64, Option<f64>)]) -> u64 {
         i = last + 1;
     }
     total
+}
+
+/// Windows that come to the front while Win is held down.
+const KEY_OVERLAYS: &[&str] = &[
+    "powertoys.shortcutguide.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+];
+
+/// A sentence not written after this long is asked for a second time.
+const HEDGE_MS: u64 = if cfg!(test) { 400 } else { 5000 };
+
+/// 50 ms of 16 kHz mono 16-bit audio.
+pub const FRAME_BYTES: usize = 1600;
+
+/// Loudness (RMS) of each whole 50 ms frame.
+pub fn frame_rms(pcm: &[u8]) -> Vec<f64> {
+    pcm.as_chunks::<FRAME_BYTES>()
+        .0
+        .iter()
+        .map(|f| {
+            let sum: f64 = f
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| (i16::from_le_bytes(b) as f64).powi(2))
+                .sum();
+            (sum / (FRAME_BYTES / 2) as f64).sqrt()
+        })
+        .collect()
+}
+
+/// A frame is speech when it is clearly above the recording's quiet floor
+/// (its 2nd percentile).
+pub fn speech_threshold(frames: &[f64]) -> f64 {
+    let mut sorted = frames.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let floor = sorted.get(sorted.len() / 50).copied().unwrap_or(0.0);
+    (floor * 1.8).max(150.0)
+}
+
+/// A pause this long ends a sentence (frames).
+const PHRASE_PAUSE: usize = 14;
+/// Speech shorter than this is a click or a breath, not a sentence.
+const PHRASE_MIN_SPEECH: usize = 10;
+/// A sentence with no pause is cut after this long, at its quietest moment.
+const PHRASE_MAX: usize = 400;
+
+/// Where the sentence that starts at frame `from` ends: the frame to cut at,
+/// once a pause has followed enough speech, or None while it goes on. The
+/// cut keeps 200 ms after the last word.
+pub fn phrase_end(frames: &[f64], from: usize, threshold: f64) -> Option<usize> {
+    let mut first = None;
+    let mut voiced = 0;
+    let mut quiet = 0;
+    for i in from..frames.len() {
+        if frames[i] >= threshold {
+            first.get_or_insert(i);
+            voiced += 1;
+            quiet = 0;
+        } else if first.is_some() {
+            quiet += 1;
+            if quiet >= PHRASE_PAUSE {
+                if voiced >= PHRASE_MIN_SPEECH {
+                    return Some(i + 1 - quiet + 4);
+                }
+                // Only a click before the pause: keep looking.
+                first = None;
+                voiced = 0;
+            }
+        }
+        if let Some(f) = first
+            && i - f >= PHRASE_MAX
+        {
+            let lo = f + PHRASE_MAX / 2;
+            let q = (lo..=i).min_by(|&a, &b| frames[a].total_cmp(&frames[b]))?;
+            return Some(q + 1);
+        }
+    }
+    None
 }
 
 fn native_letters(t: &str) -> usize {
@@ -282,8 +348,6 @@ pub trait Native: Send + Sync {
     /// Mutes the speakers; true if they were playing and the caller must unmute.
     fn mute_speakers(&self) -> bool;
     fn unmute_speakers(&self);
-    /// Blocking. Deletes the last `chars` characters typed (Backspace).
-    fn erase(&self, chars: usize) -> bool;
     fn holding_keys(&self) -> bool;
     fn last_user_key_at(&self) -> i64;
     fn reset_hotkeys(&self);
@@ -336,7 +400,7 @@ struct Session {
     release: Mutex<Option<oneshot::Sender<()>>>,
     reserved: AtomicBool,
     timer: Mutex<Option<JoinHandle<()>>>,
-    /// Hands-free streaming: phrases already typed while recording.
+    /// Sentence-by-sentence typing while recording.
     stream: Mutex<Stream>,
     streamer: Mutex<Option<JoinHandle<()>>>,
     /// Vocalis muted the speakers for this recording.
@@ -345,17 +409,18 @@ struct Session {
 
 #[derive(Default)]
 struct Stream {
-    /// Live segments whose cleaned text is on screen for good.
-    segs: usize,
-    /// The cleaned text of those segments, in order.
+    /// Bytes of the recording already written as phrases.
+    cursor: usize,
+    /// Frame to look for the next pause from (past `cursor` when a stretch
+    /// came back empty and is kept for the next sentence).
+    scan: usize,
+    /// Loudness of each 50 ms frame of the recording so far.
+    frames: Vec<f64>,
+    /// Phrases on screen, in order.
     typed: Vec<String>,
-    /// Raw words of the later segments typed so far, each followed by a space.
-    shown: Vec<String>,
-    /// The stable words seen at the previous look (a word must hold still once).
-    prev: Vec<String>,
-    /// A phrase looked like the wrong language: stop, finish from the recording.
-    paused: bool,
-    /// Focus moved or typing was blocked: leave the screen alone from here on.
+    /// Phrases written but not typed: focus moved away or typing was blocked.
+    pending: Vec<String>,
+    /// Leave the screen alone from here on.
     frozen: bool,
 }
 
@@ -700,7 +765,7 @@ impl Controller {
             Ok(m) => *s.mic.lock().unwrap() = Some(m),
             Err(message) => return self.on_mic_error(&s, &message),
         }
-        if mode == "dictate" && settings.stream_typing && s.live.is_some() {
+        if mode == "dictate" && settings.stream_typing {
             self.spawn_streamer(&s);
         }
         if settings.mute_audio {
@@ -972,11 +1037,16 @@ impl Controller {
             self.show_result("hide", "");
             return Ok(());
         }
+        let streamed = !force_audio && {
+            let st = s.stream.lock().unwrap();
+            !st.typed.is_empty() || !st.pending.is_empty()
+        };
         let live_text = match (&s.live, force_audio) {
             (Some(l), false) => {
-                // Already missing speech: the recording will decide, so there
-                // is no point waiting for the rest of the live text.
-                let missed = l.error().is_some()
+                // Already missing speech, or typed sentence by sentence from
+                // the recording: no point waiting for the rest of the live text.
+                let missed = streamed
+                    || l.error().is_some()
                     || unheard_speech_ms(pcm, &l.activity()) >= UNHEARD_SPEECH_MS;
                 let wait = if missed { 0 } else { 2500 };
                 l.finish(Duration::from_millis(wait)).await
@@ -986,6 +1056,14 @@ impl Controller {
         *s.live_text.lock().unwrap() = live_text.clone();
         if s.cancelled() {
             return Ok(());
+        }
+        if streamed {
+            self.state.lock().unwrap().last_audio = Some(LastAudio {
+                pcm: Arc::new(pcm.to_vec()),
+                mode: s.mode(),
+                app: s.app.clone(),
+            });
+            return self.finish_streamed(s, pcm, &live_text).await;
         }
         if live_text.is_empty() && *s.peak.lock().unwrap() < SILENCE_PEAK {
             self.show_result("info", "No speech detected");
@@ -997,13 +1075,6 @@ impl Controller {
             app: s.app.clone(),
         });
 
-        let streamed = !force_audio && {
-            let st = s.stream.lock().unwrap();
-            !st.typed.is_empty() || !st.shown.is_empty()
-        };
-        if streamed {
-            return self.finish_streamed(s, pcm, &live_text).await;
-        }
         let result = self.transform(s, pcm, &live_text, force_audio).await?;
         if s.cancelled() {
             return Ok(());
@@ -1080,7 +1151,7 @@ impl Controller {
         Ok(())
     }
 
-    // ---------- streaming (hands-free) ----------
+    // ---------- sentence-by-sentence typing ----------
 
     fn dictation_opts(
         &self,
@@ -1162,48 +1233,6 @@ impl Controller {
         }
     }
 
-    /// Cleans one finished phrase. Errors other than cancel give the raw phrase back.
-    async fn clean_phrase(
-        &self,
-        s: &Session,
-        raw: &str,
-        settings: &Settings,
-    ) -> Result<Detail, GeminiError> {
-        let needs_ai = settings.engine == "hybrid"
-            && (settings.cleanup || settings.output_language != "as-spoken");
-        if !needs_ai {
-            return Ok(Detail {
-                text: raw.to_string(),
-                ..Default::default()
-            });
-        }
-        let (opts, expected) = self.dictation_opts(s, settings);
-        let raw = &self.english_in_latin(s, raw, settings, &expected).await;
-        let req = AiRequest {
-            system: prompts::dictation_system(&opts),
-            parts: vec![json!({ "text": prompts::dictation_user_text(raw) })],
-            thinking: "minimal",
-            timeout: Duration::from_millis(12000),
-            temperature: 0.1,
-            detail: true,
-        };
-        match self
-            .ask_ai(
-                self.api_key(),
-                settings.text_model.clone(),
-                req,
-                s.cancel.clone(),
-            )
-            .await
-        {
-            Err(e) if e.kind != Kind::Cancelled && !s.cancelled() => Ok(Detail {
-                text: raw.to_string(),
-                ..Default::default()
-            }),
-            r => r,
-        }
-    }
-
     /// Typing at the cursor is only safe while the app the dictation started
     /// in is still in front (Backspace must hit our own words).
     fn same_window(&self, s: &Session) -> bool {
@@ -1214,199 +1243,193 @@ impl Controller {
         }
     }
 
-    /// Changes the words typed after the committed text from `old` to `new`:
-    /// erases only what differs and types the rest. Blocking.
-    async fn rewrite(&self, s: &Session, old: &str, new: &str) -> bool {
-        let same = old
-            .chars()
-            .zip(new.chars())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let erase = old.chars().count() - same;
-        let add: String = new.chars().skip(same).collect();
-        let n = self.native.clone();
-        let paste = paste_only(s.app.as_ref());
-        rt::spawn_blocking(move || {
-            (erase == 0 || n.erase(erase)) && (add.is_empty() || n.type_live(&add, paste))
-        })
-        .await
-        .unwrap_or(false)
+    /// Like `same_window`, but while the shortcut is held a Windows or
+    /// PowerToys overlay that holding Win brings up (Shortcut Guide, Start)
+    /// is sent away by putting the dictation's app back in front.
+    fn back_in_window(&self, s: &Session) -> bool {
+        if self.same_window(s) {
+            return true;
+        }
+        let (Some(app), Some(now)) = (&s.app, self.native.active_app()) else {
+            return false;
+        };
+        self.native.holding_keys()
+            && KEY_OVERLAYS.contains(&now.process.as_str())
+            && self.native.focus_app(app)
+            && self.same_window(s)
     }
 
-    /// While a hands-free dictation runs, words are typed as the recognizer
-    /// hears them (a word is typed once it held still for one look and is not
-    /// the last, possibly unfinished, word). When a phrase ends at a pause it
-    /// is cleaned up and its typed words are corrected in place.
+    /// Asks once, and again in parallel if the first answer is slow: Gemini
+    /// now and then sits on one request for 20 s or more while a copy sent a
+    /// few seconds later comes back at once. The first good answer wins.
+    async fn ask_hedged(
+        &self,
+        model: String,
+        req: AiRequest,
+        cancel: Cancel,
+    ) -> Result<Detail, GeminiError> {
+        let first = self.ask_ai(self.api_key(), model.clone(), req.clone(), cancel.clone());
+        tokio::pin!(first);
+        tokio::select! {
+            r = &mut first => return r,
+            _ = sleep(HEDGE_MS) => {}
+        }
+        let second = self.ask_ai(self.api_key(), model, req, cancel);
+        tokio::pin!(second);
+        tokio::select! {
+            r = &mut first => match r {
+                Err(e) if e.kind != Kind::Cancelled => second.await,
+                r => r,
+            },
+            r = &mut second => match r {
+                Err(e) if e.kind != Kind::Cancelled => first.await,
+                r => r,
+            },
+        }
+    }
+
+    /// Writes one stretch of the recording (a sentence) as text, cleaned up
+    /// like a whole dictation. `continues`: an earlier part was written.
+    async fn write_phrase(
+        &self,
+        s: &Session,
+        clip: &[u8],
+        continues: bool,
+        settings: &Settings,
+    ) -> Result<String, GeminiError> {
+        let (opts, _) = self.dictation_opts(s, settings);
+        let o = prompts::DictationOpts {
+            from_audio: true,
+            with_hint: false,
+            ..opts
+        };
+        // Only a note, not the text before: given that text, the model
+        // sometimes writes it out again in place of this recording.
+        let mut ask = AUDIO_INSTRUCTION.to_string();
+        if continues {
+            ask.push_str(
+                " This recording is one part of a longer dictation: write only what is said in it, every word of it.",
+            );
+        }
+        let req = AiRequest {
+            system: prompts::dictation_system(&o),
+            parts: vec![wav_part(clip), json!({ "text": ask })],
+            thinking: "minimal",
+            timeout: Duration::from_millis(20000),
+            temperature: 0.1,
+            detail: true,
+        };
+        let d = self
+            .ask_hedged(settings.text_model.clone(), req, s.cancel.clone())
+            .await?;
+        Ok(prompts::apply_snippets(
+            &memory::apply_corrections(d.text.trim(), &settings.corrections),
+            &settings.snippets,
+        ))
+    }
+
+    /// Types a written sentence at the cursor, or keeps it for the end when
+    /// the app the dictation started in is no longer in front.
+    async fn type_phrase(&self, s: &Session, text: String) {
+        if s.stream.lock().unwrap().frozen || !self.back_in_window(s) {
+            let mut st = s.stream.lock().unwrap();
+            st.frozen = true;
+            st.pending.push(text);
+            return;
+        }
+        if !s.reserved.load(Ordering::SeqCst) {
+            self.reserve_slot(s);
+        }
+        Self::wait_turn(s).await;
+        if s.cancelled() {
+            return;
+        }
+        let n = self.native.clone();
+        let paste = paste_only(s.app.as_ref());
+        let t = format!("{text} ");
+        let ok = rt::spawn_blocking(move || n.type_live(&t, paste))
+            .await
+            .unwrap_or(false);
+        let mut st = s.stream.lock().unwrap();
+        if ok {
+            st.typed.push(text);
+        } else {
+            st.frozen = true;
+            st.pending.push(text);
+        }
+    }
+
+    /// While a dictation runs (held keys or hands-free), each sentence is
+    /// typed once the speaker pauses after it: Vocalis finds the pause in its
+    /// own recording and writes that stretch of audio, so a live transcript
+    /// that stalls or falls behind cannot hold the typing up or lose words.
     fn spawn_streamer(&self, s: &Arc<Session>) {
         let me = self.me.clone();
         let weak = Arc::downgrade(s);
         let h = rt::spawn(async move {
-            let t0 = Instant::now();
-            let mut last_shape = String::new();
+            let mut retry_at: Option<Instant> = None;
             loop {
                 sleep(150).await;
                 let (Some(c), Some(s)) = (me.upgrade(), weak.upgrade()) else {
                     return;
                 };
-                if s.cancelled() || c.current_id() != Some(s.id) {
+                // Once the recording stops, the rest is written by `process`.
+                if s.cancelled()
+                    || s.audio_done.load(Ordering::SeqCst)
+                    || c.current_id() != Some(s.id)
+                {
                     return;
                 }
-                let Some(live) = s.live.as_ref() else { return };
-                {
-                    let st = s.stream.lock().unwrap();
-                    if !s.hands_free.load(Ordering::SeqCst) || st.paused || st.frozen {
-                        continue;
-                    }
-                }
-                if c.native.holding_keys() {
+                if s.mode() != "dictate" || retry_at.is_some_and(|t| Instant::now() < t) {
                     continue;
                 }
-                let (n, texts) = live.settled();
-                let (segs, shown, prev) = {
-                    let st = s.stream.lock().unwrap();
-                    (st.segs, st.shown.clone(), st.prev.clone())
-                };
-                if std::env::var_os("VOCALIS_VERBOSE").is_some() {
-                    let shape = live.shape();
-                    if last_shape != shape {
-                        eprintln!(
-                            "[vocalis] stream {:.1}s segments={shape} committed={segs} shown_words={}",
-                            t0.elapsed().as_secs_f32(),
-                            shown.len()
-                        );
-                        last_shape = shape;
+                let found = {
+                    let chunks = s.chunks.lock().unwrap();
+                    let mut st = s.stream.lock().unwrap();
+                    let have = st.frames.len() * FRAME_BYTES;
+                    let full = chunks.len() / FRAME_BYTES * FRAME_BYTES;
+                    if full > have {
+                        let more = frame_rms(&chunks[have..full]);
+                        st.frames.extend(more);
                     }
-                }
+                    let threshold = speech_threshold(&st.frames);
+                    let from = st.scan.max(st.cursor / FRAME_BYTES);
+                    phrase_end(&st.frames, from, threshold)
+                        .map(|end| (end, chunks[st.cursor..end * FRAME_BYTES].to_vec()))
+                };
+                let Some((end, clip)) = found else { continue };
                 let settings = c.settings();
-                let (_, expected) = c.dictation_opts(&s, &settings);
-                let settled_raw = texts
-                    .get(segs..n)
-                    .map(|t| {
-                        t.iter()
-                            .filter(|x| !x.is_empty())
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default();
-                let open = live.text_from(n);
-                let mut open_words: Vec<String> =
-                    open.split_whitespace().map(String::from).collect();
-                open_words.pop();
-                let words: Vec<String> = settled_raw
-                    .split_whitespace()
-                    .map(String::from)
-                    .chain(open_words)
-                    .collect();
-
-                if !c.same_window(&s) {
-                    s.stream.lock().unwrap().frozen = true;
-                    continue;
-                }
-                if !s.reserved.load(Ordering::SeqCst) {
-                    c.reserve_slot(&s);
-                }
-                Self::wait_turn(&s).await;
-                if s.cancelled() {
-                    return;
-                }
-                let screen = |w: &[String]| w.iter().map(|x| format!("{x} ")).collect::<String>();
-
-                // Wrong script for the speaker: take the words back, finish from the recording.
-                let check = if n > segs {
-                    settled_raw.clone()
-                } else {
-                    words.join(" ")
+                let continues = s.stream.lock().unwrap().cursor > 0;
+                let text = match c.write_phrase(&s, &clip, continues, &settings).await {
+                    Ok(t) => t,
+                    Err(e) if e.kind == Kind::Cancelled || s.cancelled() => return,
+                    Err(_) => {
+                        // Try again a little later; this stretch stays in the
+                        // next sentence, or in the end of the dictation.
+                        retry_at = Some(Instant::now() + Duration::from_secs(1));
+                        continue;
+                    }
                 };
-                if settings.engine == "hybrid"
-                    && !check.is_empty()
-                    && lang::needs_audio_check(&check, &expected)
+                retry_at = None;
                 {
-                    c.rewrite(&s, &screen(&shown), "").await;
                     let mut st = s.stream.lock().unwrap();
-                    st.shown.clear();
-                    st.paused = true;
-                    continue;
+                    st.scan = end;
+                    // Nothing understood: the stretch goes with the next
+                    // one, which gives it more to go on.
+                    if !text.is_empty() {
+                        st.cursor = end * FRAME_BYTES;
+                    }
                 }
-
-                if n > segs && !settled_raw.is_empty() {
-                    // A phrase ended: clean it up and correct its words in place.
-                    let d = match c.clean_phrase(&s, &settled_raw, &settings).await {
-                        Ok(d) => d,
-                        Err(_) => return,
-                    };
-                    if s.cancelled() {
-                        return;
-                    }
-                    if d.wrong_language {
-                        c.rewrite(&s, &screen(&shown), "").await;
-                        let mut st = s.stream.lock().unwrap();
-                        st.shown.clear();
-                        st.paused = true;
-                        continue;
-                    }
-                    let clean = prompts::apply_snippets(
-                        &memory::apply_corrections(d.text.trim(), &settings.corrections),
-                        &settings.snippets,
-                    );
-                    let settled_count = settled_raw.split_whitespace().count();
-                    let extra: Vec<String> = shown
-                        .get(settled_count..)
-                        .map(|x| x.to_vec())
-                        .unwrap_or_default();
-                    let target = if clean.is_empty() {
-                        screen(&extra)
-                    } else {
-                        format!("{clean} {}", screen(&extra))
-                    };
-                    if !c.same_window(&s) {
-                        s.stream.lock().unwrap().frozen = true;
-                        continue;
-                    }
-                    let ok = c.rewrite(&s, &screen(&shown), &target).await;
-                    let mut st = s.stream.lock().unwrap();
-                    if !ok {
-                        st.frozen = true;
-                        continue;
-                    }
-                    st.segs = n;
-                    if !clean.is_empty() {
-                        st.typed.push(clean);
-                    }
-                    st.prev = extra.clone();
-                    st.shown = extra;
-                    continue;
-                }
-                if n > segs {
-                    s.stream.lock().unwrap().segs = n;
-                    continue;
-                }
-
-                // Words that held still since the last look.
-                let stable = words
-                    .iter()
-                    .zip(prev.iter())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                s.stream.lock().unwrap().prev = words.clone();
-                let want = &words[..stable];
-                if want.len() <= shown.len() && shown.starts_with(want) {
-                    continue; // nothing new (a word is never taken back just for being unstable)
-                }
-                let ok = c.rewrite(&s, &screen(&shown), &screen(want)).await;
-                let mut st = s.stream.lock().unwrap();
-                if ok {
-                    st.shown = want.to_vec();
-                } else {
-                    st.frozen = true;
+                if !text.is_empty() {
+                    c.type_phrase(&s, text).await;
                 }
             }
         });
         *s.streamer.lock().unwrap() = Some(h);
     }
 
-    /// End of a streamed dictation: the words typed for the unfinished phrase
-    /// are replaced by its cleaned text, and the dictation is saved.
+    /// End of a dictation typed sentence by sentence: the last stretch of
+    /// the recording is written and typed, and the dictation is saved.
     async fn finish_streamed(
         &self,
         s: &Arc<Session>,
@@ -1414,109 +1437,61 @@ impl Controller {
         live_text: &str,
     ) -> Result<(), GeminiError> {
         let settings = self.settings();
-        let (typed, segs, shown, paused, frozen) = {
+        let (cursor, typed, pending, frozen) = {
             let st = s.stream.lock().unwrap();
-            (
-                st.typed.clone(),
-                st.segs,
-                st.shown.clone(),
-                st.paused,
-                st.frozen,
-            )
+            (st.cursor, st.typed.clone(), st.pending.clone(), st.frozen)
         };
-        let rest_raw = s
-            .live
-            .as_ref()
-            .map(|l| l.text_from(segs))
-            .unwrap_or_default();
-        let live_broken = s.live.as_ref().is_some_and(|l| l.error().is_some());
+        let tail = pcm.get(cursor..).unwrap_or(&[]);
+        let threshold = speech_threshold(&frame_rms(pcm));
+        let speech = frame_rms(tail).iter().filter(|&&r| r >= threshold).count();
         let mut warning = None;
-        let mut engine = "stream";
-        let screen: String = shown.iter().map(|x| format!("{x} ")).collect();
-        let rest = if frozen {
-            // The screen may have changed: type only the words not shown yet, as heard.
-            rest_raw
-                .split_whitespace()
-                .skip(shown.len())
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else if rest_raw.is_empty() && !paused && !live_broken {
-            String::new()
-        } else if paused || live_broken {
-            // Take the rest from the recording; the typed part must not repeat.
-            engine = "stream+audio";
-            let (opts, _) = self.dictation_opts(s, &settings);
-            let o = prompts::DictationOpts {
-                from_audio: true,
-                with_hint: !rest_raw.is_empty(),
-                ..opts
-            };
-            let mut parts = vec![wav_part(pcm)];
-            if !rest_raw.is_empty() {
-                parts.push(json!({ "text": prompts::dictation_user_text(&rest_raw) }));
-            }
-            parts.push(json!({ "text": format!("{AUDIO_INSTRUCTION}\nThis text was already typed from the start of the recording; write ONLY what was said after it, without repeating any of it:\n{}", prompts::fence(&typed.join(" "))) }));
-            let req = AiRequest {
-                system: prompts::dictation_system(&o),
-                parts,
-                thinking: "minimal",
-                timeout: Duration::from_millis(30000),
-                temperature: 0.1,
-                detail: true,
-            };
-            match self
-                .ask_ai(
-                    self.api_key(),
-                    settings.text_model.clone(),
-                    req,
-                    s.cancel.clone(),
-                )
-                .await
-            {
-                Ok(d) => d.text,
+        let rest = if speech >= 6 {
+            match self.write_phrase(s, tail, cursor > 0, &settings).await {
+                Ok(t) => t,
                 Err(e) if e.kind == Kind::Cancelled || s.cancelled() => return Ok(()),
                 Err(e) => {
                     warning = Some(format!(
-                        "{}. Inserted the raw transcript for the end",
+                        "{}. The end of the dictation was not typed",
                         e.message
                     ));
-                    rest_raw.clone()
+                    String::new()
                 }
             }
         } else {
-            self.clean_phrase(s, &rest_raw, &settings).await?.text
+            String::new()
         };
         if s.cancelled() {
             return Ok(());
         }
-        let rest = if frozen {
-            rest
+        let end: Vec<String> = pending
+            .into_iter()
+            .chain((!rest.is_empty()).then_some(rest))
+            .collect();
+        let end_text = end.join(" ");
+        let how = if end_text.is_empty() {
+            s.release();
+            Some("typed")
+        } else if frozen {
+            self.deliver(s, &end_text, &settings, None).await
         } else {
-            prompts::apply_snippets(
-                &memory::apply_corrections(rest.trim(), &settings.corrections),
-                &settings.snippets,
-            )
-        };
-        let how = if frozen || screen.is_empty() {
-            if rest.is_empty() {
+            Self::wait_turn(s).await;
+            let t = if settings.trailing_space {
+                format!("{end_text} ")
+            } else {
+                end_text.clone()
+            };
+            let n = self.native.clone();
+            let paste = paste_only(s.app.as_ref());
+            let ok = self.same_window(s)
+                && rt::spawn_blocking(move || n.type_live(&t, paste))
+                    .await
+                    .unwrap_or(false);
+            if ok {
                 s.release();
                 Some("typed")
             } else {
-                self.deliver(s, &rest, &settings, None).await
+                self.deliver(s, &end_text, &settings, None).await
             }
-        } else {
-            // Correct the words already typed into the final text.
-            Self::wait_turn(s).await;
-            let target = if rest.is_empty() {
-                String::new()
-            } else if settings.trailing_space {
-                format!("{rest} ")
-            } else {
-                rest.clone()
-            };
-            let ok = self.same_window(s) && self.rewrite(s, &screen, &target).await;
-            s.release();
-            Some(if ok { "typed" } else { "failed" })
         };
         if s.cancelled() {
             return Ok(());
@@ -1524,9 +1499,10 @@ impl Controller {
         let text = typed
             .iter()
             .map(String::as_str)
-            .chain((!rest.is_empty()).then_some(rest.as_str()))
+            .chain((!end_text.is_empty()).then_some(end_text.as_str()))
             .collect::<Vec<_>>()
             .join(" ");
+        let engine = "stream";
         self.state.lock().unwrap().last_text = text.clone();
         let words = prompts::count_words(&text);
         let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;

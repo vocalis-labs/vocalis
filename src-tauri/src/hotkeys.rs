@@ -847,6 +847,11 @@ thread_local! {
 }
 
 fn os_key_down(code: KeyCode) -> bool {
+    // While Vocalis types past held keys it lifts them for a moment: they
+    // still count as down.
+    if crate::input::lifting() {
+        return true;
+    }
     (unsafe { GetAsyncKeyState((code & 0xFF) as i32) } as u16 & 0x8000) != 0
 }
 
@@ -1050,6 +1055,12 @@ impl Hotkeys {
     /// combine with: a push-to-talk shortcut, or any modifier.
     pub fn holding_keys(&self) -> bool {
         self.inner.lock().m.holding_keys()
+    }
+
+    /// True while the person physically holds this virtual key (the hook
+    /// ignores keys Vocalis injects; codes it keeps may carry EXT).
+    pub fn is_held(&self, vk: KeyCode) -> bool {
+        self.inner.lock().m.held.iter().any(|&k| k & 0xFF == vk)
     }
 
     /// Wall-clock ms of the last key press not injected by Vocalis.
