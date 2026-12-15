@@ -177,12 +177,20 @@ fn work_area_at_cursor(app: &AppHandle) -> Option<(f64, f64, f64, f64, f64)> {
     ))
 }
 
+/// A copy of the tray icon, taken without keeping the lock. Tray calls made
+/// off the main thread wait for the main thread, and the main thread also
+/// takes this lock (in refresh_tray), so holding it across a tray call can
+/// freeze the whole app: the pill stops moving and nothing responds.
+fn tray_icon() -> Option<TrayIcon> {
+    shared().tray.lock().unwrap().clone()
+}
+
 fn set_tray_recording(rec: bool) {
     let sh = shared();
     if sh.recording_icon.swap(rec, Ordering::SeqCst) == rec {
         return;
     }
-    if let Some(t) = sh.tray.lock().unwrap().as_ref() {
+    if let Some(t) = tray_icon() {
         let bytes: &[u8] = if rec {
             include_bytes!("../../assets/tray-rec@2x.png")
         } else {
@@ -416,7 +424,7 @@ fn refresh_tray(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(menu) = tray_menu(&app2)
-            && let Some(t) = shared().tray.lock().unwrap().as_ref()
+            && let Some(t) = tray_icon()
         {
             let _ = t.set_menu(Some(menu));
         }
