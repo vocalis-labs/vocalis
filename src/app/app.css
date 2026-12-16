@@ -660,6 +660,15 @@ p {
   align-items: center;
   padding: 10px 12px 10px 20px;
 }
+.modes { display: grid; gap: 16px; }
+.mode-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px 32px; gap: 8px; align-items: center; padding: 12px 12px 12px 20px; }
+.mode-name { font-weight: 600; }
+.flip svg { transform: rotate(180deg); }
+.set .ctl.mode-apps { display: grid; justify-content: stretch; gap: 6px; min-width: 0; }
+.mode-apps .btn { justify-self: start; }
+.rule.mode-app { grid-template-columns: minmax(0, 1fr) 150px 32px; padding: 0; }
+.mode .input, .mode .select { min-width: 0; }
+.mode { min-width: 0; overflow: hidden; }
 .rule-head {
   min-height: 0;
   padding-top: 12px;

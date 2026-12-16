@@ -26,6 +26,37 @@ pub struct AppStyleRule {
     pub style: String,
 }
 
+/// An app or website a Mode is for: part of the app's file name
+/// (`slack.exe`) or of the window title (`Gmail`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeMatch {
+    #[serde(rename = "match")]
+    pub match_: String,
+    /// "process" or "title"
+    pub field: String,
+}
+
+/// A Mode: how Vocalis writes in the apps and websites it is for. An empty
+/// value keeps the main setting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppMode {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    pub apps: Vec<ModeMatch>,
+    /// "" or one of the styles.
+    pub style: String,
+    /// The person's own words to the writing model, for this Mode.
+    pub instructions: String,
+    pub output_language: String,
+    pub text_model: String,
+    /// "" | "type" | "paste"
+    pub insert_method: String,
+    /// Press Enter after the text, for example to send a chat message.
+    pub press_enter: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotkeyCombos {
     /// Key names as uiohook-napi spells them: "Ctrl", "Meta", "Alt", "Shift",
@@ -56,7 +87,10 @@ pub struct Settings {
     pub output_language: String,
     pub cleanup: bool,
     pub default_style: String,
+    /// Kept as it was for older versions; Modes replaced it.
     pub app_styles: Vec<AppStyleRule>,
+    /// The first Mode that is on and matches the window in front is used.
+    pub modes: Vec<AppMode>,
     pub dictionary: Vec<String>,
     pub snippets: Vec<Snippet>,
     /// Write `{date}` and `{time}` in snippets in Bangla.

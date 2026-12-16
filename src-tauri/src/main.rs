@@ -1625,6 +1625,10 @@ impl Native for RealNative {
     fn copy_text(&self, text: &str) -> bool {
         input::copy_text(text)
     }
+    fn press_enter(&self) -> bool {
+        input::tap(0x0D, &[]);
+        true
+    }
     fn text_near_cursor(&self) -> Option<controller::NearCursor> {
         use context::FieldKind;
         // About 400 characters in all: more before the cursor than after it.

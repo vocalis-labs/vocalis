@@ -77,7 +77,7 @@ pub fn defaults() -> Settings {
         field: f.into(),
         style: s.into(),
     };
-    Settings {
+    let mut s = Settings {
         hotkeys: HotkeyCombos {
             dictate: combo(&["Ctrl", "Meta"]),
             hands_free: combo(&["Ctrl", "Meta", "Space"]),
@@ -113,6 +113,7 @@ pub fn defaults() -> Settings {
             rule("idea64.exe", "process", "code"),
             rule("pycharm64.exe", "process", "code"),
         ],
+        modes: vec![],
         dictionary: vec![],
         snippets: vec![],
         bangla_dates: false,
@@ -139,7 +140,120 @@ pub fn defaults() -> Settings {
         silence_stop_seconds: 0,
         toggle_mode: false,
         paused: false,
+    };
+    s.modes = modes_from_rules(&s.app_styles);
+    s
+}
+
+pub const MAX_MODES: usize = 30;
+
+/// The App styles rules of older versions as Modes: one Mode per style, in
+/// the order the styles first appear, with that style's apps in order.
+pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
+    let mut modes: Vec<AppMode> = Vec::new();
+    for r in rules {
+        let i = match modes.iter().position(|m| m.style == r.style) {
+            Some(i) => i,
+            None => {
+                let name = match r.style.as_str() {
+                    "formal" => "Formal writing",
+                    "casual" => "Chat",
+                    "code" => "Code",
+                    "verbatim" => "Word for word",
+                    _ => "Automatic",
+                };
+                modes.push(AppMode {
+                    id: r.style.clone(),
+                    name: name.into(),
+                    on: true,
+                    apps: vec![],
+                    style: r.style.clone(),
+                    instructions: String::new(),
+                    output_language: String::new(),
+                    text_model: String::new(),
+                    insert_method: String::new(),
+                    press_enter: false,
+                });
+                modes.len() - 1
+            }
+        };
+        if modes[i].apps.len() < 50 {
+            modes[i].apps.push(ModeMatch {
+                match_: r.match_.clone(),
+                field: r.field.clone(),
+            });
+        }
     }
+    modes
+}
+
+/// `""` or one of `list`.
+fn empty_or_one_of(v: Option<&Value>, list: &[&str]) -> Option<String> {
+    match v {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(t)) if t.is_empty() => Some(String::new()),
+        _ => one_of(v, list),
+    }
+}
+
+/// One Mode from a page or a file; `None` if it is not one.
+fn clean_mode(x: &Value) -> Option<AppMode> {
+    let o = x.as_object()?;
+    let id = js_str(o.get("id"), 40)?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let name = js_trim(js_str(o.get("name"), 60).unwrap_or("")).to_string();
+    let apps = o
+        .get("apps")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .take(100)
+                .filter_map(|m| {
+                    let m = m.as_object()?;
+                    let text = js_trim(js_str(m.get("match"), 120)?);
+                    let field = one_of(m.get("field"), &["process", "title"])?;
+                    (!text.is_empty()).then(|| ModeMatch {
+                        match_: text.to_string(),
+                        field,
+                    })
+                })
+                .take(50)
+                .collect()
+        })
+        .unwrap_or_default();
+    let text_model = match o.get("textModel").and_then(Value::as_str) {
+        None | Some("") => String::new(),
+        Some(m) if m.len() <= 100 && valid_model(m) => m.to_string(),
+        Some(_) => return None,
+    };
+    let instructions: String = o
+        .get("instructions")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(1000)
+        .collect();
+    Some(AppMode {
+        id: id.to_string(),
+        name: if name.is_empty() { "Mode".into() } else { name },
+        on: o.get("on").and_then(Value::as_bool).unwrap_or(true),
+        apps,
+        style: empty_or_one_of(o.get("style"), STYLES)?,
+        instructions: instructions.trim().to_string(),
+        output_language: empty_or_one_of(o.get("outputLanguage"), OUTPUT_LANGUAGES)?,
+        text_model,
+        insert_method: empty_or_one_of(o.get("insertMethod"), INSERT_METHODS)?,
+        press_enter: o
+            .get("pressEnter")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
 }
 
 // ---------- sanitize helpers (JS semantics) ----------
@@ -441,6 +555,19 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             })
             .take(200)
             .collect();
+    }
+    if let Some(arr) = i.get("modes").and_then(Value::as_array) {
+        let mut seen = HashSet::new();
+        s.modes = arr
+            .iter()
+            .take(100)
+            .filter_map(clean_mode)
+            .filter(|m| seen.insert(m.id.clone()))
+            .take(MAX_MODES)
+            .collect();
+    } else if i.contains_key("appStyles") {
+        // Settings from a version before Modes.
+        s.modes = modes_from_rules(&s.app_styles);
     }
     s
 }
@@ -1557,6 +1684,81 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn modes_take_over_the_old_app_styles_grouped_by_style() {
+        let d = defaults();
+        let ids: Vec<_> = d.modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["formal", "casual", "code"]);
+        assert_eq!(d.modes[0].name, "Formal writing");
+        assert!(
+            d.modes[0]
+                .apps
+                .iter()
+                .any(|a| a.match_ == "Gmail" && a.field == "title")
+        );
+        // A settings file from 1.8: appStyles and no modes.
+        let s = sanitize(
+            &json!({ "appStyles": [
+                { "match": "slack.exe", "field": "process", "style": "casual" },
+                { "match": "Docs", "field": "title", "style": "formal" },
+                { "match": "discord.exe", "field": "process", "style": "casual" }
+            ] }),
+            &d,
+        );
+        assert_eq!(s.modes.len(), 2);
+        assert_eq!(s.modes[0].style, "casual");
+        assert_eq!(s.modes[0].apps.len(), 2);
+        assert_eq!(s.modes[1].apps[0].match_, "Docs");
+        assert!(
+            s.modes
+                .iter()
+                .all(|m| m.on && !m.press_enter && m.instructions.is_empty())
+        );
+        // Once there are modes, they win, even when empty.
+        let s = sanitize(&json!({ "appStyles": [], "modes": [] }), &d);
+        assert!(s.modes.is_empty());
+    }
+
+    #[test]
+    fn modes_from_a_page_are_checked() {
+        let d = defaults();
+        let good = json!({ "id": "chat-1", "name": "  Chat  ", "apps": [{ "match": " slack.exe ", "field": "process" }, { "match": "", "field": "process" }, { "match": "x", "field": "other" }],
+            "style": "casual", "instructions": "x".repeat(1500), "outputLanguage": "bn", "textModel": "", "insertMethod": "paste", "pressEnter": true });
+        let s = sanitize(
+            &json!({ "modes": [
+            good.clone(),
+            good.clone(),
+            { "id": "bad id!", "name": "x", "apps": [] },
+            { "id": "s", "name": "x", "apps": [], "style": "shouty" },
+            { "id": "m", "name": "x", "apps": [], "textModel": "bad model!" },
+            { "id": "l", "name": "", "apps": [], "outputLanguage": "fr" },
+            { "id": "e", "apps": [] }
+        ] }),
+            &d,
+        );
+        let ids: Vec<_> = s.modes.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["chat-1", "e"], "duplicates and bad values dropped");
+        let m = &s.modes[0];
+        assert_eq!(m.name, "Chat");
+        assert_eq!(m.apps.len(), 1);
+        assert_eq!(m.apps[0].match_, "slack.exe");
+        assert_eq!(m.instructions.chars().count(), 1000);
+        assert_eq!(
+            (m.output_language.as_str(), m.insert_method.as_str()),
+            ("bn", "paste")
+        );
+        assert!(m.press_enter && m.on);
+        assert_eq!(s.modes[1].name, "Mode");
+        assert_eq!(s.modes[1].style, "");
+        let many: Vec<Value> = (0..40)
+            .map(|i| json!({ "id": format!("m{i}"), "apps": [] }))
+            .collect();
+        assert_eq!(
+            sanitize(&json!({ "modes": many }), &d).modes.len(),
+            MAX_MODES
+        );
+    }
+
     use super::*;
 
     /// Throwaway data folder under the system temp folder, removed on drop.
