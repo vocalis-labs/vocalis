@@ -30,30 +30,34 @@ pub fn get_active_app() -> Option<AppInfo> {
         };
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        let mut process = String::new();
-        if pid != 0 {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if !h.is_null() {
-                let mut name_buf = vec![0u16; 1024];
-                let mut size = name_buf.len() as u32;
-                if QueryFullProcessImageNameW(
-                    h,
-                    PROCESS_NAME_WIN32,
-                    name_buf.as_mut_ptr(),
-                    &mut size,
-                ) != 0
-                {
-                    let full = String::from_utf16_lossy(&name_buf[..size as usize]);
-                    process = basename(&full).to_string();
-                }
-                CloseHandle(h);
-            }
-        }
         Some(AppInfo {
-            process: process.to_lowercase(),
+            process: process_name(pid).unwrap_or_default(),
             title,
             pid,
             hwnd: hwnd as isize,
+        })
+    }
+}
+
+/// The lower-case exe name of a process, e.g. "chrome.exe".
+pub fn process_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut name_buf = vec![0u16; 1024];
+        let mut size = name_buf.len() as u32;
+        let ok =
+            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, name_buf.as_mut_ptr(), &mut size)
+                != 0;
+        CloseHandle(h);
+        ok.then(|| {
+            let full = String::from_utf16_lossy(&name_buf[..size as usize]);
+            basename(&full).to_lowercase()
         })
     }
 }
