@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-16
+
 ### Added
 - Bangla writing controls in Settings > Language. **Bangla: address people
   as** keeps আপনি, তুমি or তুই in Bangla text even when you say another
@@ -321,7 +323,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...v1.9.1
