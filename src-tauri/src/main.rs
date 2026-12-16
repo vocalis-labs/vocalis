@@ -1970,6 +1970,11 @@ fn apply_startup(app: &AppHandle, on: bool) {
 fn main() {
     let hidden = std::env::args().any(|a| a == "--hidden");
     tauri::Builder::default()
+        // No raw keyboard input for the windows: Windows does not call the
+        // shortcut hook of a process that registered for it, so the
+        // shortcuts (and recording a new one) would stop while a Vocalis
+        // window is in front. Vocalis uses no device events.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // A late start from Windows at sign-in leaves the open one alone.
             if !args.iter().any(|a| a == "--hidden") {

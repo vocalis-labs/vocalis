@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Changing a shortcut in Settings works again: the keys you press are
+  picked up, and you can try again right away. Holding Dictate also works
+  while a Vocalis window is in front.
+
 ## [1.9.0] - 2026-12-16
 
 ### Added
