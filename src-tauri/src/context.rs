@@ -6,7 +6,8 @@
 //!   text. It never reads the text.
 //! * `text_around` reads at most `max` characters on each side of the cursor,
 //!   only inside that field (Chromium and Firefox let a text range run on
-//!   into the rest of the page), and never in a password field.
+//!   into the rest of the page), never in a password field, and only in a
+//!   field that says it takes text.
 //!
 //! Every call goes to one worker thread and waits at most `limit`: the first
 //! call into an app can take 30–700 ms, and a hung app must never hold up a
@@ -75,6 +76,8 @@ pub(crate) struct Facts {
     /// From the Value pattern; `None` when the element has none (Word).
     pub read_only: Option<bool>,
     pub has_text: bool,
+    /// UI Automation's framework id, as in `Field::framework`.
+    pub framework: String,
 }
 
 const EDIT: i32 = 50004;
@@ -126,6 +129,12 @@ pub(crate) fn classify(f: &Facts) -> (FieldKind, Editable) {
         }
     } else {
         match f.read_only {
+            // Firefox reports the read-only page, not the field, when the
+            // page put the cursor in a field as it loaded (a search box, a
+            // login form), and it has no caret to tell them apart. Not known.
+            Some(true) if kind == FieldKind::Document && f.framework == "Gecko" => {
+                Editable::Unknown
+            }
             Some(true) => Editable::No,
             Some(false) => Editable::Yes,
             // Word: no Value pattern. A focusable document with text in it
@@ -183,7 +192,9 @@ fn worker() -> Option<&'static Sender<Job>> {
                         match job.ask {
                             Ask::Field => focused(&uia).map(|(f, _)| (f, None)),
                             Ask::Around(max) => focused(&uia).map(|(f, e)| {
-                                let a = if f.password || f.editable == Editable::No {
+                                // Only a field that says it takes text: an
+                                // unknown one may be a page that is only read.
+                                let a = if f.password || f.editable != Editable::Yes {
                                     None
                                 } else {
                                     around(&e, max)
@@ -221,8 +232,8 @@ pub fn focused_field(limit: Duration) -> Option<Field> {
 }
 
 /// The focused field and up to `max` characters on each side of the cursor.
-/// The text is `None` for a password field, a field that takes no text, or
-/// one that does not expose its text.
+/// The text is `None` for a password field, a field that does not say it
+/// takes text, or one that does not expose its text.
 pub fn text_around(max: usize, limit: Duration) -> Option<(Field, Option<Around>)> {
     ask(Ask::Around(max), limit)
 }
@@ -252,6 +263,10 @@ unsafe fn automation() -> Option<IUIAutomation> {
 unsafe fn focused(uia: &IUIAutomation) -> Option<(Field, IUIAutomationElement)> {
     unsafe {
         let e = uia.GetFocusedElement().ok()?;
+        let framework = e
+            .CurrentFrameworkId()
+            .map(|b| String::from_utf16_lossy(&b))
+            .unwrap_or_default();
         let read_only = e
             .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .ok()
@@ -272,15 +287,13 @@ unsafe fn focused(uia: &IUIAutomation) -> Option<(Field, IUIAutomationElement)> 
             has_text: e
                 .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
                 .is_ok(),
+            framework: framework.clone(),
         };
         let (kind, editable) = classify(&facts);
         let pid = e.CurrentProcessId().unwrap_or(0) as u32;
         let field = Field {
             process: crate::active_app::process_name(pid).unwrap_or_default(),
-            framework: e
-                .CurrentFrameworkId()
-                .map(|b| String::from_utf16_lossy(&b))
-                .unwrap_or_default(),
+            framework,
             kind,
             editable,
             password: e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false),
@@ -345,6 +358,7 @@ mod tests {
             focusable: true,
             read_only,
             has_text: true,
+            framework: "Chrome".into(),
         }
     }
 
@@ -367,6 +381,19 @@ mod tests {
             classify(&facts(DOCUMENT, Some(true))),
             (FieldKind::Document, Editable::No)
         );
+    }
+
+    #[test]
+    fn a_read_only_firefox_page_is_not_known() {
+        // Firefox reports the page when the page itself focused a field as it
+        // loaded, so its "read-only" says nothing about the field.
+        let mut f = facts(DOCUMENT, Some(true));
+        f.framework = "Gecko".into();
+        assert_eq!(classify(&f), (FieldKind::Document, Editable::Unknown));
+        // Its real fields keep their answer.
+        let mut f = facts(EDIT, Some(true));
+        f.framework = "Gecko".into();
+        assert_eq!(classify(&f), (FieldKind::Edit, Editable::No));
     }
 
     #[test]
