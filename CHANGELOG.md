@@ -8,6 +8,11 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Rarely, text typed while you still held the shortcut turned into Windows
+  shortcuts (for example Win+A opening Quick Settings) when the PC was busy.
+  Vocalis now reads which keys you hold once, when typing starts.
+
 ## [1.8.0] - 2026-12-16
 
 ### Added
