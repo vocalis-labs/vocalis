@@ -83,6 +83,36 @@ function ask({ title, text, ok = t('OK'), cancel = t('Cancel'), danger = false }
   });
 }
 
+// A question with several answers; resolves to the chosen value, or null.
+function choose({ title, text, options }) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const buttons = options.map(([value, label], i) => {
+      const b = h('button', { class: `btn ${i === 0 ? 'primary' : ''}`, type: 'button', text: label });
+      b.addEventListener('click', () => {
+        answer = value;
+        d.close();
+      });
+      return b;
+    });
+    const cancelBtn = h('button', { class: 'btn', type: 'button', text: t('Cancel') });
+    const d = h(
+      'dialog',
+      { class: 'ask', 'aria-labelledby': 'ask-title', 'aria-describedby': text ? 'ask-text' : null },
+      h('div', { class: 'ask-body' }, h('h2', { class: 'ask-title', id: 'ask-title', text: title }), text ? h('p', { class: 'ask-text', id: 'ask-text', text }) : null, h('div', { class: 'ask-actions wrap' }, cancelBtn, ...buttons))
+    );
+    cancelBtn.addEventListener('click', () => d.close());
+    d.addEventListener('click', (e) => e.target === d && d.close());
+    d.addEventListener('close', () => {
+      d.remove();
+      resolve(answer);
+    });
+    document.body.append(d);
+    d.showModal();
+    buttons[0].focus();
+  });
+}
+
 async function save(partial) {
   S.settings = await api.saveSettings(partial);
   renderChrome();
@@ -477,6 +507,7 @@ function entryRow(e) {
   const meta = h(
     'div',
     { class: 'meta' },
+    e.pinned ? h('span', { class: 'tag', text: t('Pinned') }) : null,
     e.mode === 'command' ? h('span', { class: 'tag', text: t('Command') }) : null,
     failed ? h('span', { class: 'tag fail', text: t('Failed') }) : null,
     partial ? h('span', { class: 'tag', text: t('Raw transcript') }) : null,
@@ -527,6 +558,25 @@ function entryRow(e) {
         onclick: () => startRerun(e, mid),
       })
     );
+  const pin = h('button', {
+    class: 'ghost icon-btn',
+    type: 'button',
+    'aria-pressed': String(!!e.pinned),
+    title: e.pinned ? t('Unpin') : t('Pin: keep it when old history is removed'),
+    'aria-label': e.pinned ? t('Unpin') : t('Pin'),
+    html: window.icon(e.pinned ? 'pin-off' : 'pin', 16),
+    onclick: async () => {
+      pin.disabled = true;
+      const ok = await api.historyPin(e.id, !e.pinned).catch(() => false);
+      pin.disabled = false;
+      if (!ok) return;
+      e.pinned = !e.pinned;
+      note(e.pinned ? t('Pinned') : t('Unpinned'));
+      if (current === 'history') historyReload?.();
+      else if (current === 'home' && !editing()) render(true);
+    },
+  });
+  actions.append(pin);
   if (!failed && e.text) actions.append(h('button', { class: 'ghost icon-btn', type: 'button', title: t('Copy'), 'aria-label': t('Copy'), html: window.icon('copy', 16), onclick: () => api.copy(e.text).then(() => note(t('Copied'))) }));
   actions.append(
     h('button', {
@@ -657,16 +707,18 @@ function keepRow(anchor) {
 
 function history() {
   const list = h('div', {});
+  const insights = insightsCard();
   const load = async () => {
-    let items = await api.history(historyQuery);
+    let items = await api.history(historyQuery, historyFilter === 'pinned');
     if (historyFilter === 'failed') items = items.filter((x) => x.status !== 'ok');
+    insights.reload();
     if (!items.length) {
       list.replaceChildren(
         h(
           'div',
           { class: 'card empty' },
-          h('strong', { text: historyQuery ? t('No matches') : historyFilter === 'failed' ? t('No failed dictations') : t('No history yet') }),
-          historyQuery ? t('Try another word.') : S.settings.historyEnabled ? t('Everything you dictate is kept here, encrypted on this PC.') : t('History is off. Failed dictations are still kept so you can retry them.')
+          h('strong', { text: historyQuery ? t('No matches') : historyFilter === 'failed' ? t('No failed dictations') : historyFilter === 'pinned' ? t('Nothing pinned') : t('No history yet') }),
+          historyQuery ? t('Try another word.') : historyFilter === 'pinned' ? t('Pin a dictation to keep it when old history is removed.') : S.settings.historyEnabled ? t('Everything you dictate is kept here, encrypted on this PC.') : t('History is off. Failed dictations are still kept so you can retry them.')
         )
       );
       return;
@@ -703,6 +755,7 @@ function history() {
     ...[
       ['all', t('All')],
       ['failed', t('Needs retry')],
+      ['pinned', t('Pinned')],
     ].map(([id, label]) =>
       h('button', {
         type: 'button',
@@ -737,9 +790,19 @@ function history() {
     text: t('Export'),
     title: t('Save every dictation as a file in a folder you choose (not encrypted)'),
     onclick: async () => {
+      const format = await choose({
+        title: t('Export history'),
+        text: t('Every dictation goes into one file in a folder you choose. The file is not encrypted.'),
+        options: [
+          ['md', t('Markdown')],
+          ['json', t('JSON')],
+          ['srt', t('Subtitles (SRT)')],
+        ],
+      });
+      if (!format) return;
       let path;
       try {
-        path = await api.exportHistory();
+        path = await api.exportHistory(format);
       } catch (e) {
         await ask({ title: t('History wasn’t exported'), text: String(e), cancel: null });
         return;
@@ -752,11 +815,52 @@ function history() {
   load();
   return [
     pageHead(t('History'), t('Stored on this PC and encrypted with your Windows account. Retry runs a saved recording again and types the result where your cursor was.'), h('div', { class: 'head-actions' }, exportBtn, clear)),
+    insights.el,
     h('div', { class: 'toolbar' }, h('div', { class: 'search' }, ic('search', 16), search), seg),
     list,
   ];
 }
 let historyReload = null;
+let insightsOpen = false;
+
+// History > Insights: words per day for the last 30 days and the top apps.
+function insightsCard() {
+  const summary = h('summary', {}, h('span', { class: 'ins-title', text: t('Last 30 days') }), h('span', { class: 'ins-sum mono' }));
+  const body = h('div', { class: 'ins-body' });
+  const el = h('details', { class: 'card insights' }, summary, body);
+  el.open = insightsOpen;
+  el.addEventListener('toggle', () => (insightsOpen = el.open));
+  const reload = async () => {
+    const v = await api.historyInsights().catch(() => null);
+    if (!v) return;
+    const nf = new Intl.NumberFormat(dateLocale());
+    summary.lastChild.textContent = t('{n} words', { n: nf.format(v.totalWords) });
+    const max = Math.max(1, ...v.days.map((d) => d.words));
+    const dayName = (d) => new Date(`${d.date}T12:00:00`).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
+    const busiest = v.days.reduce((a, d) => (d.words > a.words ? d : a), v.days[0]);
+    const bars = h(
+      'div',
+      { class: 'bars', role: 'img', 'aria-label': t('Words per day, {from} to {to}', { from: dayName(v.days[0]), to: dayName(v.days[v.days.length - 1]) }) },
+      ...v.days.map((d) => {
+        const b = h('div', { class: 'bar' + (d.words ? '' : ' none'), title: `${dayName(d)}: ${t('{n} words', { n: nf.format(d.words) })}` });
+        b.style.height = `${d.words ? Math.max(4, Math.round((d.words / max) * 100)) : 2}%`;
+        return b;
+      })
+    );
+    const facts = h(
+      'div',
+      { class: 'stats ins-stats' },
+      stat(t('Words dictated'), nf.format(v.totalWords)),
+      stat(t('Dictations'), nf.format(v.dictations)),
+      stat(t('Busiest day'), busiest.words ? dayName(busiest) : '–')
+    );
+    const apps = v.apps.length
+      ? h('div', { class: 'ins-apps' }, h('div', { class: 'label', text: t('Top apps') }), ...v.apps.map((a) => h('div', { class: 'ins-app' }, h('span', { text: a.app }), h('span', { class: 'mono', text: nf.format(a.words) }))))
+      : null;
+    body.replaceChildren(bars, facts, apps);
+  };
+  return { el, reload };
+}
 
 // ---------- Dictionary ----------
 // A note for the Dictionary page that outlives its redraw.

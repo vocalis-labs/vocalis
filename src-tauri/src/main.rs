@@ -1032,9 +1032,47 @@ async fn models(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
 }
 
 #[tauri::command]
-async fn history(app: AppHandle, window: WebviewWindow, q: String) -> CmdResult<Vec<HistoryEntry>> {
+async fn history(
+    app: AppHandle,
+    window: WebviewWindow,
+    q: String,
+    pinned: Option<bool>,
+) -> CmdResult<Vec<HistoryEntry>> {
     guard(&window, &["app"])?;
-    Ok(state(&app).store.lock().unwrap().query_history(&q, 300))
+    Ok(state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .query_history_pinned(&q, 300, pinned.unwrap_or(false)))
+}
+
+/// Pins or unpins a dictation: pinned ones are kept by "Keep history for".
+#[tauri::command]
+async fn history_pin(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    pinned: bool,
+) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    Ok(state(&app).store.lock().unwrap().set_pinned(&id, pinned))
+}
+
+/// Words per day for the last 30 days and the top apps. `offset_minutes`
+/// is the page's local time minus UTC.
+#[tauri::command]
+async fn history_insights(
+    app: AppHandle,
+    window: WebviewWindow,
+    offset_minutes: i64,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let offset = offset_minutes.clamp(-14 * 60, 14 * 60);
+    Ok(state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .insights(types::now_ms(), offset))
 }
 
 #[tauri::command]
@@ -1058,9 +1096,18 @@ static LAST_EXPORT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 /// used, or Documents) and writes it there as Markdown or plain text.
 /// Returns the path, or "" when the person cancels.
 #[tauri::command]
-async fn export_history(app: AppHandle, window: WebviewWindow) -> CmdResult<String> {
+async fn export_history(
+    app: AppHandle,
+    window: WebviewWindow,
+    format: Option<String>,
+) -> CmdResult<String> {
     guard(&window, &["app"])?;
-    let md = state(&app).store.lock().unwrap().history_markdown();
+    let format = match format.as_deref() {
+        Some("json") => "json",
+        Some("srt") => "srt",
+        _ => "md",
+    };
+    let md = state(&app).store.lock().unwrap().history_export(format);
     let last = LAST_EXPORT.lock().unwrap().clone();
     let dir = match last.as_deref().and_then(|p| p.parent()) {
         Some(d) if d.is_dir() => d.to_path_buf(),
@@ -1069,20 +1116,18 @@ async fn export_history(app: AppHandle, window: WebviewWindow) -> CmdResult<Stri
     let stamp = store::utc_minute(types::now_ms())
         .replace([' ', ':'], "-")
         .replace("-UTC", "");
-    let name = format!("Vocalis history {stamp}.md");
+    let name = format!("Vocalis history {stamp}.{format}");
+    let filters: &'static [(&str, &str)] = match format {
+        "json" => &[("JSON (*.json)", "*.json")],
+        "srt" => &[("Subtitles (*.srt)", "*.srt")],
+        _ => &[("Markdown (*.md)", "*.md"), ("Text (*.txt)", "*.txt")],
+    };
     let owner = win::hwnd_of(&window) as isize;
     let title = i18n::tr(&ui_language(&app), "Export history");
-    let picked = tokio::task::spawn_blocking(move || {
-        win::save_as(
-            owner as _,
-            &title,
-            &dir,
-            &name,
-            &[("Markdown (*.md)", "*.md"), ("Text (*.txt)", "*.txt")],
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let picked =
+        tokio::task::spawn_blocking(move || win::save_as(owner as _, &title, &dir, &name, filters))
+            .await
+            .map_err(|e| e.to_string())?;
     let Some(path) = picked else {
         return Ok(String::new());
     };
@@ -2106,7 +2151,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, history_pin, history_insights, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,

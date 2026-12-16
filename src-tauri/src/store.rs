@@ -1620,22 +1620,62 @@ impl Store {
         let expired: Vec<String> = self
             .history
             .iter()
-            .filter(|h| h.ts < cutoff && h.has_audio)
+            .filter(|h| h.ts < cutoff && h.has_audio && !is_pinned(h))
             .map(|h| h.id.clone())
             .collect();
         for id in &expired {
             self.delete_audio(id);
         }
-        self.history.retain(|h| h.ts >= cutoff);
+        // Pinned dictations stay, with their recordings.
+        self.history.retain(|h| h.ts >= cutoff || is_pinned(h));
         if self.history.len() != before {
             self.save_history();
         }
     }
 
     /// Newest first; `q` matches text or raw, case-insensitive.
-    /// All dictations as Markdown, newest first (History > Export).
-    pub fn history_markdown(&self) -> String {
-        history_markdown(&self.query_history("", usize::MAX))
+    /// Pins or unpins a dictation; false when there is no such dictation.
+    pub fn set_pinned(&mut self, id: &str, on: bool) -> bool {
+        let Some(h) = self.history.iter_mut().find(|h| h.id == id) else {
+            return false;
+        };
+        if on {
+            h.extra.insert("pinned".into(), Value::Bool(true));
+        } else {
+            h.extra.remove("pinned");
+        }
+        self.save_history();
+        true
+    }
+
+    /// Like [`Store::query_history`], only pinned dictations when asked.
+    pub fn query_history_pinned(
+        &self,
+        q: &str,
+        limit: usize,
+        pinned_only: bool,
+    ) -> Vec<HistoryEntry> {
+        if !pinned_only {
+            return self.query_history(q, limit);
+        }
+        let mut all = self.query_history(q, usize::MAX);
+        all.retain(is_pinned);
+        all.truncate(limit);
+        all
+    }
+
+    /// Words per day for the last 30 days and the top apps (History > Insights).
+    pub fn insights(&self, now: i64, offset_minutes: i64) -> Value {
+        history_insights(&self.history, now, offset_minutes)
+    }
+
+    pub fn history_export(&self, format: &str) -> String {
+        let all = self.query_history("", usize::MAX);
+        match format {
+            "json" => history_json(&all),
+            "srt" => history_srt(&all),
+            _ => history_markdown(&all),
+        }
     }
 
     pub fn query_history(&self, q: &str, limit: usize) -> Vec<HistoryEntry> {
@@ -2493,6 +2533,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_dictation_outlives_keep_history_for() {
+        let tmp = TempDir::new("pin");
+        let mut st = fresh(&tmp);
+        for (id, text) in [("pinnedpinned", "keep me"), ("unpinnedxxxx", "drop me")] {
+            let mut e = entry("ok", text);
+            e.id = id.into();
+            e.ts = now_ms() - 40 * DAY_MS;
+            st.history.push(e);
+        }
+        assert!(st.set_pinned("pinnedpinned", true));
+        assert!(!st.set_pinned("nosuchentry1", true));
+        assert_eq!(st.query_history_pinned("", 300, true).len(), 1);
+        assert_eq!(st.query_history_pinned("drop", 300, true).len(), 0);
+        assert_eq!(st.query_history_pinned("", 300, false).len(), 2);
+        st.flush();
+        drop(st);
+        let mut st = fresh(&tmp);
+        assert!(st.get_history("unpinnedxxxx").is_none());
+        let kept = st.get_history("pinnedpinned").expect("pinned stays");
+        assert!(is_pinned(kept));
+        // Unpinned, it goes at the next clean-up.
+        st.set_pinned("pinnedpinned", false);
+        st.prune_history();
+        assert!(st.get_history("pinnedpinned").is_none());
+    }
+
+    #[test]
     fn history_max_and_extra_fields() {
         let tmp = TempDir::new("max");
         let mut st = fresh(&tmp);
@@ -2915,6 +2982,110 @@ pub fn utc_minute(ms: i64) -> String {
     )
 }
 
+/// A pinned dictation is never removed by "Keep history for".
+pub fn is_pinned(h: &HistoryEntry) -> bool {
+    h.extra
+        .get("pinned")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The last 30 local days, oldest first, and the five apps with the most
+/// words in them. `offset_minutes` is local time minus UTC.
+pub fn history_insights(entries: &[HistoryEntry], now: i64, offset_minutes: i64) -> Value {
+    let day_of = |ts: i64| (ts + offset_minutes * 60_000).div_euclid(DAY_MS);
+    let today = day_of(now);
+    let mut words = [0u64; 30];
+    let mut count = [0u64; 30];
+    let mut apps: HashMap<String, u64> = HashMap::new();
+    for e in entries
+        .iter()
+        .filter(|e| e.status != "failed" && !e.text.trim().is_empty())
+    {
+        let back = today - day_of(e.ts);
+        if !(0..30).contains(&back) {
+            continue;
+        }
+        let i = (29 - back) as usize;
+        words[i] += e.words;
+        count[i] += 1;
+        if !e.app.is_empty() {
+            *apps.entry(e.app.clone()).or_default() += e.words;
+        }
+    }
+    let days: Vec<Value> = (0..30)
+        .map(|i| {
+            let day = today - 29 + i as i64;
+            json!({ "date": &utc_minute(day * DAY_MS)[..10], "words": words[i], "count": count[i] })
+        })
+        .collect();
+    let mut top: Vec<(String, u64)> = apps.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    top.truncate(5);
+    json!({
+        "days": days,
+        "totalWords": words.iter().sum::<u64>(),
+        "dictations": count.iter().sum::<u64>(),
+        "apps": top.into_iter().map(|(app, words)| json!({ "app": app, "words": words })).collect::<Vec<_>>(),
+    })
+}
+
+/// All dictations as JSON, newest first, for scripts (History > Export).
+pub fn history_json(entries: &[HistoryEntry]) -> String {
+    let list: Vec<Value> = entries
+        .iter()
+        .filter(|e| !e.text.trim().is_empty())
+        .map(|e| {
+            let at = utc_minute(e.ts).replace(" UTC", "Z").replacen(' ', "T", 1);
+            json!({
+                "time": at,
+                "ts": e.ts,
+                "app": e.app,
+                "mode": e.mode,
+                "style": e.style,
+                "words": e.words,
+                "durationMs": e.duration_ms,
+                "pinned": is_pinned(e),
+                "text": e.text.trim(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into())
+}
+
+/// All dictations as SRT subtitles, oldest first: each one a cue as long
+/// as it was spoken (at least a second), one after another.
+pub fn history_srt(entries: &[HistoryEntry]) -> String {
+    let stamp = |ms: u64| {
+        format!(
+            "{:02}:{:02}:{:02},{:03}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        )
+    };
+    let mut out = String::new();
+    let mut at = 0u64;
+    for (n, e) in entries
+        .iter()
+        .rev()
+        .filter(|e| !e.text.trim().is_empty())
+        .enumerate()
+    {
+        let end = at + e.duration_ms.max(1000);
+        out.push_str(&format!(
+            "{}\r\n{} --> {}\r\n{}\r\n\r\n",
+            n + 1,
+            stamp(at),
+            stamp(end),
+            e.text.trim().replace("\r\n", "\n").replace('\n', "\r\n")
+        ));
+        at = end;
+    }
+    out
+}
+
 pub fn history_markdown(entries: &[HistoryEntry]) -> String {
     let mut out = String::from("# Vocalis history\n");
     for e in entries.iter().filter(|e| !e.text.trim().is_empty()) {
@@ -2959,6 +3130,76 @@ mod export_tests {
         assert_eq!(
             md,
             "# Vocalis history\n\n## 1970-01-01 00:00 UTC · Notepad\n\nHello.\n\n## 1970-01-01 00:02 UTC\n\nআমি\n"
+        );
+    }
+    fn entry_at(ts: i64, app: &str, words: u64, text: &str) -> HistoryEntry {
+        HistoryEntry {
+            id: format!("h{ts}"),
+            ts,
+            status: "ok".into(),
+            app: app.into(),
+            words,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn insights_count_words_per_local_day_and_the_top_apps() {
+        let now = 30 * DAY_MS + 10 * 3_600_000; // 10:00 UTC
+        let mut failed = entry_at(now, "Word", 99, "x");
+        failed.status = "failed".into();
+        let list = vec![
+            entry_at(now - 3_600_000, "Word", 10, "a"),
+            entry_at(now - 2 * 3_600_000, "Slack", 5, "b"),
+            entry_at(now - DAY_MS, "Word", 7, "c"),
+            entry_at(now - 31 * DAY_MS, "Word", 100, "too old"),
+            entry_at(now, "Word", 3, "  "),
+            failed,
+        ];
+        let v = history_insights(&list, now, 0);
+        let days = v["days"].as_array().unwrap();
+        assert_eq!(days.len(), 30);
+        assert_eq!(days[29]["words"], 15);
+        assert_eq!(days[29]["count"], 2);
+        assert_eq!(days[28]["words"], 7);
+        assert_eq!(days[29]["date"], "1970-01-31");
+        assert_eq!(v["totalWords"], 22);
+        assert_eq!(v["dictations"], 3);
+        assert_eq!(v["apps"][0]["app"], "Word");
+        assert_eq!(v["apps"][0]["words"], 17);
+        assert_eq!(v["apps"][1]["app"], "Slack");
+        // At +14:00 it is already 00:00 on the next day: this morning's
+        // dictations (08:00 and 09:00 UTC) and yesterday's at 10:00 UTC
+        // (00:00 local) now all fall on the day before.
+        let east = history_insights(&list, now, 14 * 60);
+        assert_eq!(east["days"][29]["date"], "1970-02-01");
+        assert_eq!(east["days"][29]["words"], 0);
+        assert_eq!(east["days"][28]["words"], 22);
+    }
+
+    #[test]
+    fn json_export_has_one_object_per_dictation() {
+        let mut a = entry_at(1_796_911_380_000, "Notepad", 2, " Hi there ");
+        a.extra.insert("pinned".into(), Value::Bool(true));
+        let out = history_json(&[a, entry_at(0, "", 0, "")]);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 1);
+        assert_eq!(v[0]["time"], "2026-12-10T14:03Z");
+        assert_eq!(v[0]["text"], "Hi there");
+        assert_eq!(v[0]["pinned"], true);
+        assert_eq!(v[0]["app"], "Notepad");
+    }
+
+    #[test]
+    fn srt_export_plays_dictations_oldest_first() {
+        let mut new = entry_at(2000, "", 2, "Second\nline");
+        new.duration_ms = 61_500;
+        let old = entry_at(1000, "", 1, "First"); // no duration: one second
+        let out = history_srt(&[new, entry_at(1500, "", 0, " "), old]);
+        assert_eq!(
+            out,
+            "1\r\n00:00:00,000 --> 00:00:01,000\r\nFirst\r\n\r\n2\r\n00:00:01,000 --> 00:01:02,500\r\nSecond\r\nline\r\n\r\n"
         );
     }
 }
