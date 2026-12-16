@@ -107,6 +107,9 @@ colours, size, shape and place at the top or bottom of the screen.
 - Catches the recognizer writing a language in the wrong script (for example Bangla in
   Hindi letters) and rechecks it against the recording.
 - English words inside other languages stay in English letters.
+- Bangla numbers: spoken amounts, dates, years, times and phone numbers are written as
+  digits (পাঁচশো টাকা → ৫০০ টাকা, বিকেল তিনটায় → বিকেল ৩টায়), in Bangla or English digits.
+  Small counts such as একটা stay words. Works on this PC, after Gemini's cleanup.
 
 **Learns from you**
 - Personal dictionary for names and terms. Names you correct twice are suggested for it.

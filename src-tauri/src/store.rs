@@ -124,6 +124,7 @@ pub fn defaults() -> Settings {
         dictionary: vec![],
         snippets: vec![],
         bangla_dates: false,
+        bn_numbers: crate::bn_itn::SETTINGS[0].into(),
         corrections: vec![],
         word_fixes: vec![],
         dismissed_words: vec![],
@@ -498,6 +499,13 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = i.get("silenceStopSeconds") {
         s.silence_stop_seconds = clamp_int(v, 0, 60, s.silence_stop_seconds);
+    }
+    if let Some(v) = i
+        .get("bnNumbers")
+        .and_then(Value::as_str)
+        .filter(|v| crate::bn_itn::SETTINGS.contains(v))
+    {
+        s.bn_numbers = v.to_string();
     }
     if let Some(b) = i.get("toggleMode").and_then(Value::as_bool) {
         s.toggle_mode = b;
@@ -1739,6 +1747,25 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bangla_numbers_default_to_bangla_digits_and_take_only_known_choices() {
+        let d = defaults();
+        assert_eq!(d.bn_numbers, "bn");
+        assert_eq!(sanitize(&json!({ "bnNumbers": "en" }), &d).bn_numbers, "en");
+        assert_eq!(
+            sanitize(&json!({ "bnNumbers": "off" }), &d).bn_numbers,
+            "off"
+        );
+        assert_eq!(
+            sanitize(&json!({ "bnNumbers": "roman" }), &d).bn_numbers,
+            "bn"
+        );
+        let mut old = serde_json::to_value(&d).unwrap();
+        old.as_object_mut().unwrap().remove("bnNumbers");
+        let back: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(back.bn_numbers, "bn");
+    }
+
     #[test]
     fn the_pill_look_is_saved_and_older_settings_keep_todays_look() {
         let d = defaults();
