@@ -173,6 +173,7 @@ pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
                     text_model: String::new(),
                     insert_method: String::new(),
                     press_enter: false,
+                    shortcut: vec![],
                 });
                 modes.len() - 1
             }
@@ -253,6 +254,11 @@ fn clean_mode(x: &Value) -> Option<AppMode> {
             .get("pressEnter")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        // A bad shortcut is dropped, not the Mode.
+        shortcut: o
+            .get("shortcut")
+            .map(|v| clean_combo(v, &[]))
+            .unwrap_or_default(),
     })
 }
 
@@ -1749,6 +1755,20 @@ mod tests {
         );
         assert!(m.press_enter && m.on);
         assert_eq!(s.modes[1].name, "Mode");
+        assert!(m.shortcut.is_empty());
+        let s = sanitize(
+            &json!({ "modes": [
+            { "id": "a", "apps": [], "shortcut": ["Ctrl", "Alt", "T"] },
+            { "id": "b", "apps": [], "shortcut": ["Ctrl", "bad key!"] },
+            { "id": "c", "apps": [], "shortcut": ["A", "B", "C", "D", "E"] }
+        ] }),
+            &d,
+        );
+        assert_eq!(s.modes[0].shortcut, ["Ctrl", "Alt", "T"]);
+        assert!(
+            s.modes[1].shortcut.is_empty() && s.modes[2].shortcut.is_empty(),
+            "the Mode stays, without the bad shortcut"
+        );
         assert_eq!(s.modes[1].style, "");
         let many: Vec<Value> = (0..40)
             .map(|i| json!({ "id": format!("m{i}"), "apps": [] }))

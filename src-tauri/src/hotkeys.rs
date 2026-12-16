@@ -80,6 +80,15 @@ pub enum HotkeyEvent {
     PasteLast,
     /// Alt+Shift+F: the Fix-last window.
     FixLast,
+    /// A Mode's own shortcut: dictate in that Mode (by id), whatever window
+    /// is in front.
+    StartMode {
+        id: String,
+        hands_free: bool,
+    },
+    /// A Mode's shortcut was completed just after Dictate started (Ctrl+Win,
+    /// then T for Ctrl+Win+T): the dictation goes on in that Mode.
+    SwitchMode(String),
 }
 
 /// Id of the Alt+Shift+Z hotkey registered with RegisterHotKey.
@@ -271,7 +280,8 @@ pub enum Action {
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome {
     pub actions: Vec<Action>,
-    /// Do not pass the key on (only while record() is active).
+    /// Do not pass the key on (while record() is active, and the key that
+    /// completes a Mode's shortcut).
     pub swallow: bool,
 }
 
@@ -291,6 +301,8 @@ struct Active {
     /// When the second press of a possible double-tap went down. Hands-free
     /// turns on only if that press is a tap too; held, it is hold-to-talk.
     second_press_at: Option<i64>,
+    /// The Mode this dictation is in, chosen by its shortcut.
+    app_mode: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -318,6 +330,8 @@ pub struct HotkeyMachine {
     /// The Dictate shortcut starts a hands-free recording and a second press
     /// stops it, instead of hold-to-talk.
     toggle: bool,
+    /// Modes' own shortcuts: (Mode id, keys).
+    modes: Vec<(String, Vec<KeyCode>)>,
 }
 
 fn same_set(names: &[KeyCode], combo: &Option<Vec<KeyCode>>) -> bool {
@@ -339,6 +353,7 @@ impl HotkeyMachine {
             recorder: None,
             swallowed: Vec::new(),
             toggle: false,
+            modes: Vec::new(),
         };
         m.set_combos(combos);
         m
@@ -350,6 +365,35 @@ impl HotkeyMachine {
         self.dictate = parse_combo(&combos.dictate);
         self.hands_free = parse_combo(&combos.hands_free);
         self.command = parse_combo(&combos.command);
+    }
+
+    /// Modes' own shortcuts. One that is the same as Dictate, Hands-free or
+    /// Command, or as an earlier Mode's, is left out: those win.
+    pub fn set_mode_combos(&mut self, modes: &[(String, Vec<String>)]) {
+        self.modes.clear();
+        for (id, names) in modes {
+            let Some(c) = parse_combo(names) else {
+                continue;
+            };
+            let taken = [&self.dictate, &self.hands_free, &self.command]
+                .iter()
+                .any(|m| same_set(&c, m))
+                || self
+                    .modes
+                    .iter()
+                    .any(|(_, o)| same_set(&c, &Some(o.clone())));
+            if !taken {
+                self.modes.push((id.clone(), c));
+            }
+        }
+    }
+
+    /// The Mode whose shortcut is exactly these keys.
+    fn mode_combo(&self, names: &[KeyCode]) -> Option<(String, Vec<KeyCode>)> {
+        self.modes
+            .iter()
+            .find(|(_, c)| same_set(names, &Some(c.clone())))
+            .cloned()
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -584,6 +628,37 @@ impl HotkeyMachine {
                 (Mode::Command, false, self.command.clone())
             } else if same_set(&names, &self.dictate) {
                 (Mode::Dictate, self.toggle, self.dictate.clone())
+            } else if let Some((id, combo)) = self.mode_combo(&names) {
+                // A Mode's own shortcut: hold to talk, or press once in toggle mode.
+                self.active = Some(Active {
+                    mode: Mode::Dictate,
+                    toggled: false,
+                    hands_free: self.toggle,
+                    started_at: now,
+                    combo,
+                    released_since_lock: false,
+                    tapped: false,
+                    waiting_tap: false,
+                    tap_deadline: 0,
+                    second_press_at: None,
+                    app_mode: Some(id.clone()),
+                });
+                if !is_modifier(code) {
+                    // Its letter must not reach the app (Win+Ctrl+D, say).
+                    self.swallowed.push(code);
+                    out.swallow = true;
+                }
+                if has_meta {
+                    out.actions.push(Action::MaskStartMenu);
+                }
+                emit(
+                    out,
+                    HotkeyEvent::StartMode {
+                        id,
+                        hands_free: self.toggle,
+                    },
+                );
+                return;
             } else {
                 return;
             };
@@ -600,6 +675,7 @@ impl HotkeyMachine {
                 waiting_tap: false,
                 tap_deadline: 0,
                 second_press_at: None,
+                app_mode: None,
             });
             if has_meta {
                 out.actions.push(Action::MaskStartMenu);
@@ -608,6 +684,28 @@ impl HotkeyMachine {
             return;
         };
 
+        // Dictate just began and the keys now make a Mode's shortcut that
+        // starts with them (Ctrl+Win, then T): dictate in that Mode instead.
+        if a.mode == Mode::Dictate
+            && a.app_mode.is_none()
+            && !a.released_since_lock
+            && now - a.started_at < SHORTCUT_GRACE_MS
+            && let Some((id, _)) = self
+                .modes
+                .iter()
+                .find(|(_, c)| same_set(&names, &Some(c.clone())))
+                .cloned()
+        {
+            // Letting go of the added key does not stop the dictation; the
+            // Dictate keys still do.
+            a.app_mode = Some(id.clone());
+            if !is_modifier(code) {
+                self.swallowed.push(code);
+                out.swallow = true;
+            }
+            emit(out, HotkeyEvent::SwitchMode(id));
+            return;
+        }
         if a.hands_free && a.toggled && a.mode == Mode::Dictate && same_set(&names, &self.command) {
             // Command is hold-to-talk: the press that began as a toggle
             // becomes a held Command, as with hold-to-talk dictation.
@@ -622,8 +720,14 @@ impl HotkeyMachine {
         }
         if a.hands_free {
             if a.released_since_lock
-                && (same_set(&names, &self.dictate) || same_set(&names, &self.hands_free))
+                && (same_set(&names, &self.dictate)
+                    || same_set(&names, &self.hands_free)
+                    || same_set(&names, &Some(a.combo.clone())))
             {
+                if a.app_mode.is_some() && !is_modifier(code) {
+                    self.swallowed.push(code);
+                    out.swallow = true;
+                }
                 if has_meta {
                     out.actions.push(Action::MaskStartMenu);
                 }
@@ -636,7 +740,7 @@ impl HotkeyMachine {
 
         // First tap done, waiting to see if a second one follows.
         if a.waiting_tap {
-            if same_set(&names, &self.dictate) {
+            if same_set(&names, &Some(a.combo.clone())) {
                 // Its release decides: a quick tap turns on hands-free, a
                 // held press (a finger that slipped and pressed again) is
                 // ordinary hold-to-talk and stops when let go.
@@ -1268,6 +1372,10 @@ impl Hotkeys {
         )
     }
 
+    pub fn set_mode_combos(&self, modes: &[(String, Vec<String>)]) {
+        self.inner.lock().m.set_mode_combos(modes);
+    }
+
     pub fn set_combos(&self, combos: HotkeyCombos) {
         self.inner.lock().m.set_combos(&combos);
     }
@@ -1464,6 +1572,124 @@ mod tests {
         mode: Mode::Dictate,
         hands_free: false,
     };
+
+    // ---- Modes' own shortcuts ----
+
+    fn with_modes(list: &[(&str, &[&str])]) -> Rig {
+        let mut r = Rig::new();
+        let modes: Vec<(String, Vec<String>)> = list
+            .iter()
+            .map(|(id, keys)| (id.to_string(), keys.iter().map(|k| k.to_string()).collect()))
+            .collect();
+        r.m.set_mode_combos(&modes);
+        r
+    }
+
+    fn start_mode(id: &str, hands_free: bool) -> HotkeyEvent {
+        StartMode {
+            id: id.into(),
+            hands_free,
+        }
+    }
+
+    #[test]
+    fn a_modes_shortcut_dictates_in_that_mode_while_held() {
+        let mut r = with_modes(&[("translate", &["Ctrl", "Alt", "T"])]);
+        r.down("Ctrl");
+        r.down("Alt");
+        assert!(r.events.is_empty());
+        assert!(r.down("T"), "the T never reaches the app");
+        assert_eq!(r.events, vec![start_mode("translate", false)]);
+        r.wait(2000);
+        assert!(r.up("T"), "its key-up is swallowed too");
+        assert_eq!(r.events, vec![start_mode("translate", false), Stop]);
+        r.up("Alt");
+        r.up("Ctrl");
+        assert!(r.m.swallowed.is_empty());
+    }
+
+    #[test]
+    fn in_toggle_mode_a_modes_shortcut_starts_and_a_second_press_stops() {
+        let mut r = with_modes(&[("translate", &["Ctrl", "Alt", "T"])]);
+        r.m.set_toggle(true);
+        for name in ["Ctrl", "Alt", "T"] {
+            r.down(name);
+        }
+        r.wait(50);
+        for name in ["T", "Alt", "Ctrl"] {
+            r.up(name);
+        }
+        assert_eq!(r.events, vec![start_mode("translate", true)]);
+        r.wait(3000);
+        for name in ["Ctrl", "Alt", "T"] {
+            r.down(name);
+        }
+        assert_eq!(r.events, vec![start_mode("translate", true), Stop]);
+    }
+
+    #[test]
+    fn completing_a_modes_shortcut_right_after_dictate_switches_to_it() {
+        let mut r = with_modes(&[("translate", &["Ctrl", "Meta", "T"])]);
+        r.press_combo();
+        r.wait(100);
+        assert!(
+            r.down("T"),
+            "swallowed, so Win+Ctrl+T does nothing in the app"
+        );
+        assert_eq!(r.events, vec![START, SwitchMode("translate".into())]);
+        r.up("T");
+        r.wait(2000);
+        assert_eq!(r.events.len(), 2, "letting go of T does not stop it");
+        r.release_combo();
+        assert_eq!(r.events.last(), Some(&Stop));
+    }
+
+    #[test]
+    fn too_late_the_added_key_is_just_a_key() {
+        let mut r = with_modes(&[("translate", &["Ctrl", "Meta", "T"])]);
+        r.press_combo();
+        r.wait(SHORTCUT_GRACE_MS + 50);
+        assert!(!r.down("T"));
+        assert_eq!(r.events, vec![START]);
+    }
+
+    #[test]
+    fn a_mode_shortcut_that_is_already_taken_is_left_out() {
+        let mut r = with_modes(&[
+            ("a", &["Ctrl", "Meta"]),
+            ("b", &["Ctrl", "Alt", "T"]),
+            ("c", &["Alt", "Ctrl", "T"]),
+        ]);
+        r.press_combo();
+        assert_eq!(r.events, vec![START], "Dictate wins");
+        r.release_combo();
+        r.wait(2000);
+        r.events.clear();
+        for name in ["Ctrl", "Alt", "T"] {
+            r.down(name);
+        }
+        assert_eq!(
+            r.events,
+            vec![start_mode("b", false)],
+            "the first Mode wins"
+        );
+    }
+
+    #[test]
+    fn a_double_tap_of_a_modes_shortcut_turns_on_hands_free() {
+        let mut r = with_modes(&[("translate", &["Ctrl", "Alt", "T"])]);
+        for _ in 0..2 {
+            for name in ["Ctrl", "Alt", "T"] {
+                r.down(name);
+            }
+            r.wait(40);
+            for name in ["T", "Alt", "Ctrl"] {
+                r.up(name);
+            }
+            r.wait(60);
+        }
+        assert_eq!(r.events, vec![start_mode("translate", false), Lock]);
+    }
 
     // ---- ported from test/flow.test.js ----
 

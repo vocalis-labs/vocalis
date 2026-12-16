@@ -2611,3 +2611,42 @@ async fn when_every_sentence_was_typed_while_talking_the_last_space_goes_before_
     assert_eq!(r.screen(), "My name is Maria. I live in Dhaka.\n");
     assert_eq!(*r.n.erased.lock().unwrap(), vec![1]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_modes_shortcut_uses_that_mode_in_any_app() {
+    // The Mode is for Slack; the window in front is Notepad.
+    let m = mail_mode(json!({ "apps": [{ "match": "slack.exe", "field": "process" }] }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("mail", false);
+    r.c.stop().await;
+    assert!(r.calls()[0].0.contains("Sign every email as Sam."));
+    assert_eq!(r.history()[0].style.as_deref(), Some("formal"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_chosen_just_after_start_is_used_for_the_dictation() {
+    let m = mail_mode(json!({ "apps": [] }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    r.arm_mic(32000, 0.5);
+    r.c.start("dictate", false);
+    r.c.use_mode("mail");
+    r.c.stop().await;
+    assert!(r.calls()[0].0.contains("Sign every email as Sam."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_shortcut_of_a_mode_that_is_off_dictates_as_usual() {
+    let m = mail_mode(json!({ "on": false }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("hi team"));
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("mail", false);
+    r.c.stop().await;
+    assert!(!r.calls()[0].0.contains("Sign every email"));
+}

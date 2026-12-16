@@ -24,6 +24,10 @@ release.
   or window title) and can set the writing style, your own instructions, the
   language to write in, the Gemini model, typing or pasting, and pressing
   Enter after the text. Your App styles rules become Modes, one per style.
+- A Mode can have its own shortcut: hold it to dictate in that Mode in any
+  app, for example a translate Mode. A shortcut that starts with your Dictate
+  keys (Ctrl + Win + T) works too: press its last key right after them. Its
+  last key never reaches the app.
 
 ## [1.8.1] - 2026-12-16
 
