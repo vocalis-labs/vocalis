@@ -1612,6 +1612,19 @@ impl Native for RealNative {
     fn active_app(&self) -> Option<AppInfo> {
         active_app::get_active_app()
     }
+    fn field_check(&self) -> controller::FieldCheck {
+        use context::Editable;
+        use controller::FieldCheck;
+        // Not known in time (a slow or hung app): type as usual.
+        match context::focused_field(std::time::Duration::from_millis(250)) {
+            Some(f) if f.password => FieldCheck::Password,
+            Some(f) if f.editable == Editable::No => FieldCheck::NoTextBox,
+            _ => FieldCheck::Ok,
+        }
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        input::copy_text(text)
+    }
     fn focus_app(&self, app: &AppInfo) -> bool {
         if let Some(h) = self.hotkeys.as_ref().filter(|h| h.holding_keys()) {
             h.ignore_injected_modifiers(600);
@@ -1767,6 +1780,11 @@ fn main() {
             if settings.launch_at_login {
                 let h = handle.clone();
                 std::thread::spawn(move || apply_startup(&h, true));
+            }
+            // UI Automation is slow the first time; start it before the first
+            // dictation needs the typing safety guard.
+            if settings.typing_guard {
+                std::thread::spawn(context::warm_up);
             }
 
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyEvent>();

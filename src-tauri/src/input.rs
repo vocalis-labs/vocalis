@@ -375,6 +375,11 @@ pub fn with_held_keys_lifted<R>(f: impl FnOnce() -> R, still_held: impl Fn(u16) 
 
 // ---------------------------------------------------------------- clipboard
 
+/// Puts `text` on the clipboard, for the person to paste. False if it failed.
+pub fn copy_text(text: &str) -> bool {
+    clip::set_text(text).is_some()
+}
+
 mod clip {
     use std::thread::sleep;
     use std::time::Duration;
