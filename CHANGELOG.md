@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-16
+
 ### Added
 - Term packs in Dictionary: ready-made word lists you can switch on. The first
   three are Bangladesh's 64 districts, banks and mobile banking (বিকাশ, নগদ,
@@ -333,7 +335,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...v1.10.0
