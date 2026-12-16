@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-16
+
 ### Added
 - Choose how the recording pill looks, in Settings > Recording pill. There
   are five ready-made looks: Classic (as before), Light, Ocean, Compact (small,
@@ -296,7 +298,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...v1.8.1
