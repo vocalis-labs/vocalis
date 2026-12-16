@@ -1377,6 +1377,101 @@ function micRows(s) {
   ];
 }
 
+// ---------- Settings: recording pill ----------
+// Five ready-made looks and the person's own. Rust checks every colour.
+let pillPresets = null;
+function pillMini(look) {
+  const mini = h('span', { class: 'pill-mini', 'aria-hidden': 'true' });
+  mini.style.background = look.background;
+  mini.style.borderRadius = look.shape === 'square' ? '5px' : '11px';
+  const lamp = h('b');
+  lamp.style.background = look.lamp;
+  mini.append(lamp);
+  for (const v of [0.35, 0.7, 0.5, 0.95, 0.45, 0.65, 0.3]) {
+    const bar = h('i');
+    bar.style.height = `${Math.round(v * 14)}px`;
+    bar.style.background = look.text;
+    mini.append(bar);
+  }
+  return mini;
+}
+const PILL_SIZES = [
+  ['small', tl('Small')],
+  ['normal', tl('Normal')],
+  ['large', tl('Large')],
+];
+const PILL_PLACES = [
+  ['bottom', tl('Bottom')],
+  ['top', tl('Top')],
+];
+const PILL_SHAPES = [
+  ['round', tl('Round')],
+  ['square', tl('Square corners')],
+];
+function pillLooks() {
+  const box = h('div', { class: 'pill-box' });
+  const note = h('p', { class: 'hint', role: 'status' });
+  const choose = async (id) => {
+    await save({ pill: { preset: id } });
+    paint();
+  };
+  const setCustom = async (part) => {
+    await save({ pill: { custom: part } });
+    paint();
+  };
+  const colour = (label, key) => {
+    const input = h('input', { type: 'color', class: 'pill-colour', 'aria-label': t(label), value: S.settings.pill.custom[key] });
+    input.addEventListener('change', () => setCustom({ [key]: input.value }));
+    return setRow(t(label), null, input);
+  };
+  const paint = () => {
+    const cur = S.settings.pill;
+    const cards = [...(pillPresets || []).map((p) => [p.id, t(p.name), p.look]), ['custom', t('Custom'), cur.custom]];
+    const grid = h(
+      'div',
+      { class: 'pill-looks', role: 'radiogroup', 'aria-label': t('Look of the recording pill') },
+      cards.map(([id, name, look]) =>
+        h(
+          'button',
+          { type: 'button', class: 'pill-look', role: 'radio', 'aria-checked': String(cur.preset === id), onclick: () => choose(id) },
+          pillMini(look),
+          h('span', { class: 'pill-look-name', text: name })
+        )
+      )
+    );
+    const own =
+      cur.preset === 'custom'
+        ? h(
+            'div',
+            { class: 'card rows pill-own' },
+            colour(tl('Background'), 'background'),
+            colour(tl('Text and wave'), 'text'),
+            colour(tl('Recording lamp'), 'lamp'),
+            setRow(t('Size'), null, seg(PILL_SIZES.map(([v, l]) => [v, t(l)]), cur.custom.size, (v) => setCustom({ size: v }))),
+            setRow(t('Position'), t('Bottom or top of the screen, in the middle.'), seg(PILL_PLACES.map(([v, l]) => [v, t(l)]), cur.custom.position, (v) => setCustom({ position: v }))),
+            setRow(t('Shape'), null, seg(PILL_SHAPES.map(([v, l]) => [v, t(l)]), cur.custom.shape, (v) => setCustom({ shape: v })))
+          )
+        : null;
+    const show = h('button', { class: 'btn', type: 'button' }, ic('eye', 16), h('span', { text: t('Show a preview') }));
+    show.onclick = async () => {
+      const ok = await api.pillPreview().catch(() => false);
+      note.textContent = ok ? t('The pill shows for a few seconds. Nothing is recorded.') : t('Finish dictating first');
+    };
+    box.replaceChildren(grid, own, h('div', { class: 'btn-line' }, show, note));
+  };
+  paint();
+  if (!pillPresets) {
+    api
+      .pillPresets()
+      .then((list) => {
+        pillPresets = list;
+        paint();
+      })
+      .catch(() => {});
+  }
+  return box;
+}
+
 function hotkeyButton(name) {
   const b = h('button', { class: 'hk-btn', type: 'button', title: t('Click, then press the new keys') }, keycaps(S.settings.hotkeys[name]));
   b.onclick = async () => {
@@ -1915,6 +2010,15 @@ function settings() {
         setRow(t('Use the text around the cursor'), t('Sends up to 300 characters before the cursor and 100 after it to Gemini with each dictation, so the new text continues your sentence: no capital letter mid-sentence, names spelled the same way. Never from password fields, terminals or password managers. Off by default.'), sw(s.fieldContext, (v) => save({ fieldContext: v }), t('Use the text around the cursor'))),
         setRow(t('Start with Windows'), t('Runs quietly in the tray.'), sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), t('Start with Windows')))
       )
+    )
+  );
+
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: t('Recording pill') }), h('span', { class: 'hint', text: t('Five ready-made looks, or your own') })),
+      pillLooks()
     )
   );
 

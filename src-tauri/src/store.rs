@@ -150,6 +150,7 @@ pub fn defaults() -> Settings {
         silence_stop_seconds: 0,
         toggle_mode: false,
         paused: false,
+        pill: crate::pill::PillSettings::default(),
     };
     s.modes = modes_from_rules(&s.app_styles);
     s
@@ -500,6 +501,9 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(b) = i.get("toggleMode").and_then(Value::as_bool) {
         s.toggle_mode = b;
+    }
+    if let Some(p) = i.get("pill") {
+        s.pill = crate::pill::sanitize(p, &s.pill);
     }
 
     if let Some(arr) = i.get("dictionary").and_then(Value::as_array) {
@@ -1735,6 +1739,24 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pill_look_is_saved_and_older_settings_keep_todays_look() {
+        let d = defaults();
+        assert_eq!(d.pill.preset, "classic");
+        let s = sanitize(
+            &json!({ "pill": { "preset": "custom", "custom": { "lamp": "#00AA00", "size": "large" } } }),
+            &d,
+        );
+        assert_eq!(s.pill.preset, "custom");
+        assert_eq!(s.pill.custom.lamp, "#00aa00");
+        assert_eq!(s.pill.custom.size, "large");
+        // A settings file from 1.9.1 has no "pill".
+        let mut old = serde_json::to_value(&d).unwrap();
+        old.as_object_mut().unwrap().remove("pill");
+        let back: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(back.pill, crate::pill::PillSettings::default());
+    }
+
     #[test]
     fn modes_take_over_the_old_app_styles_grouped_by_style() {
         let d = defaults();

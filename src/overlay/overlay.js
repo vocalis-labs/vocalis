@@ -19,6 +19,26 @@ let rec = null; // { id, sounds }
 let raf = 0;
 let sfx = null;
 let retryId = null; // the dictation a problem in the pill can retry
+let ink = [243, 239, 231]; // text and wave colour of the current look
+
+// ---------- look ----------
+// Settings > Recording pill. Rust checks every colour is #rrggbb first.
+const ZOOM = { small: 0.85, normal: 1, large: 1.25 };
+function applyLook(look) {
+  if (!look) return;
+  const css = document.documentElement.style;
+  const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || '') ? v : d);
+  const fg = hex(look.text, '#f3efe7');
+  css.setProperty('--pill-bg', hex(look.background, '#1c1a17'));
+  css.setProperty('--pill-fg', fg);
+  css.setProperty('--pill-lamp', hex(look.lamp, '#ef5a3f'));
+  css.setProperty('--pill-radius', look.shape === 'square' ? '10px' : '22px');
+  css.setProperty('--pill-zoom', String(ZOOM[look.size] || 1));
+  stage.dataset.pos = look.position === 'top' ? 'top' : 'bottom';
+  ink = [1, 3, 5].map((i) => parseInt(fg.slice(i, i + 2), 16));
+  lastHit = '';
+  requestAnimationFrame(reportHitArea);
+}
 
 // ---------- drawing ----------
 function draw(t) {
@@ -32,16 +52,20 @@ function draw(t) {
     if (state === 'processing') {
       // A slow travelling swell while Gemini works.
       v = 0.18 + 0.22 * Math.max(0, Math.sin(t / 260 - i * 0.45));
+    } else if (state === 'preview') {
+      // A made-up voice, to show the look; nothing is recorded.
+      v = 0.2 + 0.55 * Math.abs(Math.sin(t / 180 + i * 0.7) * Math.sin(t / 470 - i * 0.3));
     } else {
       v = Math.max(0.08, levels[i]);
     }
     const bh = Math.max(4, v * h);
     const x = i * (bw + gap);
     const y = (h - bh) / 2;
-    g.fillStyle = `rgba(243, 239, 231, ${state === 'processing' ? 0.55 : 0.92})`;
+    g.fillStyle = `rgba(${ink.join(', ')}, ${state === 'processing' ? 0.55 : 0.92})`;
     roundRect(x, y, bw, bh, bw / 2);
   }
-  raf = state === 'recording' || state === 'processing' ? requestAnimationFrame(draw) : 0;
+  if (state === 'preview') tally.style.transform = `scale(${1 + 0.3 * Math.abs(Math.sin(t / 300))})`;
+  raf = state === 'recording' || state === 'processing' || state === 'preview' ? requestAnimationFrame(draw) : 0;
 }
 
 function roundRect(x, y, w, h, r) {
@@ -65,10 +89,10 @@ function pushLevel(rms) {
 function setState(next, opts = {}) {
   state = next;
   stage.dataset.state = next;
-  if (next === 'recording' || next === 'processing') {
+  if (next === 'recording' || next === 'processing' || next === 'preview') {
     if (!raf) raf = requestAnimationFrame(draw);
   }
-  if (next !== 'recording') tally.style.transform = '';
+  if (next !== 'recording' && next !== 'preview') tally.style.transform = '';
   if (opts.mode !== undefined || opts.handsFree !== undefined) {
     const parts = [];
     if (opts.mode === 'command') parts.push(t('Command'));
@@ -151,22 +175,20 @@ function cancel({ id }) {
 const pill = document.getElementById('pill');
 // The overlay window only exists where something is drawn: the pill (with room
 // for its shadow) and the live-text bubble. Everywhere else clicks go straight
-// to the app underneath. Offsets ignore the stage's scale-in transform.
+// to the app underneath. The size of the look zooms the pill, so the box is
+// measured as drawn, without the stage's slide-in.
 function box(el, m) {
-  let x = 0;
-  let y = 0;
-  for (let e = el; e; e = e.offsetParent) {
-    x += e.offsetLeft;
-    y += e.offsetTop;
-  }
-  return { x: x - m, y: y - m, w: el.offsetWidth + 2 * m, h: el.offsetHeight + 2 * m, scale: window.devicePixelRatio || 1 };
+  const r = el.getBoundingClientRect();
+  const tf = getComputedStyle(stage).transform;
+  const slide = tf && tf !== 'none' ? new DOMMatrixReadOnly(tf).m42 : 0;
+  return { x: r.left - m, y: r.top - slide - m, w: r.width + 2 * m, h: r.height + 2 * m, scale: window.devicePixelRatio || 1 };
 }
 let lastHit = '';
 function reportHitArea() {
   const rects = [];
   if (state !== 'hidden') {
     rects.push(box(pill, 14));
-    if (live.textContent && (state === 'recording' || state === 'processing')) rects.push(box(live, 2));
+    if (live.textContent && (state === 'recording' || state === 'processing' || state === 'preview')) rects.push(box(live, 2));
   }
   const key = JSON.stringify(rects);
   if (key === lastHit) return;
@@ -202,6 +224,8 @@ pill.addEventListener('mouseleave', () => {
 
 // ---------- wiring ----------
 I18N.load();
+api.look().then(applyLook, () => {});
+api.onLook(applyLook);
 api.onStart(start);
 api.onStop(stop);
 api.onCancel(cancel);
@@ -218,6 +242,12 @@ api.onState((s) => {
     live.textContent = '';
   } else if (s.state === 'recording' || s.state === 'processing') {
     setState(s.state, s);
+  } else if (s.state === 'preview') {
+    levels.fill(0);
+    setState('preview');
+    tag.textContent = t('Preview');
+    live.textContent = t('Your words show here while you speak.');
+    requestAnimationFrame(reportHitArea);
   } else {
     showMessage(s.state, tm(s.message), tm(s.detail), s.retryId);
   }

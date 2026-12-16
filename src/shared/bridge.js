@@ -47,6 +47,8 @@
       labStop: () => invoke('lab_stop'),
       rerunPlan: (id) => invoke('history_rerun_plan', { id }),
       rerun: (id, style, model, consent) => invoke('history_rerun', { id, style, model: model || '', consent }),
+      pillPresets: () => invoke('pill_presets'),
+      pillPreview: () => invoke('pill_preview'),
       openSetup: () => invoke('open_setup'),
       checkUpdate: () => invoke('update_check'),
       installUpdate: () => invoke('update_install'),
@@ -63,6 +65,8 @@
       onLevel: on('ov:level'),
       action: (name, id) => invoke('overlay_action', { name, id: id ?? null }),
       hitArea: (rects) => invoke('overlay_hit', { rects }),
+      look: () => invoke('overlay_look'),
+      onLook: on('ov:look'),
     },
     fixlast: {
       state: () => invoke('fixlast_state'),

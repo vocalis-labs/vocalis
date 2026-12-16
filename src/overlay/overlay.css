@@ -1,3 +1,12 @@
+/* The look comes from Settings (overlay.js sets these). */
+:root {
+  --pill-bg: #1c1a17;
+  --pill-fg: #f3efe7;
+  --pill-lamp: #ef5a3f;
+  --pill-radius: 22px;
+  --pill-zoom: 1;
+}
+
 html,
 body {
   background: transparent;
@@ -24,6 +33,15 @@ body {
   opacity: 0;
   transform: translateY(8px);
 }
+/* At the top of the screen: the pill first, the caption below it. */
+.stage[data-pos='top'] {
+  flex-direction: column-reverse;
+  padding-bottom: 0;
+  padding-top: 12px;
+}
+.stage[data-pos='top'][data-state='hidden'] {
+  transform: translateY(-8px);
+}
 
 /* The pill is a physical object: ink in both themes, like a small device. */
 .pill {
@@ -34,10 +52,11 @@ body {
   min-width: 196px;
   max-width: 520px;
   padding: 0 16px 0 14px;
-  border-radius: 22px;
-  background: #1c1a17;
-  color: #f3efe7;
-  border: 1px solid rgba(243, 239, 231, 0.1);
+  border-radius: var(--pill-radius);
+  background: var(--pill-bg);
+  color: var(--pill-fg);
+  border: 1px solid color-mix(in srgb, var(--pill-fg) 10%, transparent);
+  zoom: var(--pill-zoom);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
@@ -45,7 +64,7 @@ body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ef5a3f;
+  background: var(--pill-lamp);
   flex: none;
   transition: transform 90ms linear, background-color 160ms var(--ease);
 }
@@ -60,7 +79,7 @@ body {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 16px;
-  color: rgba(243, 239, 231, 0.62);
+  color: color-mix(in srgb, var(--pill-fg) 62%, transparent);
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -93,7 +112,7 @@ body {
 .stage[data-state='processing'] .tally,
 .stage[data-state='done'] .tally,
 .stage[data-state='info'] .tally {
-  background: rgba(243, 239, 231, 0.35);
+  background: color-mix(in srgb, var(--pill-fg) 35%, transparent);
 }
 /* Message states: the icon carries the meaning, so the lamp goes off. */
 .stage:is([data-state='done'], [data-state='info'], [data-state='warning'], [data-state='error']) .tally {
@@ -104,7 +123,7 @@ body {
   max-width: 540px;
 }
 .msg .i {
-  color: rgba(243, 239, 231, 0.6);
+  color: color-mix(in srgb, var(--pill-fg) 60%, transparent);
 }
 .stage[data-state='done'] .msg .i {
   color: #8fd1a8;
@@ -118,7 +137,7 @@ body {
 
 /* A problem: the short title, then the reason, dimmer, cut to fit. */
 .msg .why {
-  color: rgba(243, 239, 231, 0.55);
+  color: color-mix(in srgb, var(--pill-fg) 55%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
@@ -136,8 +155,8 @@ body {
   padding: 0 12px;
   border: 0;
   border-radius: 14px;
-  background: #f3efe7;
-  color: #1c1a17;
+  background: var(--pill-fg);
+  color: var(--pill-bg);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -148,7 +167,7 @@ body {
   display: none;
 }
 .retry:hover {
-  background: #ffffff;
+  background: color-mix(in srgb, var(--pill-fg) 85%, var(--pill-bg));
 }
 .retry:disabled {
   opacity: 0.6;
@@ -161,8 +180,9 @@ body {
   max-width: 520px;
   padding: 8px 14px;
   border-radius: 12px;
-  background: rgba(28, 26, 23, 0.92);
-  color: #f3efe7;
+  background: color-mix(in srgb, var(--pill-bg) 92%, transparent);
+  color: var(--pill-fg);
+  zoom: var(--pill-zoom);
   font-size: 13px;
   line-height: 19px;
   display: -webkit-box;
@@ -173,14 +193,14 @@ body {
   transition: opacity 160ms var(--ease);
 }
 .live:empty,
-.stage:not([data-state='recording']):not([data-state='processing']) .live {
+.stage:not([data-state='recording']):not([data-state='processing']):not([data-state='preview']) .live {
   opacity: 0;
 }
 .live .settled {
-  color: rgba(243, 239, 231, 0.94);
+  color: color-mix(in srgb, var(--pill-fg) 94%, transparent);
 }
 .live .pending {
-  color: rgba(243, 239, 231, 0.55);
+  color: color-mix(in srgb, var(--pill-fg) 55%, transparent);
 }
 
 /* Buttons: cancel on the left, start over and done on the right. Only while
@@ -195,18 +215,18 @@ body {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: rgba(243, 239, 231, 0.55);
+  color: color-mix(in srgb, var(--pill-fg) 55%, transparent);
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: background-color 120ms var(--ease), color 120ms var(--ease);
 }
 .pill-btn:hover {
-  background: rgba(243, 239, 231, 0.1);
-  color: #f3efe7;
+  background: color-mix(in srgb, var(--pill-fg) 10%, transparent);
+  color: var(--pill-fg);
 }
 .pill-btn:active {
-  background: rgba(243, 239, 231, 0.16);
+  background: color-mix(in srgb, var(--pill-fg) 16%, transparent);
 }
 .pill-btn.done:hover {
   color: #8fd1a8;
