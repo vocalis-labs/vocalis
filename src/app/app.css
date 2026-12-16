@@ -617,6 +617,32 @@ p {
   gap: 8px;
   padding: 16px 20px 20px;
 }
+.suggest {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.suggest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+}
+.suggest-row + .suggest-row {
+  border-top: 1px solid var(--line);
+}
+.suggest-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.suggest-text .hint {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .word {
   display: inline-flex;
   align-items: center;

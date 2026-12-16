@@ -49,7 +49,9 @@ pub fn save_edit(store: &mut Store, id: &str, text: &str) -> Result<Vec<Correcti
         learned = memory::learn_corrections(&before, &after);
         if !learned.is_empty() {
             let merged = memory::merge_corrections(&s.corrections, &learned, 300);
-            store.update_settings(&json!({ "corrections": merged }));
+            let fixes =
+                memory::note_word_fixes(&s.word_fixes, &learned, &s.dictionary, &s.dismissed_words);
+            store.update_settings(&json!({ "corrections": merged, "wordFixes": fixes }));
         }
     }
     Ok(learned)

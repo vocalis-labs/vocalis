@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use regex::Regex;
 
 use crate::lang::{JS_SPACE_CLASS, is_js_space, js_len, js_lower, js_trim};
-use crate::types::Correction;
+use crate::types::{Correction, WordFix};
 
 const MAX_FROM_WORDS: usize = 4;
 const MAX_TO_WORDS: usize = 6;
@@ -255,6 +255,88 @@ pub fn learn_corrections(before: &str, after: &str) -> Vec<Correction> {
     out
 }
 
+/// How many words corrected-to are remembered for dictionary suggestions.
+pub const MAX_WORD_FIXES: usize = 200;
+/// A word corrected-to this often is suggested for the dictionary (the
+/// Dictionary page uses the same number).
+#[cfg(test)]
+pub const SUGGEST_AFTER: u32 = 2;
+
+/// Whether a word a dictation was corrected to is worth suggesting for the
+/// dictionary: one word that looks like a name, brand or term (a capital
+/// letter, a digit or a non-Latin letter), not plain lower-case English
+/// that recognition already knows.
+pub fn dictionary_worthy(word: &str) -> bool {
+    let n = word.chars().count();
+    if !(2..=40).contains(&n)
+        || !word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '\'' | '.' | '’'))
+        || !word.chars().next().is_some_and(char::is_alphanumeric)
+    {
+        return false;
+    }
+    word.chars()
+        .any(|c| c.is_uppercase() || c.is_ascii_digit() || (c.is_alphabetic() && !c.is_ascii()))
+}
+
+/// Counts the words in `learned` (corrections from one edit) that are worth
+/// a dictionary suggestion. A word already in the dictionary, or one the
+/// person said no to, is left out. Newest first, at most [`MAX_WORD_FIXES`].
+pub fn note_word_fixes(
+    fixes: &[WordFix],
+    learned: &[Correction],
+    dictionary: &[String],
+    dismissed: &[String],
+) -> Vec<WordFix> {
+    let known = |w: &str| {
+        let k = w.to_lowercase();
+        dictionary
+            .iter()
+            .chain(dismissed)
+            .any(|d| d.to_lowercase() == k)
+    };
+    let mut out: Vec<WordFix> = fixes.to_vec();
+    let mut counted: Vec<&str> = Vec::new();
+    for c in learned {
+        let word = js_trim(&c.to);
+        let from = js_trim(&c.from);
+        // "the" -> "The" at the start of a sentence is not a new word.
+        let sentence_case = {
+            let mut ch = word.chars();
+            ch.next().is_some_and(char::is_uppercase)
+                && ch.as_str() == ch.as_str().to_lowercase()
+                && from.to_lowercase() == word.to_lowercase()
+        };
+        if sentence_case || !dictionary_worthy(word) || known(word) || counted.contains(&word) {
+            continue;
+        }
+        counted.push(word);
+        let seen = match out.iter().position(|f| f.word == word) {
+            Some(i) => out.remove(i).seen.saturating_add(1),
+            None => 1,
+        };
+        out.insert(
+            0,
+            WordFix {
+                word: word.to_string(),
+                from: from.to_string(),
+                seen,
+            },
+        );
+    }
+    out.retain(|f| !known(&f.word));
+    out.truncate(MAX_WORD_FIXES);
+    out
+}
+
+/// The words to suggest for the dictionary, newest first. The Dictionary
+/// page picks them the same way from `wordFixes`.
+#[cfg(test)]
+pub fn word_suggestions(fixes: &[WordFix]) -> Vec<&WordFix> {
+    fixes.iter().filter(|f| f.seen >= SUGGEST_AFTER).collect()
+}
+
 /// Applies remembered corrections as whole-word, case-insensitive
 /// replacements. Longer phrases go first, so "Maria Lopez" wins over "Maria".
 pub fn apply_corrections(text: &str, corrections: &[Correction]) -> String {
@@ -316,6 +398,103 @@ pub(crate) mod tests {
             from: from.into(),
             to: to.into(),
         }
+    }
+
+    // ---------- dictionary suggestions ----------
+    fn fixes(list: &[(&str, &str)]) -> Vec<Correction> {
+        list.iter().map(|(f, t)| c(f, t)).collect()
+    }
+
+    #[test]
+    fn only_names_brands_and_terms_are_worth_suggesting() {
+        for w in [
+            "Zentrix",
+            "iPhone",
+            "GPT4",
+            "Mariana",
+            "ঢাকা",
+            "O'Neill",
+            "Wi-Fi",
+        ] {
+            assert!(dictionary_worthy(w), "{w}");
+        }
+        for w in [
+            "dinner",
+            "the",
+            "a",
+            "two words",
+            "Hello!",
+            "-Dash",
+            &"Z".repeat(41),
+        ] {
+            assert!(!dictionary_worthy(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn a_word_corrected_to_twice_is_suggested() {
+        let one = note_word_fixes(&[], &fixes(&[("sent ricks", "Zentrix")]), &[], &[]);
+        assert!(word_suggestions(&one).is_empty(), "once is not enough");
+        let two = note_word_fixes(&one, &fixes(&[("zen tricks", "Zentrix")]), &[], &[]);
+        let s = word_suggestions(&two);
+        assert_eq!(s.len(), 1);
+        assert_eq!(
+            (s[0].word.as_str(), s[0].from.as_str(), s[0].seen),
+            ("Zentrix", "zen tricks", 2)
+        );
+    }
+
+    #[test]
+    fn one_edit_counts_a_word_once() {
+        let f = note_word_fixes(
+            &[],
+            &fixes(&[("sent", "Zentrix"), ("zen", "Zentrix")]),
+            &[],
+            &[],
+        );
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].seen, 1);
+    }
+
+    #[test]
+    fn common_words_and_sentence_starts_are_not_counted() {
+        let f = note_word_fixes(
+            &[],
+            &fixes(&[("dinar", "dinner"), ("the", "The"), ("iphone", "iPhone")]),
+            &[],
+            &[],
+        );
+        let words: Vec<_> = f.iter().map(|x| x.word.as_str()).collect();
+        assert_eq!(words, ["iPhone"]);
+    }
+
+    #[test]
+    fn words_in_the_dictionary_or_said_no_to_are_left_out() {
+        let prev = note_word_fixes(
+            &[],
+            &fixes(&[("a b", "Zentrix"), ("c", "Qorvane")]),
+            &[],
+            &[],
+        );
+        let dict = vec!["zentrix".to_string()];
+        let no = vec!["Qorvane".to_string()];
+        let f = note_word_fixes(
+            &prev,
+            &fixes(&[("a b", "Zentrix"), ("c", "Qorvane")]),
+            &dict,
+            &no,
+        );
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn at_most_two_hundred_words_are_remembered_newest_first() {
+        let mut f = Vec::new();
+        for i in 0..210 {
+            f = note_word_fixes(&f, &fixes(&[("x y", &format!("Word{i}"))]), &[], &[]);
+        }
+        assert_eq!(f.len(), MAX_WORD_FIXES);
+        assert_eq!(f[0].word, "Word209");
     }
 
     // ---------- learning from fixes ----------

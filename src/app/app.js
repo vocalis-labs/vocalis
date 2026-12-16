@@ -132,6 +132,11 @@ const VIEWS = [
   ['about', 'About', 'info'],
 ];
 
+/** How many words are suggested for the dictionary (see dictionary()). */
+function suggestedWords() {
+  return Math.min(8, (S.settings.wordFixes || []).filter((f) => f.seen >= 2).length);
+}
+
 function renderChrome() {
   $nav.replaceChildren(
     ...VIEWS.map(([id, label, iconName]) =>
@@ -140,7 +145,8 @@ function renderChrome() {
         { class: 'nav-item', type: 'button', 'aria-current': id === current ? 'page' : null, onclick: () => go(id) },
         ic(iconName, 16),
         h('span', { text: label }),
-        id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: 'Failed dictations' }) : null
+        id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: 'Failed dictations' }) : null,
+        id === 'dictionary' && suggestedWords() ? h('span', { class: 'count', text: String(suggestedWords()), title: 'Suggested words' }) : null
       )
     )
   );
@@ -171,7 +177,8 @@ function render(quiet = false) {
   const fn = { home, history, dictionary, memory, snippets, styles, settings, about }[current];
   const scroller = document.getElementById('scroll');
   const top = scroller.scrollTop;
-  $view.replaceChildren(...[].concat(fn()));
+  // replaceChildren turns null into the text "null": leave empty parts out.
+  $view.replaceChildren(...[].concat(fn()).filter((x) => x != null && x !== false));
   if (quiet) {
     scroller.scrollTop = top;
     return;
@@ -780,9 +787,39 @@ function dictionary() {
         )
       )
     : h('div', { class: 'empty' }, h('strong', { text: 'No words yet' }), 'Add the names of people you write to, your company, products and technical terms.');
+  // Words you corrected dictations to twice (memory::SUGGEST_AFTER), newest
+  // first. Nothing is added without your OK.
+  const fixes = S.settings.wordFixes || [];
+  const offered = fixes.filter((f) => f.seen >= 2).slice(0, 8);
+  const answer = async (f, add) => {
+    const rest = fixes.filter((x) => x.word !== f.word);
+    await save(add ? { dictionary: [...words, f.word], wordFixes: rest } : { dismissedWords: [...(S.settings.dismissedWords || []), f.word], wordFixes: rest });
+    render(true);
+  };
+  const inbox = offered.length
+    ? h(
+        'section',
+        { class: 'section' },
+        h('div', { class: 'section-head' }, h('h2', { text: 'Suggested from your corrections' })),
+        h(
+          'div',
+          { class: 'card suggest' },
+          offered.map((f) =>
+            h(
+              'div',
+              { class: 'suggest-row' },
+              h('div', { class: 'suggest-text' }, h('strong', { text: f.word }), h('span', { class: 'hint', text: f.from ? `You changed “${f.from}” to it, ${f.seen} times` : `You corrected to it ${f.seen} times` })),
+              h('button', { class: 'btn', type: 'button', text: 'No thanks', 'aria-label': `Don't add ${f.word}`, onclick: () => answer(f, false) }),
+              h('button', { class: 'btn primary', type: 'button', text: 'Add', 'aria-label': `Add ${f.word}`, onclick: () => answer(f, true) })
+            )
+          )
+        )
+      )
+    : null;
   return [
     pageHead('Dictionary', 'Words Vocalis should always spell your way. They are sent to the recognizer as hints and enforced during cleanup.'),
     h('div', { class: 'card' }, h('div', { class: 'add-form' }, h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Add' }))), h('p', { class: 'hint', text: 'Separate several words with commas.' }))),
+    inbox,
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: `${words.length} ${words.length === 1 ? 'word' : 'words'}` })), h('div', { class: 'card' }, list)),
   ];
 }

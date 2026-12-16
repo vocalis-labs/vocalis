@@ -2825,3 +2825,46 @@ async fn a_dictation_typed_while_talking_also_remembers_its_app() {
             .expect("the app of a streamed dictation");
     assert!(url.contains("&app=notepad.exe&"), "{url}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_name_fixed_twice_in_history_is_suggested_and_never_added_alone() {
+    let r = rig(json!({ "streamTyping": false }));
+    for said in ["Thanks, sent ricks team.", "Hi sent ricks."] {
+        r.live("thanks");
+        r.queue(text(said));
+        r.dictate("dictate").await;
+    }
+    let h = r.history();
+    let edit = |id: &str, t: &str| {
+        let mut store = r.store.lock().unwrap();
+        save_edit(&mut store, id, t).unwrap()
+    };
+    edit(&h[1].id, "Thanks, Zentrix team.");
+    let fixes = r.store.lock().unwrap().settings().word_fixes.clone();
+    assert!(
+        memory::word_suggestions(&fixes).is_empty(),
+        "once: no suggestion yet"
+    );
+    edit(&h[0].id, "Hi Zentrix.");
+    let st = r.store.lock().unwrap().settings().clone();
+    let s = memory::word_suggestions(&st.word_fixes);
+    assert_eq!(s.len(), 1, "{:?}", st.word_fixes);
+    assert_eq!(s[0].word, "Zentrix");
+    assert!(st.dictionary.is_empty(), "only with the person's OK");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_suggestions_when_learning_from_edits_is_off() {
+    let r = rig(json!({ "streamTyping": false, "learnFromEdits": false }));
+    for said in ["Thanks, sent ricks team.", "Hi sent ricks."] {
+        r.live("thanks");
+        r.queue(text(said));
+        r.dictate("dictate").await;
+    }
+    let h = r.history();
+    for (e, t) in [(&h[1], "Thanks, Zentrix team."), (&h[0], "Hi Zentrix.")] {
+        let mut store = r.store.lock().unwrap();
+        save_edit(&mut store, &e.id, t).unwrap();
+    }
+    assert!(r.store.lock().unwrap().settings().word_fixes.is_empty());
+}
