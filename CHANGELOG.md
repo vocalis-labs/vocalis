@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
 ### Added
 - Spoken Bangla numbers are written as digits where a reader expects digits:
   money (পাঁচশো টাকা → ৫০০ টাকা, পাঁচ লাখ পঞ্চাশ হাজার → ৫ লাখ ৫০,০০০), dates
@@ -308,7 +310,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...v1.9.0
