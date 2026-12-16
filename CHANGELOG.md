@@ -13,9 +13,10 @@ release.
   just dictated. Undo removes it, "As heard" puts back the words before
   tidying, and Edit replaces the text and teaches Vocalis your corrections.
   It only changes the text in the app when it is sure to remove exactly what
-  Vocalis typed (same app, nothing typed since); in Notepad, which takes
-  pastes, a dictation typed sentence by sentence can be edited in History
-  but not taken back from here.
+  Vocalis typed (same app, nothing typed since). In Notepad, which takes
+  pastes, a dictation that went in as one paste is taken back with Ctrl+Z;
+  one pasted sentence by sentence can be edited in History but not taken
+  back from here.
 - Microphone order and test (Settings > Dictation): list your microphones
   in order of preference and Vocalis uses the first one that is connected,
   for a laptop that is sometimes docked or a headset that is sometimes
