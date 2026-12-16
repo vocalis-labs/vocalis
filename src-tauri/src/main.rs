@@ -956,6 +956,29 @@ async fn lab_stop(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
     Ok(())
 }
 
+/// History: what running one dictation again would cost.
+#[tauri::command]
+async fn history_rerun_plan(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(state(&app).controller.rerun_plan(&id))
+}
+
+/// History: runs one dictation again with another style or model, to
+/// compare. Nothing is typed or saved; the page must pass `consent`.
+#[tauri::command]
+async fn history_rerun(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    style: String,
+    model: String,
+    consent: bool,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let c = state(&app).controller.clone();
+    Ok(c.rerun_entry(&id, &style, &model, consent).await)
+}
+
 /// Model ids another provider offers, for the suggestions in Settings.
 #[tauri::command]
 async fn provider_models(
@@ -1962,7 +1985,7 @@ fn main() {
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
-            set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop
+            set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

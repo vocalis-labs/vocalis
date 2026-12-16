@@ -45,6 +45,8 @@
       labPlan: () => invoke('lab_plan'),
       labRun: (consent) => invoke('lab_run', { consent }),
       labStop: () => invoke('lab_stop'),
+      rerunPlan: (id) => invoke('history_rerun_plan', { id }),
+      rerun: (id, style, model, consent) => invoke('history_rerun', { id, style, model: model || '', consent }),
       openSetup: () => invoke('open_setup'),
       checkUpdate: () => invoke('update_check'),
       installUpdate: () => invoke('update_install'),

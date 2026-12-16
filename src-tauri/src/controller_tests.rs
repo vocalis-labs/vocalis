@@ -2257,6 +2257,18 @@ async fn the_lab_scores_each_engine_against_the_corrected_text() {
     assert_eq!(r.store.lock().unwrap().settings().engine, "hybrid");
     // The dictations themselves are unchanged and nothing new was added.
     assert_eq!(r.history().len(), 3);
+
+    // Each dictation comes back with what every engine wrote, to compare.
+    let details = out["details"].as_array().unwrap();
+    assert_eq!(details.len(), 3);
+    assert_eq!(details[0]["reference"], "Send the report tomorrow.");
+    let outs = details[0]["outputs"].as_array().unwrap();
+    assert_eq!(outs.len(), 3);
+    assert_eq!(outs[0]["engine"], "hybrid");
+    assert_eq!(outs[0]["text"], "Send the report tomorrow.");
+    assert_eq!(outs[0]["wer"], 0.0);
+    assert_eq!(outs[2]["engine"], "live-raw");
+    assert_eq!(outs[2]["text"], "send the report tomorow");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2290,6 +2302,82 @@ async fn the_lab_can_be_stopped() {
         .await;
     assert_eq!(out["stopped"], true);
     assert_eq!(engine(&out, "hybrid")["n"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_a_dictation_again_asks_first_and_checks_the_choice() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    r.corrected("hello wrld", "hello world", true, true);
+    let id = r.history()[0].id.clone();
+    assert_eq!(r.c.rerun_plan(&id)["ok"], true);
+    assert!(r.c.rerun_plan(&id)["calls"].as_u64().unwrap() >= 1);
+    let out = r.c.rerun_entry(&id, "formal", "", false).await;
+    assert_eq!(out["error"], "Agree to send the recording first");
+    let out = r.c.rerun_entry(&id, "shouty", "", true).await;
+    assert_eq!(out["error"], "Unknown style");
+    let out = r.c.rerun_entry(&id, "formal", "gemini flash", true).await;
+    assert_eq!(out["error"], "Unknown model");
+    let out = r.c.rerun_entry("nope", "formal", "", true).await;
+    assert_eq!(out["error"], "This dictation no longer exists");
+    assert!(
+        r.calls().is_empty(),
+        "nothing is sent before a valid, agreed run"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_a_dictation_again_uses_the_style_and_model_and_saves_nothing() {
+    let r = rig(json!({ "keepAudio": "all", "cleanup": false }));
+    r.corrected("hello wrld", "hello world", true, true);
+    let before = r.history();
+    let id = before[0].id.clone();
+    r.queue(text("Hello, world."));
+    let out =
+        r.c.rerun_entry(&id, "formal", "gemini-other-model", true)
+            .await;
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["text"], "Hello, world.");
+    assert_eq!(out["style"], "formal");
+    assert_eq!(out["model"], "gemini-other-model");
+    let calls = r.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(
+        calls[0].0.contains("Professional and polished"),
+        "the chosen style, though clean-up is off"
+    );
+    assert_eq!(r.ai.models.lock().unwrap()[0], "gemini-other-model");
+    // Nothing was typed, and History and Settings are as they were.
+    assert!(r.inserted().is_empty());
+    assert_eq!(r.history(), before);
+    assert!(!r.store.lock().unwrap().settings().cleanup);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_a_dictation_again_listens_when_there_are_no_live_words() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    r.corrected("", "hello world", true, true);
+    let id = r.history()[0].id.clone();
+    r.queue(text("Hello world."));
+    let out = r.c.rerun_entry(&id, "auto", "", true).await;
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(
+        r.calls()[0].1.iter().any(is_audio),
+        "the recording was sent"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_a_dictation_again_says_why_it_failed() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    r.corrected("hello wrld", "hello world", true, true);
+    let id = r.history()[0].id.clone();
+    r.queue(err("Quota used up", Kind::Quota));
+    let out = r.c.rerun_entry(&id, "auto", "", true).await;
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["error"], "Quota used up");
+    // A second run can start: the first one let go.
+    r.queue(text("Hello world."));
+    assert_eq!(r.c.rerun_entry(&id, "auto", "", true).await["ok"], true);
 }
 
 // ---------- typing safety guard ----------
