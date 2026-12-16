@@ -20,6 +20,7 @@ mod people;
 mod prompts;
 mod providers;
 mod speaker;
+mod startup;
 mod store;
 mod types;
 mod update;
@@ -621,11 +622,9 @@ async fn save_settings(
         h.set_toggle(s.toggle_mode);
         h.set_combos(s.hotkeys.clone());
     }
-    let al = app.autolaunch();
-    if s.launch_at_login {
-        let _ = al.enable();
-    } else {
-        let _ = al.disable();
+    if partial.get("launchAtLogin").is_some() {
+        let (a, on) = (app.clone(), s.launch_at_login);
+        let _ = tauri::async_runtime::spawn_blocking(move || apply_startup(&a, on)).await;
     }
     refresh_tray(&app);
     if window.label() != "app" {
@@ -1038,7 +1037,7 @@ async fn erase_all(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
     if let Some(h) = &st.hotkeys {
         h.set_enabled(true);
     }
-    let _ = app.autolaunch().disable();
+    apply_startup(&app, false);
     refresh_tray(&app);
     Ok(true)
 }
@@ -1707,11 +1706,38 @@ fn open_mic(
         .map_err(|e| e.message())
 }
 
+/// Start with Windows (#103): a Task Scheduler task that runs at sign-in,
+/// or the Run entry if the task cannot be made. Never both, so Vocalis is
+/// not started twice.
+fn apply_startup(app: &AppHandle, on: bool) {
+    let al = app.autolaunch();
+    if !on {
+        startup::disable();
+        let _ = al.disable();
+        return;
+    }
+    let made = std::env::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|exe| startup::enable(&exe));
+    match made {
+        Ok(()) => {
+            let _ = al.disable();
+        }
+        Err(e) => {
+            eprintln!("start with Windows: no sign-in task ({e}), using the Run entry");
+            let _ = al.enable();
+        }
+    }
+}
+
 fn main() {
     let hidden = std::env::args().any(|a| a == "--hidden");
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            open_app_window(app, true);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A late start from Windows at sign-in leaves the open one alone.
+            if !args.iter().any(|a| a == "--hidden") {
+                open_app_window(app, true);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
@@ -1735,6 +1761,12 @@ fn main() {
             let data_dir = app.path().app_data_dir()?;
             let store = Arc::new(Mutex::new(Store::open(data_dir.clone())));
             let settings = store.lock().unwrap().settings().clone();
+            // Moves a Run entry from an older version to the sign-in task, and
+            // keeps the task pointing at this exe.
+            if settings.launch_at_login {
+                let h = handle.clone();
+                std::thread::spawn(move || apply_startup(&h, true));
+            }
 
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HotkeyEvent>();
             let hk = match Hotkeys::start(settings.hotkeys.clone(), tx) {
