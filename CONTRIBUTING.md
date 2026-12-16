@@ -47,6 +47,7 @@ src/                  the app's screens (plain HTML, CSS, JavaScript)
   setup/              first-run setup
   overlay/            the recording pill, and problems with Retry
   fixlast/            the Fix-last window (Alt+Shift+F)
+  review/             the "ask first" window of a Mode
   shared/             styles, fonts, icons and the bridge to Rust
 src-tauri/            the app itself (Rust, Tauri 2)
   src/main.rs         windows, tray and the commands the screens can call

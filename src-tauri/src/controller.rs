@@ -318,6 +318,16 @@ fn apply_mode(st: &mut Settings, m: &AppMode) {
     }
 }
 
+/// Whether the dictation's Mode shows the text before it goes in.
+fn asks_first(s: &Session) -> bool {
+    s.mode() == "dictate"
+        && s.app_mode
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|m| m.ask_first)
+}
+
 /// A Mode's own instructions to the writing model, if any.
 fn mode_instructions(s: &Session) -> String {
     s.app_mode
@@ -549,6 +559,8 @@ pub trait Ui: Send + Sync {
     fn send(&self, event: &str, payload: Value);
     fn flash(&self, kind: &str, message: &str);
     fn event(&self, e: UiEvent);
+    /// Opens the "ask first" window with this text; `None` closes it.
+    fn review(&self, view: Option<Value>);
 }
 
 // ---------- sessions ----------
@@ -790,9 +802,36 @@ struct State {
     last_insert: Option<LastInsert>,
     /// What the Fix-last window was opened for.
     fix: Option<fix::Snapshot>,
+    /// The dictation whose text waits in the "ask first" window.
+    review: Option<(u64, oneshot::Sender<Review>)>,
     /// How long the last dictations took, for the Diagnostics page.
     timings: Timings,
 }
+
+/// The answer in the "ask first" window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Review {
+    /// Put this text in, perhaps changed.
+    Insert(String),
+    /// Put this text on the clipboard instead.
+    Copy(String),
+    Discard,
+}
+
+impl Review {
+    pub fn from_action(action: &str, text: &str) -> Option<Review> {
+        match action {
+            "insert" => Some(Review::Insert(text.to_string())),
+            "copy" => Some(Review::Copy(text.to_string())),
+            "discard" => Some(Review::Discard),
+            _ => None,
+        }
+    }
+}
+
+/// How long the "ask first" window waits for an answer before it closes.
+/// The text stays in History.
+const REVIEW_WAIT: Duration = Duration::from_secs(10 * 60);
 
 struct Outcome {
     text: String,
@@ -1145,7 +1184,8 @@ impl Controller {
             Err(message) => return self.on_mic_error(&s, &message),
         }
         self.spawn_mic_watch(&s);
-        if mode == "dictate" && settings.stream_typing {
+        // Text that is shown first cannot be typed while talking.
+        if mode == "dictate" && settings.stream_typing && !asks_first(&s) {
             self.spawn_streamer(&s);
         }
         if settings.mute_audio {
@@ -1612,8 +1652,30 @@ impl Controller {
             return Ok(());
         }
         let settings = self.settings_in(s);
-        let text = format!("{}{text}", s.take_lead(&text));
-        let how = self.deliver(s, &text, &settings, None).await;
+        let (text, how) = if asks_first(s) {
+            match self.ask_first(s, &text).await {
+                Review::Insert(t) if !t.trim().is_empty() => {
+                    let t = format!("{}{}", s.take_lead(&t), t.trim());
+                    let how = self.deliver(s, &t, &settings, None).await;
+                    (t, how)
+                }
+                Review::Copy(t) if !t.trim().is_empty() => {
+                    let plain = variables::plain(t.trim());
+                    self.state.lock().unwrap().last_text = plain.clone();
+                    let n = self.native.clone();
+                    let copied = rt::spawn_blocking(move || n.copy_text(&plain))
+                        .await
+                        .unwrap_or(false);
+                    (t, Some(if copied { "copied-asked" } else { "failed" }))
+                }
+                // Dropped: nothing goes in, and History keeps what was said.
+                _ => (text, Some("dropped")),
+            }
+        } else {
+            let text = format!("{}{text}", s.take_lead(&text));
+            let how = self.deliver(s, &text, &settings, None).await;
+            (text, how)
+        };
         if s.cancelled() {
             return Ok(());
         }
@@ -2578,10 +2640,96 @@ impl Controller {
             .unwrap_or_default()
     }
 
+    /// Shows the text in the "ask first" window and waits for the answer.
+    /// The words wait their turn first, so an earlier dictation goes in
+    /// before this one is shown.
+    async fn ask_first(&self, s: &Arc<Session>, text: &str) -> Review {
+        if !s.reserved.load(Ordering::SeqCst) {
+            self.reserve_slot(s);
+        }
+        Self::wait_turn(s).await;
+        if s.cancelled() {
+            s.release();
+            return Review::Discard;
+        }
+        let (tx, rx) = oneshot::channel();
+        let replaced = self.state.lock().unwrap().review.replace((s.id, tx));
+        if let Some((_, old)) = replaced {
+            let _ = old.send(Review::Discard);
+        }
+        if !self.is_recording() {
+            self.ui.hide();
+        }
+        let app = friendly_name(s.app.as_ref());
+        let (mode, sends) = s
+            .app_mode
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|m| (m.name.clone(), m.press_enter))
+            .unwrap_or_default();
+        self.ui.review(Some(
+            json!({ "id": s.id, "text": text, "app": app, "mode": mode, "sends": sends }),
+        ));
+        // `answered`: the person chose in the window, which had the keyboard.
+        let (answer, answered) = tokio::select! {
+            r = rx => match r {
+                Ok(a) => (a, true),
+                Err(_) => (Review::Discard, false),
+            },
+            _ = s.cancel.cancelled() => (Review::Discard, false),
+            _ = tokio::time::sleep(REVIEW_WAIT) => (Review::Discard, false),
+        };
+        // Closed unless a newer dictation's text is in the window now.
+        let close = {
+            let mut st = self.state.lock().unwrap();
+            match &st.review {
+                Some((id, _)) if *id != s.id => false,
+                _ => {
+                    st.review = None;
+                    true
+                }
+            }
+        };
+        if close {
+            self.ui.review(None);
+        }
+        // Back in the app the person dictated in, before typing, and so the
+        // keyboard is not left with a hidden window after Copy or Drop.
+        if answered
+            && let Some(app) = &s.app
+            && self.native.focus_app(app)
+        {
+            sleep(150).await;
+        }
+        // `deliver` takes the turn, already given, and frees it.
+        if !matches!(&answer, Review::Insert(t) if !t.trim().is_empty()) {
+            s.release();
+        }
+        answer
+    }
+
+    /// The answer from the "ask first" window for dictation `id`.
+    pub fn answer_review(&self, id: u64, answer: Review) -> bool {
+        let pending = {
+            let mut st = self.state.lock().unwrap();
+            match &st.review {
+                Some((rid, _)) if *rid == id => st.review.take(),
+                _ => None,
+            }
+        };
+        match pending {
+            Some((_, tx)) => tx.send(answer).is_ok(),
+            None => false,
+        }
+    }
+
     /// The overlay after a dictation went in, or did not.
     fn show_delivered(&self, how: Option<&str>) {
         match how {
             Some("copied") => self.show_result("info", COPIED),
+            Some("copied-asked") => self.show_result("info", "Copied. Paste it with Ctrl+V"),
+            Some("dropped") => self.show_result("hide", ""),
             Some("held") => self.show_result("info", NOT_IN_PASSWORD),
             _ => self.show_result("done", ""),
         }
