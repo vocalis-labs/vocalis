@@ -154,6 +154,9 @@ struct FakeNative {
     field: Mutex<FieldCheck>,
     field_checks: AtomicUsize,
     copied: Mutex<Vec<String>>,
+    /// The text around the cursor, and how often Vocalis read it.
+    near: Mutex<Option<NearCursor>>,
+    near_reads: AtomicUsize,
 }
 
 struct FakeMic {
@@ -191,6 +194,10 @@ impl Native for FakeNative {
     fn field_check(&self) -> FieldCheck {
         self.field_checks.fetch_add(1, Ordering::SeqCst);
         *self.field.lock().unwrap()
+    }
+    fn text_near_cursor(&self) -> Option<NearCursor> {
+        self.near_reads.fetch_add(1, Ordering::SeqCst);
+        self.near.lock().unwrap().clone()
     }
     fn copy_text(&self, text: &str) -> bool {
         self.copied.lock().unwrap().push(text.to_string());
@@ -2354,4 +2361,116 @@ async fn hands_free_types_no_sentence_where_nothing_takes_text() {
     let copied = r.n.copied.lock().unwrap().clone();
     assert_eq!(copied.len(), 1, "{copied:?}");
     assert!(copied[0].contains("My name is Maria."), "{copied:?}");
+}
+
+fn near(before: &str, after: &str) -> Option<NearCursor> {
+    Some(NearCursor {
+        before: before.into(),
+        after: after.into(),
+    })
+}
+
+/// Whether any AI call carried the text around the cursor.
+fn sent_near(calls: &[(String, Vec<Value>)]) -> bool {
+    calls.iter().any(|(system, parts)| {
+        system.contains("TEXT AROUND THE CURSOR")
+            || parts.iter().any(|p| {
+                p["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("text_before_cursor"))
+            })
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_text_around_the_cursor_is_not_read_unless_turned_on() {
+    let r = rig(json!({}));
+    *r.n.near.lock().unwrap() = near("Dear Anna, thanks for", "");
+    r.live("the flowers");
+    r.queue(text("the flowers."));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.near_reads.load(Ordering::SeqCst), 0);
+    assert!(!sent_near(&r.calls()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn when_turned_on_the_text_around_the_cursor_goes_with_the_dictation() {
+    let r = rig(json!({ "fieldContext": true }));
+    *r.n.near.lock().unwrap() = near("Dear Anna, thanks for", " See you soon.");
+    r.live("the flowers");
+    r.queue(text("the flowers"));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.near_reads.load(Ordering::SeqCst), 1, "read once");
+    let calls = r.calls();
+    let (system, parts) = &calls[0];
+    assert!(system.contains("TEXT AROUND THE CURSOR"), "{system}");
+    let first = parts[0]["text"].as_str().unwrap();
+    assert!(
+        first.starts_with("<text_before_cursor>\nDear Anna, thanks for\n</text_before_cursor>"),
+        "{first}"
+    );
+    assert!(
+        first.contains("<text_after_cursor>\n See you soon.\n"),
+        "{first}"
+    );
+    // The dictation itself still follows, in its own block.
+    assert!(
+        parts[1]["text"].as_str().unwrap().contains("<transcript>"),
+        "{parts:?}"
+    );
+    // A space between "for" and the new words; none in History.
+    assert_eq!(r.inserted(), vec![" the flowers "]);
+    assert_eq!(r.history()[0].text, "the flowers");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_text_around_the_cursor_is_never_read_in_a_terminal() {
+    let r = rig(json!({ "fieldContext": true }));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "windowsterminal.exe".into(),
+        title: "PowerShell".into(),
+        pid: 100,
+        hwnd: 0,
+    });
+    *r.n.near.lock().unwrap() = near("PS C:\\> ", "");
+    r.live("git status");
+    r.queue(text("git status"));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.near_reads.load(Ordering::SeqCst), 0);
+    assert!(!sent_near(&r.calls()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_field_sends_no_text_around_the_cursor() {
+    let r = rig(json!({ "fieldContext": true }));
+    *r.n.near.lock().unwrap() = near(" \n ", "");
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.dictate("dictate").await;
+    assert_eq!(r.n.near_reads.load(Ordering::SeqCst), 1);
+    assert!(!sent_near(&r.calls()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_a_space_or_without_the_setting_no_space_is_added() {
+    let r = rig(json!({ "fieldContext": true }));
+    *r.n.near.lock().unwrap() = near("Dear Anna, thanks for ", "");
+    r.live("the flowers");
+    r.queue(text("the flowers"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["the flowers "]);
+}
+
+#[test]
+fn a_space_goes_between_a_word_and_new_words_only() {
+    use super::needs_space;
+    assert!(needs_space("thanks for", "the dinner"));
+    assert!(needs_space("শুভ", "সকাল"));
+    assert!(needs_space("He said:", "\"yes\""));
+    assert!(!needs_space("thanks for ", "the dinner"));
+    assert!(!needs_space("line one\n", "line two"));
+    assert!(!needs_space("(", "see"));
+    assert!(!needs_space("word", ", then"));
+    assert!(!needs_space("word", "."));
+    assert!(!needs_space("", "Hello"));
 }

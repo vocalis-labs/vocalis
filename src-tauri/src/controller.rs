@@ -272,6 +272,49 @@ const TERMINALS: [&str; 11] = [
     "hyper.exe",
     "tabby.exe",
 ];
+// Password managers: the text around the cursor never leaves the PC from them.
+const NEAR_CURSOR_BLOCKED: [&str; 6] = [
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
+    "dashlane.exe",
+    "enpass.exe",
+];
+
+/// Whether `text` typed right after `before` needs a space between them:
+/// "thanks for" + "the dinner", but not "(" + "see" or "word " + "next".
+fn needs_space(before: &str, text: &str) -> bool {
+    let (Some(b), Some(t)) = (before.chars().last(), text.chars().next()) else {
+        return false;
+    };
+    !b.is_whitespace()
+        && !"([{\"'“‘«¿¡/-".contains(b)
+        && (t.is_alphanumeric() || "([{\"'“‘«".contains(t))
+}
+
+/// The text around the cursor, when there is some, goes first in the user turn.
+fn with_near(near: &Option<NearCursor>, mut parts: Vec<Value>) -> Vec<Value> {
+    if let Some(n) = near {
+        parts.insert(
+            0,
+            json!({ "text": prompts::near_cursor_text(&n.before, &n.after) }),
+        );
+    }
+    parts
+}
+
+/// Whether the text around the cursor may be read in this app.
+fn near_cursor_allowed(app: Option<&AppInfo>) -> bool {
+    app.is_none_or(|a| {
+        let p = a.process.as_str();
+        !TERMINALS.contains(&p) && !NEAR_CURSOR_BLOCKED.contains(&p)
+    })
+}
+
+/// How long the prompt waits for the text around the cursor.
+const NEAR_CURSOR_WAIT: Duration = Duration::from_millis(300);
+
 const AUDIO_INSTRUCTION: &str = "Transcribe this dictation in the language(s) actually spoken, then apply every rule above. Remove fillers and keep only the corrected version of anything the speaker corrected.";
 
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -378,6 +421,13 @@ pub trait Mic: Send {
 }
 
 /// What the field in front can take, for the typing safety guard.
+/// Text already in the field, just before and just after the cursor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NearCursor {
+    pub before: String,
+    pub after: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldCheck {
     /// A text box, or UI Automation cannot tell: type as usual.
@@ -399,6 +449,9 @@ pub trait Native: Send + Sync {
     fn field_check(&self) -> FieldCheck;
     /// Blocking. Puts `text` on the clipboard; false if that failed.
     fn copy_text(&self, text: &str) -> bool;
+    /// Blocking, a fraction of a second at most. The text around the cursor
+    /// in the focused field; never from a password field or a terminal.
+    fn text_near_cursor(&self) -> Option<NearCursor>;
     fn focus_app(&self, app: &AppInfo) -> bool;
     /// Blocking. Returns "typed" | "pasted" | "failed".
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
@@ -482,6 +535,12 @@ struct Session {
     last_chunk: AtomicI64,
     switching: AtomicBool,
     switches: AtomicU32,
+    /// Reading the text around the cursor (Settings: field context), and
+    /// what it found once a prompt asked for it.
+    near_read: Mutex<Option<JoinHandle<Option<NearCursor>>>>,
+    near: Mutex<Option<NearCursor>>,
+    /// The space in front of the first text typed was given out.
+    lead_taken: AtomicBool,
 }
 
 #[derive(Default)]
@@ -496,6 +555,8 @@ struct Stream {
     levels: voice::Levels,
     /// Phrases on screen, in order.
     typed: Vec<String>,
+    /// A space typed in front of the first sentence (see `take_lead`).
+    lead: usize,
     /// Phrases written but not typed: focus moved away or typing was blocked.
     pending: Vec<String>,
     /// Leave the screen alone from here on.
@@ -550,10 +611,25 @@ impl Session {
             last_chunk: AtomicI64::new(now_ms()),
             switching: AtomicBool::new(false),
             switches: AtomicU32::new(0),
+            near_read: Mutex::new(None),
+            near: Mutex::new(None),
+            lead_taken: AtomicBool::new(false),
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
             timer: Mutex::new(None),
+        }
+    }
+    /// The space the first text typed in this dictation needs in front of
+    /// it: one when the field has a word right before the cursor. Only known
+    /// with the text around the cursor; given out once.
+    fn take_lead(&self, text: &str) -> &'static str {
+        if self.lead_taken.swap(true, Ordering::SeqCst) {
+            return "";
+        }
+        match self.near.lock().unwrap().as_ref() {
+            Some(n) if needs_space(&n.before, text) => " ",
+            _ => "",
         }
     }
     fn mode(&self) -> String {
@@ -948,6 +1024,11 @@ impl Controller {
             0.0,
         ));
         s.hands_free.store(hands_free, Ordering::SeqCst);
+        if mode == "dictate" && settings.field_context && near_cursor_allowed(s.app.as_ref()) {
+            // Before anything is typed, while the field is as the person left it.
+            let n = self.native.clone();
+            *s.near_read.lock().unwrap() = Some(rt::spawn_blocking(move || n.text_near_cursor()));
+        }
         {
             let mut st = self.state.lock().unwrap();
             if st.current.is_some() {
@@ -1432,6 +1513,7 @@ impl Controller {
             return Ok(());
         }
         let settings = self.settings();
+        let text = format!("{}{text}", s.take_lead(&text));
         let how = self.deliver(s, &text, &settings, None).await;
         if s.cancelled() {
             return Ok(());
@@ -1442,7 +1524,7 @@ impl Controller {
             &as_inserted(&s.mode(), &settings, &text),
             is_pure_paste(s.focus_first.as_ref().or(s.app.as_ref()), &settings),
         );
-        let text = variables::plain(&text);
+        let text = variables::plain(text.trim_start());
         let words = prompts::count_words(&text);
         let entry = {
             let mut store = self.store.lock().unwrap();
@@ -1528,6 +1610,7 @@ impl Controller {
             from_audio: false,
             with_hint: false,
             detail: true,
+            near_cursor: false,
         };
         let expected = if settings.languages.is_empty() {
             usual
@@ -1643,9 +1726,16 @@ impl Controller {
         settings: &Settings,
     ) -> Result<String, GeminiError> {
         let (opts, _) = self.dictation_opts(s, settings);
+        // Later parts follow text Vocalis typed itself, not the field as it was.
+        let near = if continues {
+            None
+        } else {
+            self.near_cursor(s).await
+        };
         let o = prompts::DictationOpts {
             from_audio: true,
             with_hint: false,
+            near_cursor: near.is_some(),
             ..opts
         };
         // Only a note, not the text before: given that text, the model
@@ -1658,7 +1748,7 @@ impl Controller {
         }
         let req = AiRequest {
             system: prompts::dictation_system(&o),
-            parts: vec![wav_part(clip), json!({ "text": ask })],
+            parts: with_near(&near, vec![wav_part(clip), json!({ "text": ask })]),
             thinking: "minimal",
             timeout: Duration::from_millis(20000),
             temperature: 0.1,
@@ -1722,7 +1812,8 @@ impl Controller {
         }
         let n = self.native.clone();
         let paste = paste_only(s.app.as_ref());
-        let t = format!("{text} ");
+        let lead = s.take_lead(&text);
+        let t = format!("{lead}{text} ");
         let risky = paste || text.contains(variables::CURSOR_MARK) || text.contains('\n');
         let ok = rt::spawn_blocking(move || n.type_live(&t, paste))
             .await
@@ -1732,6 +1823,7 @@ impl Controller {
         st.marked |= text.contains(variables::CURSOR_MARK);
         if ok {
             st.pastes += usize::from(paste);
+            st.lead += lead.len();
             st.typed.push(variables::plain(&text));
         } else {
             st.frozen = true;
@@ -1813,9 +1905,15 @@ impl Controller {
     ) -> Result<(), GeminiError> {
         let started = Instant::now();
         let settings = self.settings();
-        let (cursor, typed, pending, frozen) = {
+        let (cursor, typed, pending, frozen, lead) = {
             let st = s.stream.lock().unwrap();
-            (st.cursor, st.typed.clone(), st.pending.clone(), st.frozen)
+            (
+                st.cursor,
+                st.typed.clone(),
+                st.pending.clone(),
+                st.frozen,
+                st.lead,
+            )
         };
         let tail = pcm.get(cursor..).unwrap_or(&[]);
         let threshold = speech_threshold(&frame_rms(pcm));
@@ -1844,6 +1942,12 @@ impl Controller {
             .chain((!rest.is_empty()).then_some(rest))
             .collect();
         let end_text = end.join(" ");
+        // Nothing typed yet: the end is the first text, and may need a space.
+        let end_text = if end_text.is_empty() {
+            end_text
+        } else {
+            format!("{}{end_text}", s.take_lead(&end_text))
+        };
         // The end of the dictation exactly as it goes in, and whether it is
         // a plain typed run that Backspace can take back.
         let mut end_inserted = as_inserted(&s.mode(), &settings, &end_text);
@@ -1880,12 +1984,13 @@ impl Controller {
             return Ok(());
         }
         let text = variables::plain(
-            &typed
+            typed
                 .iter()
                 .map(String::as_str)
                 .chain((!end_text.is_empty()).then_some(end_text.as_str()))
                 .collect::<Vec<_>>()
-                .join(" "),
+                .join(" ")
+                .trim_start(),
         );
         let engine = "stream";
         let undo = {
@@ -1897,7 +2002,8 @@ impl Controller {
                 || frozen
                 || end_risky
                 || end_inserted.contains(variables::CURSOR_MARK);
-            let total = typed.iter().map(|p| p.chars().count() + 1).sum::<usize>()
+            let total = lead
+                + typed.iter().map(|p| p.chars().count() + 1).sum::<usize>()
                 + end_inserted.chars().count();
             // In an app that only takes pastes (Notepad) each paste is one
             // Ctrl+Z, so a dictation that went in as one paste, and nothing
@@ -2056,6 +2162,7 @@ impl Controller {
         force_audio: bool,
     ) -> Result<Outcome, GeminiError> {
         let key = self.api_key();
+        let near = self.near_cursor(s).await;
         let usual = if settings.languages.is_empty() {
             lang::usual_languages(&self.store.lock().unwrap().stats().languages)
         } else {
@@ -2076,11 +2183,12 @@ impl Controller {
             from_audio: false,
             with_hint: false,
             detail: true,
+            near_cursor: near.is_some(),
         };
         let ask = |o: prompts::DictationOpts, parts: Vec<Value>, timeout_ms: u64| {
             let req = AiRequest {
                 system: prompts::dictation_system(&o),
-                parts,
+                parts: with_near(&near, parts),
                 thinking: "minimal",
                 timeout: Duration::from_millis(timeout_ms),
                 temperature: 0.1,
@@ -2338,6 +2446,27 @@ impl Controller {
             .unwrap_or("failed");
         s.release();
         Some(how)
+    }
+
+    /// The text around the cursor read when the dictation started, if the
+    /// setting is on and it came back in time. Read once per dictation.
+    async fn near_cursor(&self, s: &Session) -> Option<NearCursor> {
+        let pending = s.near_read.lock().unwrap().take();
+        if let Some(h) = pending {
+            let near = rt::spawn(async move {
+                tokio::time::timeout(NEAR_CURSOR_WAIT, h)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten()
+            })
+            .await
+            .ok()
+            .flatten()
+            .filter(|n| !n.before.trim().is_empty() || !n.after.trim().is_empty());
+            *s.near.lock().unwrap() = near;
+        }
+        s.near.lock().unwrap().clone()
     }
 
     async fn field_check(&self) -> FieldCheck {

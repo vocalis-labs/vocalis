@@ -14,6 +14,12 @@ release.
   copies the text and says so, instead of typing into nothing or setting off
   the app's shortcuts. It never types a dictation into a password field.
   Settings > Dictation > "Copy when there is nowhere to type" (on by default).
+- Optional: Vocalis can send the text around the cursor (up to 300 characters
+  before it and 100 after) with a dictation, so the new text continues your
+  sentence: no capital letter in the middle of a sentence, names spelled the
+  same way. It is never read from a password field, a terminal or a password
+  manager. Settings > Dictation > "Use the text around the cursor" (off by
+  default).
 
 ## [1.8.1] - 2026-12-16
 
