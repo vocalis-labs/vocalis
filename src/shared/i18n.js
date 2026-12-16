@@ -7,6 +7,9 @@
 (() => {
   let table = {};
   const fill = (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s);
+  // Marks text in a list built when the script loads, before the language
+  // is known; translate it with t() where it is drawn.
+  window.tl = (text) => text;
   window.t = (text, vars) => fill(Object.prototype.hasOwnProperty.call(table, text) ? table[text] : text, vars);
   window.I18N = {
     lang: 'en',
