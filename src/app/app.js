@@ -2007,6 +2007,7 @@ function settings() {
         ),
         setRow(t('Restore my clipboard after pasting'), t('When Vocalis has to paste, it puts back what you had copied.'), sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), t('Restore clipboard'))),
         setRow(t('Copy when there is nowhere to type'), t('If the window in front has no text box, Vocalis copies the text for you to paste instead of typing into nothing. It never types a dictation into a password field.'), sw(s.typingGuard, (v) => save({ typingGuard: v }), t('Copy when there is nowhere to type'))),
+        setRow(t('Numbers in Bangla text'), t('Spoken amounts, dates, times and phone numbers become digits, for example পাঁচশো টাকা → ৫০০ টাকা. Small counts such as একটা stay words.'), seg([['bn', t('Bangla digits ১২৩')], ['en', t('English digits 123')], ['off', t('As said')]], s.bnNumbers || 'bn', (v) => save({ bnNumbers: v }))),
         setRow(t('Use the text around the cursor'), t('Sends up to 300 characters before the cursor and 100 after it to Gemini with each dictation, so the new text continues your sentence: no capital letter mid-sentence, names spelled the same way. Never from password fields, terminals or password managers. Off by default.'), sw(s.fieldContext, (v) => save({ fieldContext: v }), t('Use the text around the cursor'))),
         setRow(t('Start with Windows'), t('Runs quietly in the tray.'), sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), t('Start with Windows')))
       )

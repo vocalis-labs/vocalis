@@ -4,6 +4,7 @@
 mod active_app;
 mod audio;
 mod backup;
+mod bn_itn;
 mod compat;
 mod context;
 mod controller;

@@ -8,6 +8,16 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Spoken Bangla numbers are written as digits where a reader expects digits:
+  money (পাঁচশো টাকা → ৫০০ টাকা, পাঁচ লাখ পঞ্চাশ হাজার → ৫ লাখ ৫০,০০০), dates
+  and years (দুই হাজার চব্বিশ সালে → ২০২৪ সালে), times (বিকেল তিনটায় → বিকেল
+  ৩টায়), measurements, counts of ten or more, and phone numbers said digit by
+  digit. Small counts and words that are also numbers stay as they are
+  (একটা কথা, ঠিক নয়). Choose Bangla digits, English digits or "As said" in
+  Settings > Dictation > Numbers in Bangla text. It runs on this PC after
+  Gemini's cleanup; the prompt is unchanged.
+
 ## [1.10.0] - 2026-12-16
 
 ### Added

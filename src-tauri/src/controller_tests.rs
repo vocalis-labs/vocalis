@@ -661,6 +661,28 @@ async fn spoken_variables_stay_text_and_bangla_dates_are_a_setting() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spoken_bangla_numbers_are_typed_as_digits_unless_turned_off() {
+    let r = rig(json!({}));
+    r.live("দাম পাঁচশো টাকা, বিকেল তিনটায় আসবেন");
+    r.queue(text("দাম পাঁচশো টাকা, বিকেল তিনটায় আসবেন।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["দাম ৫০০ টাকা, বিকেল ৩টায় আসবেন। "]);
+    assert_eq!(r.history()[0].text, "দাম ৫০০ টাকা, বিকেল ৩টায় আসবেন।");
+
+    let r = rig(json!({ "bnNumbers": "en" }));
+    r.live("দাম পাঁচশো টাকা");
+    r.queue(text("দাম পাঁচশো টাকা।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["দাম 500 টাকা। "]);
+
+    let r = rig(json!({ "bnNumbers": "off" }));
+    r.live("দাম পাঁচশো টাকা");
+    r.queue(text("দাম পাঁচশো টাকা।"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["দাম পাঁচশো টাকা। "]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hands_free_sentences_expand_snippet_variables_too() {
     let r = rig(json!({ "snippets": [{ "trigger": "my brackets", "text": "[{cursor}]" }] }));
     r.arm_speech(two_sentences());

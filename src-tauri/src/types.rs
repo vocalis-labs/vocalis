@@ -110,6 +110,10 @@ pub struct Settings {
     pub snippets: Vec<Snippet>,
     /// Write `{date}` and `{time}` in snippets in Bangla.
     pub bangla_dates: bool,
+    /// Spoken numbers in Bangla text: "bn" Bangla digits, "en" English
+    /// digits, "off" as said (`bn_itn::SETTINGS`).
+    #[serde(default = "default_bn_numbers")]
+    pub bn_numbers: String,
     pub corrections: Vec<Correction>,
     /// Words the person corrected dictations to, and how often: seen twice,
     /// one is suggested for the dictionary. Private, like the dictionary.
@@ -238,4 +242,8 @@ pub const INJECTED_TAG: usize = 0x564F_4341; // "VOCA"
 
 fn default_ui_language() -> String {
     "en".into()
+}
+
+fn default_bn_numbers() -> String {
+    crate::bn_itn::SETTINGS[0].into()
 }

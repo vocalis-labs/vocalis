@@ -707,5 +707,10 @@
   "Show a preview": "একবার দেখান",
   "The pill shows for a few seconds. Nothing is recorded.": "পিলটা কয়েক সেকেন্ড দেখাবে। কিছু রেকর্ড হয় না।",
   "Preview": "নমুনা",
-  "Your words show here while you speak.": "কথা বলার সময় আপনার কথা এখানে দেখাবে।"
+  "Your words show here while you speak.": "কথা বলার সময় আপনার কথা এখানে দেখাবে।",
+  "Numbers in Bangla text": "বাংলা লেখায় সংখ্যা",
+  "Spoken amounts, dates, times and phone numbers become digits, for example পাঁচশো টাকা → ৫০০ টাকা. Small counts such as একটা stay words.": "বলা টাকার অঙ্ক, তারিখ, সময় আর ফোন নম্বর অঙ্কে লেখা হয়, যেমন পাঁচশো টাকা → ৫০০ টাকা। একটা-র মতো ছোট সংখ্যা কথাতেই থাকে।",
+  "Bangla digits ১২৩": "বাংলা অঙ্ক ১২৩",
+  "English digits 123": "ইংরেজি অঙ্ক 123",
+  "As said": "যেমন বলা"
 }

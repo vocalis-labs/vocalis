@@ -1926,12 +1926,18 @@ impl Controller {
         let d = self
             .ask_hedged(settings.text_model.clone(), req, s.cancel.clone())
             .await?;
-        Ok(self
-            .snippets(
-                &memory::apply_corrections(d.text.trim(), &settings.corrections),
-                settings,
-            )
-            .await)
+        Ok(self.finish(d.text.trim(), settings).await)
+    }
+
+    /// The last steps for every dictation: the person's corrections, spoken
+    /// Bangla numbers written as digits, then snippets.
+    async fn finish(&self, text: &str, settings: &Settings) -> String {
+        let text = memory::apply_corrections(text, &settings.corrections);
+        let text = crate::bn_itn::apply(
+            &text,
+            crate::bn_itn::Digits::from_setting(&settings.bn_numbers),
+        );
+        self.snippets(&text, settings).await
     }
 
     /// Replaces snippet phrases with their text and fills in the variables
@@ -2308,12 +2314,7 @@ impl Controller {
         let mut r = self
             .run_dictation(s, pcm, live_text, &settings, &style, &app_name, force_audio)
             .await?;
-        r.text = self
-            .snippets(
-                &memory::apply_corrections(&r.text, &settings.corrections),
-                &settings,
-            )
-            .await;
+        r.text = self.finish(&r.text, &settings).await;
         r.style = style;
         Ok(r)
     }
