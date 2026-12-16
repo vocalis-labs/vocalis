@@ -14,7 +14,7 @@
 //! - `settings.json`  public settings, pretty JSON
 //! - `stats.json`     usage counters, JSON
 //! - `secrets.bin`    `{"apiKey","apiKeys","keyIndex","providerKeys","dataKey"}` encrypted (format below)
-//! - `private.bin`    `{"dictionary","snippets","corrections"}` encrypted
+//! - `private.bin`    `{"dictionary","snippets","corrections","wordFixes","dismissedWords"}` encrypted
 //! - `history.bin`    JSON array of history entries, encrypted
 //! - `audio/<id>.vca` recording: iv(12) | tag(16) | AES-256-GCM ciphertext
 //!
@@ -22,6 +22,7 @@
 //! app-specific entropy) of the UTF-8 JSON.
 
 use crate::dpapi;
+use crate::memory;
 use crate::types::*;
 
 use aes_gcm::Aes256Gcm;
@@ -64,7 +65,13 @@ const ENTROPY: &[u8] = b"app.vocalis.desktop/store/v1";
 /// Settings that hold personal data live in the encrypted file, not settings.json.
 /// Most Gemini keys kept for rotation.
 pub const MAX_KEYS: usize = 10;
-const PRIVATE_KEYS: [&str; 3] = ["dictionary", "snippets", "corrections"];
+const PRIVATE_KEYS: [&str; 5] = [
+    "dictionary",
+    "snippets",
+    "corrections",
+    "wordFixes",
+    "dismissedWords",
+];
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -118,6 +125,8 @@ pub fn defaults() -> Settings {
         snippets: vec![],
         bangla_dates: false,
         corrections: vec![],
+        word_fixes: vec![],
+        dismissed_words: vec![],
         learn_from_edits: true,
         history_enabled: true,
         history_retention_days: 30,
@@ -519,6 +528,36 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
                     text: text.to_string(),
                 })
             })
+            .take(300)
+            .collect();
+    }
+    if let Some(arr) = i.get("wordFixes").and_then(Value::as_array) {
+        let mut seen = HashSet::new();
+        s.word_fixes = arr
+            .iter()
+            .take(400)
+            .filter_map(|x| {
+                let o = x.as_object()?;
+                let word = js_trim(js_str(o.get("word"), 80)?).to_string();
+                let from = js_trim(js_str(o.get("from"), 80).unwrap_or("")).to_string();
+                let n = o.get("seen").and_then(Value::as_u64)?.clamp(1, 1000) as u32;
+                (!word.is_empty() && seen.insert(word.clone())).then_some(WordFix {
+                    word,
+                    from,
+                    seen: n,
+                })
+            })
+            .take(memory::MAX_WORD_FIXES)
+            .collect();
+    }
+    if let Some(arr) = i.get("dismissedWords").and_then(Value::as_array) {
+        let mut seen = HashSet::new();
+        s.dismissed_words = arr
+            .iter()
+            .take(600)
+            .filter_map(|w| js_str(Some(w), 80).map(js_trim))
+            .filter(|w| !w.is_empty() && seen.insert(w.to_lowercase()))
+            .map(str::to_string)
             .take(300)
             .collect();
     }
@@ -1845,6 +1884,34 @@ mod tests {
     }
 
     #[test]
+    fn word_fixes_and_dismissed_words_are_cleaned() {
+        let d = defaults();
+        let long = "x".repeat(100);
+        let s = sanitize(
+            &json!({
+                "wordFixes": [
+                    { "word": "Zentrix", "from": "sent ricks", "seen": 2 },
+                    { "word": "Zentrix", "from": "again", "seen": 5 },
+                    { "word": " ", "from": "a", "seen": 1 },
+                    { "word": long, "from": "a", "seen": 1 },
+                    { "word": "Big", "from": "a", "seen": 99999 },
+                    { "word": "NoCount", "from": "a" },
+                    7
+                ],
+                "dismissedWords": ["Qorvane", "qorvane", "", "Other"]
+            }),
+            &d,
+        );
+        let words: Vec<_> = s
+            .word_fixes
+            .iter()
+            .map(|f| (f.word.as_str(), f.seen))
+            .collect();
+        assert_eq!(words, [("Zentrix", 2), ("Big", 1000)]);
+        assert_eq!(s.dismissed_words, ["Qorvane", "Other"]);
+    }
+
+    #[test]
     fn the_microphone_order_is_cleaned() {
         let d = defaults();
         let long = "x".repeat(400);
@@ -1874,15 +1941,24 @@ mod tests {
             "dictionary": ["Mariana Lopez"],
             "snippets": [{ "trigger": "my phone", "text": "+8801700000000" }],
             "corrections": [{ "from": "Maria", "to": "Mariana" }],
+            "wordFixes": [{ "word": "Zentrix", "from": "sent ricks", "seen": 2 }],
+            "dismissedWords": ["Qorvane"],
             "languages": ["bn-BD", "en-US"],
         }));
         st.set_api_key("AIzaFAKEKEYFORTESTS000000000000000000".into());
         st.flush();
         let plain = fs::read_to_string(dir.join("settings.json")).unwrap();
         assert!(
-            !["Maria", "8801700", "my phone"]
-                .iter()
-                .any(|s| plain.contains(s)),
+            ![
+                "Maria",
+                "8801700",
+                "my phone",
+                "Zentrix",
+                "sent ricks",
+                "Qorvane"
+            ]
+            .iter()
+            .any(|s| plain.contains(s)),
             "settings.json has no personal data"
         );
         assert!(

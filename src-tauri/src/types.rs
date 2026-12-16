@@ -10,6 +10,15 @@ pub struct Correction {
     pub to: String,
 }
 
+/// A word a dictation was corrected to (see [`crate::memory::note_word_fixes`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordFix {
+    pub word: String,
+    /// What Vocalis wrote instead, the last time.
+    pub from: String,
+    pub seen: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snippet {
     pub trigger: String,
@@ -102,6 +111,13 @@ pub struct Settings {
     /// Write `{date}` and `{time}` in snippets in Bangla.
     pub bangla_dates: bool,
     pub corrections: Vec<Correction>,
+    /// Words the person corrected dictations to, and how often: seen twice,
+    /// one is suggested for the dictionary. Private, like the dictionary.
+    #[serde(default)]
+    pub word_fixes: Vec<WordFix>,
+    /// Suggested words the person said no to; never suggested again.
+    #[serde(default)]
+    pub dismissed_words: Vec<String>,
     pub learn_from_edits: bool,
     pub history_enabled: bool,
     pub history_retention_days: i64,

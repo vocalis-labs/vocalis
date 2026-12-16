@@ -107,7 +107,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 - English words inside other languages stay in English letters.
 
 **Learns from you**
-- Personal dictionary for names and terms.
+- Personal dictionary for names and terms. Names you correct twice are suggested for it.
 - Fix a word once in History and Vocalis fixes it from then on.
 - Continue the sentence (optional, off by default): Vocalis can send the text around the cursor with a dictation, so new words continue what is already there, with no capital letter mid-sentence and names spelled the same way.
 - Snippets: say a short trigger ("my address") to type a longer text. A snippet can hold `{date}`, `{time}`, `{clipboard}` and `{cursor}`; they are filled in on your PC, and the clipboard text is never sent to Gemini.

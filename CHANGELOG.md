@@ -37,6 +37,9 @@ release.
 - "Doesn't work in this app?" in the Fix-last window and the tray menu opens
   a GitHub issue about the app your last dictation went to, filled in with
   its file name and your Vocalis version. Nothing you said is in it.
+- Dictionary suggestions: when you correct a dictation to the same name or
+  term twice (in Fix last or History), the Dictionary page suggests adding
+  it. Nothing is added without your OK, and "No thanks" means never again.
 
 ## [1.8.1] - 2026-12-16
 
