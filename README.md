@@ -133,8 +133,10 @@ colours, size, shape and place at the top or bottom of the screen.
 - In History, **Run again** writes one dictation again with another style or model and shows it beside the text it has now. It shows the rough cost and asks first; nothing is typed or saved.
 
 **Private**
-- Encrypted history with search, edit, retry and export to Markdown; automatic deletion
-  after a period you choose, or no history at all.
+- Encrypted history with search, edit, retry, pins and export to Markdown, JSON or SRT
+  subtitles; automatic deletion after a period you choose (pinned dictations stay), or no
+  history at all.
+- History > Last 30 days: words per day, the busiest day and the apps you dictate into most.
 
 ## How it works
 

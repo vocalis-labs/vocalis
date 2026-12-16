@@ -8,6 +8,20 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Pin a dictation in History: pinned ones stay when "Keep history for"
+  removes old history, together with their recordings. A new **Pinned**
+  filter shows only them.
+- History > **Last 30 days**: words per day as a bar chart, words and
+  dictations in those days, the busiest day, and the apps you dictate into
+  most. Counted on this PC from History.
+- Export history as Markdown, JSON (for scripts) or SRT subtitles (one cue per
+  dictation, as long as it was spoken).
+
+### Fixed
+- A store test failed now and then because it checked a file the store was
+  still writing in the background (#155).
+
 ## [1.13.0] - 2026-12-16
 
 ### Added

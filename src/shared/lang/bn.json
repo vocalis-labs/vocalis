@@ -729,5 +729,20 @@
   "The file is larger than 1 MB.": "ফাইলটা ১ MB-র চেয়ে বড়।",
   "A text file with one word per line, or words separated by commas. Saving writes your words to a plain text file.": "প্রতি লাইনে একটা শব্দ, অথবা কমা দিয়ে আলাদা করা শব্দের টেক্সট ফাইল। সেভ করলে আপনার শব্দগুলো সাধারণ টেক্সট ফাইলে লেখা হয়।",
   "Term packs": "শব্দের প্যাক",
-  "Ready-made word lists. The words of the packs that are on go to Gemini with your own words.": "তৈরি শব্দের তালিকা। চালু করা প্যাকের শব্দগুলো আপনার নিজের শব্দের সাথে Gemini-তে যায়।"
+  "Ready-made word lists. The words of the packs that are on go to Gemini with your own words.": "তৈরি শব্দের তালিকা। চালু করা প্যাকের শব্দগুলো আপনার নিজের শব্দের সাথে Gemini-তে যায়।",
+  "Pinned": "পিন করা",
+  "Unpin": "পিন সরান",
+  "Pin: keep it when old history is removed": "পিন করুন: পুরনো হিস্ট্রি মুছলেও এটি থাকবে",
+  "Pin": "পিন করুন",
+  "Unpinned": "পিন সরানো হয়েছে",
+  "Nothing pinned": "কিছু পিন করা নেই",
+  "Pin a dictation to keep it when old history is removed.": "কোনো ডিক্টেশন পিন করুন, পুরনো হিস্ট্রি মুছলেও সেটি থেকে যাবে।",
+  "Every dictation goes into one file in a folder you choose. The file is not encrypted.": "সব ডিক্টেশন আপনার বেছে নেওয়া ফোল্ডারে একটি ফাইলে যাবে। ফাইলটি এনক্রিপ্টেড নয়।",
+  "Markdown": "Markdown",
+  "JSON": "JSON",
+  "Subtitles (SRT)": "সাবটাইটেল (SRT)",
+  "Last 30 days": "গত ৩০ দিন",
+  "Words per day, {from} to {to}": "প্রতিদিনের শব্দ, {from} থেকে {to}",
+  "Busiest day": "সবচেয়ে বেশি যেদিন",
+  "Top apps": "সবচেয়ে বেশি যে অ্যাপে"
 }
