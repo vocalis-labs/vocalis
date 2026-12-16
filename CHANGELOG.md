@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-16
+
 ### Added
 - Pin a dictation in History: pinned ones stay when "Keep history for"
   removes old history, together with their recordings. A new **Pinned**
@@ -349,7 +351,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.14.0...HEAD
+[1.14.0]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/vocalis-labs/vocalis/compare/v1.10.0...v1.11.0
