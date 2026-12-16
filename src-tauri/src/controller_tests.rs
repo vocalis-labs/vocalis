@@ -2635,6 +2635,52 @@ async fn a_mode_for_the_app_in_front_shapes_the_writing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bangla_writing_choices_reach_the_prompt_and_a_mode_overrides_them() {
+    // Settings alone.
+    let r = rig(json!({ "bnAddress": "tumi", "bnForm": "cholito", "streamTyping": false }));
+    r.live("tumi kal asbe");
+    r.queue(text("তুমি কাল আসবে।"));
+    r.dictate("dictate").await;
+    let system = &r.calls()[0].0;
+    assert!(
+        system.contains("familiar তুমি") && system.contains("চলিত"),
+        "{system}"
+    );
+    // A Mode for the app in front: আপনি, English words in Bangla letters.
+    let mode =
+        mail_mode(json!({ "outputLanguage": "", "bnAddress": "apni", "englishWords": "native" }));
+    let r = rig(
+        json!({ "modes": [mode], "bnAddress": "tumi", "bnForm": "cholito", "streamTyping": false }),
+    );
+    r.live("apni meeting e asben");
+    r.queue(text("আপনি মিটিংয়ে আসবেন।"));
+    r.dictate("dictate").await;
+    let system = &r.calls()[0].0;
+    assert!(
+        system.contains("polite আপনি") && !system.contains("familiar তুমি"),
+        "{system}"
+    );
+    assert!(
+        system.contains("চলিত"),
+        "the Mode keeps the Settings form: {system}"
+    );
+    assert!(
+        system.contains("ENGLISH WORDS: write English words"),
+        "{system}"
+    );
+    // Nothing chosen: no extra rules.
+    let r = rig(json!({ "streamTyping": false }));
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.dictate("dictate").await;
+    let system = &r.calls()[0].0;
+    assert!(
+        !system.contains("BENGALI WRITING") && !system.contains("ENGLISH WORDS"),
+        "{system}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mode_that_is_off_or_for_another_app_changes_nothing() {
     for mode in [
         mail_mode(json!({ "on": false })),

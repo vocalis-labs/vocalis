@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Bangla writing controls in Settings > Language. **Bangla: address people
+  as** keeps আপনি, তুমি or তুই in Bangla text even when you say another
+  form. **Bangla: চলিত or সাধু** keeps one form throughout. **English words
+  inside Bangla or Hindi** keeps them in English letters (as before), writes
+  them in Bangla or Hindi letters (মিটিং), or translates them when there is
+  a common word (বাতিল). Each Mode can choose its own, for example আপনি in
+  your email app and তুই in a chat app. Nothing changes until you choose.
+- Two new output languages: Hinglish (Hindi in Latin letters) and Roman
+  Urdu.
+
 ## [1.11.0] - 2026-12-16
 
 ### Added

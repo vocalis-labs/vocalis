@@ -281,6 +281,15 @@ fn apply_mode(st: &mut Settings, m: &AppMode) {
     if !m.output_language.is_empty() {
         st.output_language = m.output_language.clone();
     }
+    for (from, to) in [
+        (&m.bn_address, &mut st.bn_address),
+        (&m.bn_form, &mut st.bn_form),
+        (&m.english_words, &mut st.english_words),
+    ] {
+        if !from.is_empty() {
+            *to = from.clone();
+        }
+    }
     if !m.text_model.is_empty() {
         st.text_model = m.text_model.clone();
     }
@@ -1780,6 +1789,9 @@ impl Controller {
             detail: true,
             near_cursor: false,
             instructions: mode_instructions(s),
+            bn_address: settings.bn_address.clone(),
+            bn_form: settings.bn_form.clone(),
+            english_words: settings.english_words.clone(),
         };
         let expected = if settings.languages.is_empty() {
             usual
@@ -2364,6 +2376,9 @@ impl Controller {
             detail: true,
             near_cursor: near.is_some(),
             instructions: mode_instructions(s),
+            bn_address: settings.bn_address.clone(),
+            bn_form: settings.bn_form.clone(),
+            english_words: settings.english_words.clone(),
         };
         let ask = |o: prompts::DictationOpts, parts: Vec<Value>, timeout_ms: u64| {
             let req = AiRequest {

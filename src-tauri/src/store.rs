@@ -38,7 +38,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 pub const ENGINES: &[&str] = &["hybrid", "audio", "live-raw"];
-pub const OUTPUT_LANGUAGES: &[&str] = &["as-spoken", "en", "bn", "banglish"];
+pub const OUTPUT_LANGUAGES: &[&str] = &[
+    "as-spoken",
+    "en",
+    "bn",
+    "banglish",
+    "hinglish",
+    "roman-urdu",
+];
+pub const BN_ADDRESS: &[&str] = &["apni", "tumi", "tui"];
+pub const BN_FORMS: &[&str] = &["cholito", "sadhu"];
+pub const ENGLISH_WORDS: &[&str] = &["native", "translate"];
 pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "verbatim"];
 pub const KEEP_AUDIO: &[&str] = &["all", "failed", "off"];
 pub const INSERT_METHODS: &[&str] = &["type", "paste"];
@@ -100,6 +110,9 @@ pub fn defaults() -> Settings {
         anthropic_model: String::new(),
         languages: vec![],
         output_language: "as-spoken".into(),
+        bn_address: String::new(),
+        bn_form: String::new(),
+        english_words: String::new(),
         cleanup: true,
         default_style: "auto".into(),
         app_styles: vec![
@@ -187,6 +200,9 @@ pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
                     press_enter: false,
                     ask_first: false,
                     shortcut: vec![],
+                    bn_address: String::new(),
+                    bn_form: String::new(),
+                    english_words: String::new(),
                 });
                 modes.len() - 1
             }
@@ -273,6 +289,10 @@ fn clean_mode(x: &Value) -> Option<AppMode> {
             .get("shortcut")
             .map(|v| clean_combo(v, &[]))
             .unwrap_or_default(),
+        // A bad value falls back to Settings, not a dropped Mode.
+        bn_address: empty_or_one_of(o.get("bnAddress"), BN_ADDRESS).unwrap_or_default(),
+        bn_form: empty_or_one_of(o.get("bnForm"), BN_FORMS).unwrap_or_default(),
+        english_words: empty_or_one_of(o.get("englishWords"), ENGLISH_WORDS).unwrap_or_default(),
     })
 }
 
@@ -403,6 +423,15 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = one_of(i.get("outputLanguage"), OUTPUT_LANGUAGES) {
         s.output_language = v;
+    }
+    for (k, list, field) in [
+        ("bnAddress", BN_ADDRESS, &mut s.bn_address),
+        ("bnForm", BN_FORMS, &mut s.bn_form),
+        ("englishWords", ENGLISH_WORDS, &mut s.english_words),
+    ] {
+        if let Some(v) = i.get(k).and_then(|v| empty_or_one_of(Some(v), list)) {
+            *field = v;
+        }
     }
     if let Some(v) = one_of(i.get("defaultStyle"), STYLES) {
         s.default_style = v;
@@ -1747,6 +1776,51 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bangla_writing_choices_are_checked_and_a_mode_falls_back_on_a_bad_one() {
+        let d = defaults();
+        assert_eq!(
+            (
+                d.bn_address.as_str(),
+                d.bn_form.as_str(),
+                d.english_words.as_str()
+            ),
+            ("", "", "")
+        );
+        let s = sanitize(
+            &json!({ "bnAddress": "apni", "bnForm": "sadhu", "englishWords": "native", "outputLanguage": "roman-urdu" }),
+            &d,
+        );
+        assert_eq!(
+            (
+                s.bn_address.as_str(),
+                s.bn_form.as_str(),
+                s.english_words.as_str()
+            ),
+            ("apni", "sadhu", "native")
+        );
+        assert_eq!(s.output_language, "roman-urdu");
+        let s2 = sanitize(&json!({ "bnAddress": "sir", "bnForm": "" }), &s);
+        assert_eq!(
+            (s2.bn_address.as_str(), s2.bn_form.as_str()),
+            ("apni", ""),
+            "a bad value is ignored, empty clears"
+        );
+        let m = sanitize(
+            &json!({ "modes": [{ "id": "a", "name": "A", "apps": [], "bnAddress": "tui", "bnForm": "old", "englishWords": "translate" }] }),
+            &d,
+        );
+        assert_eq!(m.modes.len(), 1, "the Mode is kept");
+        assert_eq!(
+            (
+                m.modes[0].bn_address.as_str(),
+                m.modes[0].bn_form.as_str(),
+                m.modes[0].english_words.as_str()
+            ),
+            ("tui", "", "translate")
+        );
+    }
+
     #[test]
     fn bangla_numbers_default_to_bangla_digits_and_take_only_known_choices() {
         let d = defaults();

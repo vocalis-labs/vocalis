@@ -316,7 +316,6 @@
   "Languages you speak": "আপনি যে ভাষায় বলেন",
   "Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.": "যে ভাষাগুলোতে বলে লেখেন, সেগুলো বাছুন, আটটি পর্যন্ত। তাহলে Vocalis ভুল ভাষায় আসা লেখা ধরে ফেলে (হিন্দি হরফে লেখা বাংলা, ইংরেজির মতো বানানে স্প্যানিশ) এবং আপনার রেকর্ডিংয়ের সঙ্গে আবার মিলিয়ে দেখে। কিছু না বাছলে এটি নিজেই যেকোনো ভাষা চিনে নেয় আর শিখে নেয় আপনি কোনগুলো ব্যবহার করেন।",
   "Write the result in": "ফলাফল লিখবে",
-  "Speak in one language and get another. Banglish writes Bengali in Latin letters.": "এক ভাষায় বলুন, অন্য ভাষায় পান। Banglish বাংলা লেখে ইংরেজি হরফে।",
   "Clean up my speech": "আমার কথা গুছিয়ে দিক",
   "Remove filler words, apply corrections like “no wait, 4 PM”, fix punctuation.": "অপ্রয়োজনীয় শব্দ বাদ দেয়, “না দাঁড়াও, বিকেল ৪টা” ধরনের সংশোধন মানে, যতিচিহ্ন ঠিক করে।",
   "Click a shortcut to change it": "বদলাতে কোনো শর্টকাটে ক্লিক করুন",
@@ -712,5 +711,14 @@
   "Spoken amounts, dates, times and phone numbers become digits, for example পাঁচশো টাকা → ৫০০ টাকা. Small counts such as একটা stay words.": "বলা টাকার অঙ্ক, তারিখ, সময় আর ফোন নম্বর অঙ্কে লেখা হয়, যেমন পাঁচশো টাকা → ৫০০ টাকা। একটা-র মতো ছোট সংখ্যা কথাতেই থাকে।",
   "Bangla digits ১২৩": "বাংলা অঙ্ক ১২৩",
   "English digits 123": "ইংরেজি অঙ্ক 123",
-  "As said": "যেমন বলা"
+  "As said": "যেমন বলা",
+  "Speak in one language and get another. Banglish, Hinglish and Roman Urdu write Bengali, Hindi and Urdu in Latin letters.": "এক ভাষায় বলুন, অন্য ভাষায় পান। Banglish, Hinglish আর Roman Urdu বাংলা, হিন্দি আর উর্দুকে ইংরেজি অক্ষরে লেখে।",
+  "Bangla: address people as": "বাংলায় সম্বোধন",
+  "Keeps one form in Bangla text even when you say another. Each Mode can choose its own.": "আপনি অন্যভাবে বললেও বাংলা লেখায় একই রূপ রাখে। প্রতিটা Mode নিজেরটা বেছে নিতে পারে।",
+  "Bangla: চলিত or সাধু": "বাংলা: চলিত না সাধু",
+  "English words inside Bangla or Hindi": "বাংলা বা হিন্দির ভেতরে ইংরেজি শব্দ",
+  "For example meeting: kept as meeting, written মিটিং, or translated.": "যেমন meeting: meeting-ই থাকে, মিটিং লেখা হয়, অথবা অনুবাদ হয়।",
+  "In English letters": "ইংরেজি অক্ষরে",
+  "In Bangla or Hindi letters": "বাংলা বা হিন্দি অক্ষরে",
+  "Translated when there is a common word": "চেনা শব্দ থাকলে অনুবাদ"
 }
