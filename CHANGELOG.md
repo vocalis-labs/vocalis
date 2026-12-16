@@ -36,6 +36,11 @@ release.
 ### Fixed
 - If the microphone is unplugged or drops out while you dictate, Vocalis
   carries on with the next one instead of recording silence.
+- Start with Windows now starts Vocalis right after you sign in. Windows
+  starts the programs in its startup list one at a time, about 30 seconds
+  each, so Vocalis could come minutes late; it now uses a sign-in task in
+  Task Scheduler (no admin rights needed). A late second start no longer
+  opens the window.
 
 ## [1.7.0] - 2026-12-15
 
