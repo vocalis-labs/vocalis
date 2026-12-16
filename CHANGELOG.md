@@ -20,6 +20,10 @@ release.
   same way. It is never read from a password field, a terminal or a password
   manager. Settings > Dictation > "Use the text around the cursor" (off by
   default).
+- Modes replace App styles. A Mode is for some apps or websites (by app file
+  or window title) and can set the writing style, your own instructions, the
+  language to write in, the Gemini model, typing or pasting, and pressing
+  Enter after the text. Your App styles rules become Modes, one per style.
 
 ## [1.8.1] - 2026-12-16
 

@@ -38,6 +38,8 @@ struct FakeAi {
     live_next: Mutex<VecDeque<String>>,
     lives: Mutex<Vec<Vec<String>>>,
     keys: Mutex<Vec<String>>,
+    /// The Gemini model of each writing request.
+    models: Mutex<Vec<String>>,
     /// Requests that went to another provider instead of Gemini.
     providers: Mutex<Vec<Provider>>,
     handles: Mutex<Vec<LiveTranscriber>>,
@@ -68,11 +70,12 @@ impl Ai for FakeAi {
     fn generate(
         &self,
         key: String,
-        _model: String,
+        model: String,
         req: AiRequest,
         cancel: Cancel,
     ) -> BoxFut<Result<Detail, GeminiError>> {
         self.keys.lock().unwrap().push(key);
+        self.models.lock().unwrap().push(model);
         self.answer(req, cancel)
     }
     fn generate_with(
@@ -194,6 +197,11 @@ impl Native for FakeNative {
     fn field_check(&self) -> FieldCheck {
         self.field_checks.fetch_add(1, Ordering::SeqCst);
         *self.field.lock().unwrap()
+    }
+    fn press_enter(&self) -> bool {
+        self.inserted.lock().unwrap().push("<Enter>".into());
+        self.screen.lock().unwrap().push('\n');
+        true
     }
     fn text_near_cursor(&self) -> Option<NearCursor> {
         self.near_reads.fetch_add(1, Ordering::SeqCst);
@@ -2473,4 +2481,133 @@ fn a_space_goes_between_a_word_and_new_words_only() {
     assert!(!needs_space("word", ", then"));
     assert!(!needs_space("word", "."));
     assert!(!needs_space("", "Hello"));
+}
+
+fn mail_mode(extra: Value) -> Value {
+    let mut m = json!({
+        "id": "mail", "name": "Mail", "on": true,
+        "apps": [{ "match": "notepad", "field": "process" }],
+        "style": "formal", "instructions": "Sign every email as Sam.",
+        "outputLanguage": "en", "textModel": "gemini-mode-model",
+        "insertMethod": "", "pressEnter": false
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    m
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_for_the_app_in_front_shapes_the_writing() {
+    let r = rig(json!({ "modes": [mail_mode(json!({}))], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    r.dictate("dictate").await;
+    let calls = r.calls();
+    let system = &calls[0].0;
+    assert!(system.contains("Sign every email as Sam."), "{system}");
+    assert!(system.contains("THE PERSON'S OWN INSTRUCTIONS"), "{system}");
+    assert_eq!(
+        r.ai.models.lock().unwrap()[0],
+        "gemini-mode-model",
+        "the Mode's model"
+    );
+    assert_eq!(r.history()[0].style.as_deref(), Some("formal"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_that_is_off_or_for_another_app_changes_nothing() {
+    for mode in [
+        mail_mode(json!({ "on": false })),
+        mail_mode(json!({ "apps": [{ "match": "slack.exe", "field": "process" }] })),
+    ] {
+        let r = rig(json!({ "modes": [mode], "defaultStyle": "casual", "streamTyping": false }));
+        r.live("hi team");
+        r.queue(text("hi team"));
+        r.dictate("dictate").await;
+        let calls = r.calls();
+        assert!(!calls[0].0.contains("Sign every email"), "{}", calls[0].0);
+        assert_ne!(r.ai.models.lock().unwrap()[0], "gemini-mode-model");
+        assert_eq!(r.history()[0].style.as_deref(), Some("casual"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_can_press_enter_after_the_text() {
+    let r =
+        rig(json!({ "modes": [mail_mode(json!({ "pressEnter": true }))], "streamTyping": false }));
+    r.live("on my way");
+    r.queue(text("On my way."));
+    r.dictate("dictate").await;
+    assert_eq!(
+        r.inserted(),
+        vec!["On my way.", "<Enter>"],
+        "no trailing space before Enter"
+    );
+    // The message is sent: nothing to take back.
+    assert_eq!(r.c.fix_open()["canReplace"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_presses_enter_once_at_the_end() {
+    let r = rig(json!({ "modes": [mail_mode(json!({ "pressEnter": true }))] }));
+    r.live("on my way");
+    r.queue(text("On my way."));
+    r.dictate("dictate").await;
+    let ins = r.inserted();
+    let enters = ins.iter().filter(|t| *t == "<Enter>").count();
+    assert_eq!(enters, 1, "{ins:?}");
+    assert_eq!(ins.last().map(String::as_str), Some("<Enter>"), "{ins:?}");
+    assert!(
+        r.screen().contains("On my way.") || ins.iter().any(|t| t.contains("On my way.")),
+        "{ins:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_can_paste_instead_of_typing() {
+    let r = rig(
+        json!({ "modes": [mail_mode(json!({ "insertMethod": "paste" }))], "streamTyping": false }),
+    );
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    r.dictate("dictate").await;
+    assert_eq!(*r.n.methods.lock().unwrap(), vec!["paste"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_entered_when_the_text_was_copied_instead() {
+    let r =
+        rig(json!({ "modes": [mail_mode(json!({ "pressEnter": true }))], "streamTyping": false }));
+    *r.n.field.lock().unwrap() = FieldCheck::NoTextBox;
+    r.live("on my way");
+    r.queue(text("On my way."));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sentences_typed_while_talking_are_sent_without_a_trailing_space() {
+    let r = rig(json!({ "modes": [mail_mode(json!({ "pressEnter": true, "instructions": "" }))] }));
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka.\n");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn when_every_sentence_was_typed_while_talking_the_last_space_goes_before_enter() {
+    let r = rig(json!({ "modes": [mail_mode(json!({ "pressEnter": true, "instructions": "" }))] }));
+    // A long pause after the second sentence too, so it is typed before the stop.
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0), (3.5, 5.0)], 7.0));
+    r.queue(text("My name is Maria."));
+    r.queue(text("I live in Dhaka."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. I live in Dhaka. ").await;
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka.\n");
+    assert_eq!(*r.n.erased.lock().unwrap(), vec![1]);
 }

@@ -96,7 +96,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 - Optional: stop hands-free by itself after a few seconds of quiet, or press the shortcut once to start and again to stop.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
-- Writing styles per app (casual in chat apps, formal in email, exact in code editors).
+- Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message).
 - Command mode to rewrite, translate or reply to selected text by voice.
 - Translation: speak one language and type another, or type Bangla as "Banglish".
 

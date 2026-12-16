@@ -293,6 +293,43 @@ fn needs_space(before: &str, text: &str) -> bool {
         && (t.is_alphanumeric() || "([{\"'“‘«".contains(t))
 }
 
+/// A Mode's choices over the main settings; an empty value keeps the main one.
+fn apply_mode(st: &mut Settings, m: &AppMode) {
+    if !m.style.is_empty() {
+        st.default_style = m.style.clone();
+    }
+    if !m.output_language.is_empty() {
+        st.output_language = m.output_language.clone();
+    }
+    if !m.text_model.is_empty() {
+        st.text_model = m.text_model.clone();
+    }
+    if !m.insert_method.is_empty() {
+        st.insert_method = m.insert_method.clone();
+    }
+    if m.press_enter {
+        // "hello " would be sent with its space.
+        st.trailing_space = false;
+    }
+}
+
+/// A Mode's own instructions to the writing model, if any.
+fn mode_instructions(s: &Session) -> String {
+    s.app_mode
+        .as_ref()
+        .map(|m| m.instructions.clone())
+        .unwrap_or_default()
+}
+
+/// The writing style for a dictation whose settings have its Mode applied.
+fn style_of(settings: &Settings) -> String {
+    if settings.default_style.is_empty() {
+        "auto".into()
+    } else {
+        settings.default_style.clone()
+    }
+}
+
 /// The text around the cursor, when there is some, goes first in the user turn.
 fn with_near(near: &Option<NearCursor>, mut parts: Vec<Value>) -> Vec<Value> {
     if let Some(n) = near {
@@ -452,6 +489,8 @@ pub trait Native: Send + Sync {
     /// Blocking, a fraction of a second at most. The text around the cursor
     /// in the focused field; never from a password field or a terminal.
     fn text_near_cursor(&self) -> Option<NearCursor>;
+    /// Blocking. Presses Enter (a Mode's "Press Enter after").
+    fn press_enter(&self) -> bool;
     fn focus_app(&self, app: &AppInfo) -> bool;
     /// Blocking. Returns "typed" | "pasted" | "failed".
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
@@ -541,6 +580,8 @@ struct Session {
     near: Mutex<Option<NearCursor>>,
     /// The space in front of the first text typed was given out.
     lead_taken: AtomicBool,
+    /// The Mode for the window the dictation started in.
+    app_mode: Option<AppMode>,
 }
 
 #[derive(Default)]
@@ -614,6 +655,7 @@ impl Session {
             near_read: Mutex::new(None),
             near: Mutex::new(None),
             lead_taken: AtomicBool::new(false),
+            app_mode: None,
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
@@ -807,6 +849,34 @@ impl Controller {
 
     fn settings(&self) -> Settings {
         self.store.lock().unwrap().settings().clone()
+    }
+
+    /// The settings for a dictation: the main ones with its Mode applied.
+    fn settings_in(&self, s: &Session) -> Settings {
+        let mut st = self.settings();
+        if let Some(m) = &s.app_mode {
+            apply_mode(&mut st, m);
+        }
+        st
+    }
+
+    /// A Mode's "Press Enter after", once the text went into the app.
+    /// `space_typed`: the text ends with the space typed after a sentence,
+    /// which goes first so the message is not sent with it.
+    async fn press_enter_after(&self, s: &Session, how: Option<&str>, space_typed: bool) -> bool {
+        let wanted = s.mode() == "dictate"
+            && s.app_mode.as_ref().is_some_and(|m| m.press_enter)
+            && matches!(how, Some("typed" | "pasted"))
+            && !s.cancelled();
+        if !wanted {
+            return false;
+        }
+        // Let the app take the text in before Enter sends it.
+        sleep(120).await;
+        let n = self.native.clone();
+        rt::spawn_blocking(move || (!space_typed || n.erase(1)) && n.press_enter())
+            .await
+            .unwrap_or(false)
     }
 
     fn api_key(&self) -> String {
@@ -1015,14 +1085,9 @@ impl Controller {
                 }),
             )
         });
-        let s = Arc::new(Session::new(
-            id,
-            mode,
-            self.native.active_app(),
-            None,
-            live,
-            0.0,
-        ));
+        let mut session = Session::new(id, mode, self.native.active_app(), None, live, 0.0);
+        session.app_mode = prompts::mode_for(session.app.as_ref(), &settings.modes).cloned();
+        let s = Arc::new(session);
         s.hands_free.store(hands_free, Ordering::SeqCst);
         if mode == "dictate" && settings.field_context && near_cursor_allowed(s.app.as_ref()) {
             // Before anything is typed, while the field is as the person left it.
@@ -1512,18 +1577,24 @@ impl Controller {
             self.show_result("info", "No speech detected");
             return Ok(());
         }
-        let settings = self.settings();
+        let settings = self.settings_in(s);
         let text = format!("{}{text}", s.take_lead(&text));
         let how = self.deliver(s, &text, &settings, None).await;
         if s.cancelled() {
             return Ok(());
         }
+        let entered = self.press_enter_after(s, how, false).await;
         self.note_timing(duration_ms as u64, started, result.engine);
-        let undo = undo_for(
-            how,
-            &as_inserted(&s.mode(), &settings, &text),
-            is_pure_paste(s.focus_first.as_ref().or(s.app.as_ref()), &settings),
-        );
+        // After Enter (a sent message) there is nothing to take back.
+        let undo = if entered {
+            Undo::None
+        } else {
+            undo_for(
+                how,
+                &as_inserted(&s.mode(), &settings, &text),
+                is_pure_paste(s.focus_first.as_ref().or(s.app.as_ref()), &settings),
+            )
+        };
         let text = variables::plain(text.trim_start());
         let words = prompts::count_words(&text);
         let entry = {
@@ -1590,11 +1661,7 @@ impl Controller {
         } else {
             vec![]
         };
-        let style = prompts::resolve_style(
-            s.app.as_ref(),
-            &settings.app_styles,
-            &settings.default_style,
-        );
+        let style = style_of(settings);
         let opts = prompts::DictationOpts {
             style: if settings.cleanup {
                 style
@@ -1611,6 +1678,7 @@ impl Controller {
             with_hint: false,
             detail: true,
             near_cursor: false,
+            instructions: mode_instructions(s),
         };
         let expected = if settings.languages.is_empty() {
             usual
@@ -1865,7 +1933,7 @@ impl Controller {
                         .map(|end| (end, chunks[st.cursor..end * FRAME_BYTES].to_vec()))
                 };
                 let Some((end, clip)) = found else { continue };
-                let settings = c.settings();
+                let settings = c.settings_in(&s);
                 let continues = s.stream.lock().unwrap().cursor > 0;
                 let text = match c.write_phrase(&s, &clip, continues, &settings).await {
                     Ok(t) => t,
@@ -1904,7 +1972,7 @@ impl Controller {
         live_text: &str,
     ) -> Result<(), GeminiError> {
         let started = Instant::now();
-        let settings = self.settings();
+        let settings = self.settings_in(s);
         let (cursor, typed, pending, frozen, lead) = {
             let st = s.stream.lock().unwrap();
             (
@@ -1993,7 +2061,14 @@ impl Controller {
                 .trim_start(),
         );
         let engine = "stream";
-        let undo = {
+        let something_in = !typed.is_empty() || !end_text.is_empty();
+        // Sentences typed while talking each end with a space; the end of the
+        // dictation, typed here, has none in a Mode that presses Enter.
+        let space_typed = end_text.is_empty() && !typed.is_empty();
+        let entered = something_in && self.press_enter_after(s, how, space_typed).await;
+        let undo = if entered {
+            Undo::None
+        } else {
             let (stream_unsure, pastes, marked) = {
                 let st = s.stream.lock().unwrap();
                 (st.unsure, st.pastes, st.marked)
@@ -2042,11 +2117,7 @@ impl Controller {
                     words,
                     duration_ms,
                     engine: engine.into(),
-                    style: Some(prompts::resolve_style(
-                        s.app.as_ref(),
-                        &settings.app_styles,
-                        &settings.default_style,
-                    )),
+                    style: Some(style_of(&settings)),
                     ..Default::default()
                 },
                 Some(pcm),
@@ -2084,7 +2155,7 @@ impl Controller {
         live_text: &str,
         force_audio: bool,
     ) -> Result<Outcome, GeminiError> {
-        let settings = self.settings();
+        let settings = self.settings_in(s);
         let app_name = friendly_name(s.app.as_ref());
         if s.mode() == "command" {
             // Read the selection only when every earlier dictation has been
@@ -2122,11 +2193,7 @@ impl Controller {
                 style: "command".into(),
             });
         }
-        let style = prompts::resolve_style(
-            s.app.as_ref(),
-            &settings.app_styles,
-            &settings.default_style,
-        );
+        let style = style_of(&settings);
         let mut r = self
             .run_dictation(s, pcm, live_text, &settings, &style, &app_name, force_audio)
             .await?;
@@ -2184,6 +2251,7 @@ impl Controller {
             with_hint: false,
             detail: true,
             near_cursor: near.is_some(),
+            instructions: mode_instructions(s),
         };
         let ask = |o: prompts::DictationOpts, parts: Vec<Value>, timeout_ms: u64| {
             let req = AiRequest {

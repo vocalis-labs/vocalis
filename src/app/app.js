@@ -127,7 +127,7 @@ const VIEWS = [
   ['dictionary', 'Dictionary', 'book-open'],
   ['memory', 'Memory', 'notebook-pen'],
   ['snippets', 'Snippets', 'quote'],
-  ['styles', 'App styles', 'app-window'],
+  ['styles', 'Modes', 'app-window'],
   ['settings', 'Settings', 'sliders-horizontal'],
   ['about', 'About', 'info'],
 ];
@@ -918,7 +918,7 @@ function snippets() {
   ];
 }
 
-// ---------- App styles ----------
+// ---------- Modes ----------
 const STYLE_NAMES = { auto: 'Neutral', formal: 'Formal', casual: 'Casual', code: 'Code', verbatim: 'Verbatim' };
 const STYLE_DESC = {
   auto: 'Matches how formally you speak. Complete sentences.',
@@ -934,52 +934,182 @@ function styleSelect(value, onchange) {
   return sel;
 }
 
+// A Mode's choice that keeps the main setting.
+const SAME = 'Same as main settings';
+function modeSelect(options, value, onchange, label) {
+  const sel = h('select', { class: 'select', 'aria-label': label }, h('option', { value: '', text: SAME }), options.map(([v, l]) => h('option', { value: v, text: l })));
+  sel.value = value || '';
+  sel.onchange = () => onchange(sel.value);
+  return sel;
+}
+function modeModelSelect(value, onchange) {
+  const sel = h('select', { class: 'select', 'aria-label': 'Writing model' });
+  const fill = () => {
+    const list = (modelLists && modelLists.text) || [];
+    const vals = [...new Set([value, ...list].filter(Boolean))];
+    sel.replaceChildren(h('option', { value: '', text: SAME }), ...vals.map((v) => h('option', { value: v, text: v })));
+    sel.value = value || '';
+  };
+  fill();
+  sel.onchange = () => {
+    value = sel.value;
+    onchange(sel.value);
+  };
+  if (!modelLists && S.hasKey) {
+    api.models().then((r) => {
+      if (r.ok) {
+        modelLists = r;
+        fill();
+      }
+    });
+  }
+  return sel;
+}
+
 function styles() {
-  const rules = S.settings.appStyles.map((r) => ({ ...r }));
-  const persist = debounce(() => save({ appStyles: rules.filter((r) => r.match.trim()) }), 400);
-  const rows = rules.map((r, idx) => {
-    const m = h('input', { class: 'input', value: r.match, placeholder: 'slack.exe' });
-    m.oninput = () => {
-      r.match = m.value;
+  const modes = S.settings.modes.map((m) => ({ ...m, apps: m.apps.map((a) => ({ ...a })) }));
+  const clean = () => modes.map((m) => ({ ...m, apps: m.apps.filter((a) => a.match.trim()) }));
+  const persist = debounce(() => save({ modes: clean() }), 400);
+  const saveNow = async () => {
+    await save({ modes: clean() });
+    render(true);
+  };
+  const cards = modes.map((m, idx) => {
+    const name = h('input', { class: 'input mode-name', value: m.name, maxlength: '60', 'aria-label': 'Mode name' });
+    name.oninput = () => {
+      m.name = name.value;
       persist();
     };
-    const field = h('select', { class: 'select' }, h('option', { value: 'process', text: 'App file' }), h('option', { value: 'title', text: 'Window title' }));
-    field.value = r.field;
-    field.onchange = () => {
-      r.field = field.value;
+    const apps = m.apps.map((a, ai) => {
+      const inp = h('input', { class: 'input', value: a.match, placeholder: 'slack.exe', maxlength: '120', 'aria-label': 'App or website' });
+      inp.oninput = () => {
+        a.match = inp.value;
+        persist();
+      };
+      const field = h('select', { class: 'select', 'aria-label': 'Match on' }, h('option', { value: 'process', text: 'App file' }), h('option', { value: 'title', text: 'Window title' }));
+      field.value = a.field;
+      field.onchange = () => {
+        a.field = field.value;
+        persist();
+      };
+      return h(
+        'div',
+        { class: 'rule mode-app' },
+        inp,
+        field,
+        h('button', {
+          class: 'ghost icon-btn',
+          type: 'button',
+          'aria-label': 'Remove app',
+          html: window.icon('x', 16),
+          onclick: () => {
+            m.apps.splice(ai, 1);
+            saveNow();
+          },
+        })
+      );
+    });
+    const instructions = h('textarea', { class: 'textarea', maxlength: '1000', placeholder: 'For example: sign every email as Sam.', 'aria-label': 'Extra instructions' });
+    instructions.value = m.instructions;
+    instructions.oninput = () => {
+      m.instructions = instructions.value;
       persist();
     };
     return h(
       'div',
-      { class: 'rule' },
-      m,
-      field,
-      styleSelect(r.style, (v) => {
-        r.style = v;
+      { class: 'card rows mode' },
+      h(
+        'div',
+        { class: 'mode-head' },
+        name,
+        sw(m.on, (v) => {
+          m.on = v;
+          persist();
+        }, 'Mode on'),
+        idx > 0
+          ? h('button', {
+              class: 'ghost icon-btn flip',
+              type: 'button',
+              'aria-label': 'Move up',
+              title: 'Move up: the first matching Mode wins',
+              html: window.icon('chevron-down', 16),
+              onclick: () => {
+                modes.splice(idx - 1, 0, modes.splice(idx, 1)[0]);
+                saveNow();
+              },
+            })
+          : h('span'),
+        h('button', {
+          class: 'ghost icon-btn',
+          type: 'button',
+          'aria-label': 'Remove Mode',
+          html: window.icon('trash-2', 16),
+          onclick: () => {
+            modes.splice(idx, 1);
+            saveNow();
+          },
+        })
+      ),
+      h(
+        'div',
+        { class: 'set stack' },
+        h('div', {}, h('div', { class: 'row-title', text: 'Apps and websites' }), h('div', { class: 'row-sub', text: 'Part of the app file name, or of the window title (a website shows its name there).' })),
+        h(
+          'div',
+          { class: 'ctl left mode-apps' },
+          apps,
+          h(
+            'button',
+            {
+              class: 'btn',
+              type: 'button',
+              onclick: async () => {
+                m.apps.push({ match: '', field: 'process' });
+                await save({ modes: clean() });
+                // Keep the empty row on screen, ready to type in.
+                S.settings.modes = modes;
+                render(true);
+                const rows = document.querySelectorAll('#view .mode')[idx]?.querySelectorAll('.mode-app .input');
+                rows?.[rows.length - 1]?.focus();
+              },
+            },
+            ic('plus', 16),
+            h('span', { text: 'Add app or website' })
+          )
+        )
+      ),
+      setRow('Writing style', null, modeSelect(Object.entries(STYLE_NAMES), m.style, (v) => {
+        m.style = v;
         persist();
-      }),
-      h('button', {
-        class: 'ghost icon-btn',
-        type: 'button',
-        'aria-label': 'Remove rule',
-        html: window.icon('x', 16),
-        onclick: async () => {
-          rules.splice(idx, 1);
-          await save({ appStyles: rules });
-          render(true);
-        },
-      })
+      }, 'Writing style')),
+      setRow('Extra instructions', 'Your own words to the writing model, used only here.', instructions, true),
+      setRow('Write in', null, modeSelect(OUTPUTS, m.outputLanguage, (v) => {
+        m.outputLanguage = v;
+        persist();
+      }, 'Write in')),
+      setRow('Writing model', 'Gemini model for this Mode.', modeModelSelect(m.textModel, (v) => {
+        m.textModel = v;
+        persist();
+      })),
+      setRow('How text goes in', null, modeSelect([['type', 'Type it'], ['paste', 'Paste it']], m.insertMethod, (v) => {
+        m.insertMethod = v;
+        persist();
+      }, 'How text goes in')),
+      setRow('Press Enter after', 'For chat apps: sends the message. A sent message cannot be taken back with Fix last.', sw(m.pressEnter, (v) => {
+        m.pressEnter = v;
+        persist();
+      }, 'Press Enter after'))
     );
   });
   return [
-    pageHead('App styles', 'Vocalis checks which app you are typing in and adjusts the writing. The first matching rule wins.'),
+    pageHead('Modes', 'A Mode is how Vocalis writes in certain apps and websites. The first Mode that is on and matches the window in front is used. Anything a Mode leaves on "' + SAME + '" follows your settings.'),
     h(
       'div',
       { class: 'card rows' },
       h(
         'div',
         { class: 'set' },
-        h('div', {}, h('div', { class: 'row-title', text: 'Everywhere else' }), h('div', { class: 'row-sub', text: 'Used when no rule below matches.' })),
+        h('div', {}, h('div', { class: 'row-title', text: 'Everywhere else' }), h('div', { class: 'row-sub', text: 'Writing style when no Mode matches.' })),
         h(
           'div',
           { class: 'ctl' },
@@ -993,27 +1123,27 @@ function styles() {
       h(
         'div',
         { class: 'section-head' },
-        h('h2', { text: 'Rules' }),
+        h('h2', { text: 'Modes' }),
         h(
           'button',
           {
             class: 'btn',
             type: 'button',
+            disabled: modes.length >= 30,
             onclick: async () => {
-              rules.unshift({ match: 'new-app.exe', field: 'process', style: 'auto' });
-              await save({ appStyles: rules });
+              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false });
+              await save({ modes: clean() });
               render(true);
-              // Ready to type the app's name.
-              const first = document.querySelector('#view .rule .input');
+              const first = document.querySelector('#view .mode-name');
               first?.focus();
               first?.select();
             },
           },
           ic('plus', 16),
-          h('span', { text: 'Add rule' })
+          h('span', { text: 'Add Mode' })
         )
       ),
-      h('div', { class: 'card rows' }, h('div', { class: 'rule rule-head' }, h('span', { text: 'Contains' }), h('span', { text: 'Match on' }), h('span', { text: 'Style' }), h('span')), rows)
+      modes.length ? h('div', { class: 'modes' }, cards) : h('p', { class: 'lede', text: 'No Modes yet. Vocalis writes the same way everywhere.' })
     ),
     h(
       'section',
