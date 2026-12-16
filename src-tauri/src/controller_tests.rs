@@ -1991,10 +1991,31 @@ async fn fix_last_does_not_count_back_pastes_in_notepad() {
     r.wait_screen("My name is Maria. ").await;
     r.queue(text("I live in Dhaka."));
     r.c.stop().await;
+    assert_eq!(r.n.live_pastes.load(Ordering::SeqCst), 2);
     let v = r.c.fix_open();
     assert_eq!(v["canReplace"], false, "several pastes: no exact way back");
     assert!(r.c.fix_apply("undo", "").await["ok"] == false);
     assert!(r.n.erased.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_takes_back_one_pasted_phrase_in_notepad_with_ctrl_z() {
+    let r = rig(json!({}));
+    // One sentence, pasted after its pause while still recording; nothing
+    // more is said before the stop.
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 3.5));
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. ");
+    assert_eq!(r.history()[0].engine, "stream");
+    assert_eq!(r.n.live_pastes.load(Ordering::SeqCst), 1, "one paste");
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], true, "{v}");
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], true);
+    assert_eq!(r.n.undos.load(Ordering::SeqCst), 1, "one Ctrl+Z");
+    assert!(r.n.erased.lock().unwrap().is_empty(), "no Backspace");
 }
 
 // ---------- microphone choice and recovery ----------

@@ -483,6 +483,10 @@ struct Stream {
     /// Something typed that Backspace could not take back exactly: a paste,
     /// a line break or a cursor mark.
     unsure: bool,
+    /// Phrases that went in as a paste, and whether one had a cursor mark:
+    /// a single paste, and nothing else, is one Ctrl+Z.
+    pastes: usize,
+    marked: bool,
 }
 
 /// Adds the loudness of the whole frames of `chunks` that `st` has not seen.
@@ -1694,7 +1698,9 @@ impl Controller {
             .unwrap_or(false);
         let mut st = s.stream.lock().unwrap();
         st.unsure |= risky;
+        st.marked |= text.contains(variables::CURSOR_MARK);
         if ok {
+            st.pastes += usize::from(paste);
             st.typed.push(variables::plain(&text));
         } else {
             st.frozen = true;
@@ -1852,13 +1858,30 @@ impl Controller {
         );
         let engine = "stream";
         let undo = {
-            let unsure = s.stream.lock().unwrap().unsure
+            let (stream_unsure, pastes, marked) = {
+                let st = s.stream.lock().unwrap();
+                (st.unsure, st.pastes, st.marked)
+            };
+            let unsure = stream_unsure
                 || frozen
                 || end_risky
                 || end_inserted.contains(variables::CURSOR_MARK);
             let total = typed.iter().map(|p| p.chars().count() + 1).sum::<usize>()
                 + end_inserted.chars().count();
-            if unsure || how != Some("typed") || total == 0 || end_inserted.contains('\n') {
+            // In an app that only takes pastes (Notepad) each paste is one
+            // Ctrl+Z, so a dictation that went in as one paste, and nothing
+            // else, can be taken back. Several pastes are not (#102).
+            let inserts = typed.len() + usize::from(!end_text.is_empty());
+            let one_paste = inserts == 1
+                && pastes + usize::from(end_risky) == 1
+                && !frozen
+                && !marked
+                && !end_inserted.contains(variables::CURSOR_MARK);
+            if how != Some("typed") || total == 0 {
+                Undo::None
+            } else if one_paste {
+                Undo::CtrlZ
+            } else if unsure || end_inserted.contains('\n') {
                 Undo::None
             } else {
                 Undo::Keys(total)
