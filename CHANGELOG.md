@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-16
+
 ### Fixed
 - Changing a shortcut in Settings works again: the keys you press are
   picked up, and you can try again right away. Holding Dictate also works
@@ -286,7 +288,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/vocalis-labs/vocalis/compare/v1.7.0...v1.8.0
