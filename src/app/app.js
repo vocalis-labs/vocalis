@@ -1145,7 +1145,11 @@ function styles() {
       setRow('Press Enter after', 'For chat apps: sends the message. A sent message cannot be taken back with Fix last.', sw(m.pressEnter, (v) => {
         m.pressEnter = v;
         persist();
-      }, 'Press Enter after'))
+      }, 'Press Enter after')),
+      setRow('Ask first', 'Shows the text in a small window before it goes in, to change, copy or drop it. Text is then not typed while you talk.', sw(!!m.askFirst, (v) => {
+        m.askFirst = v;
+        persist();
+      }, 'Ask first'))
     );
   });
   return [
@@ -1178,7 +1182,7 @@ function styles() {
             type: 'button',
             disabled: modes.length >= 30,
             onclick: async () => {
-              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false, shortcut: [] });
+              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false, askFirst: false, shortcut: [] });
               await save({ modes: clean() });
               render(true);
               const first = document.querySelector('#view .mode-name');

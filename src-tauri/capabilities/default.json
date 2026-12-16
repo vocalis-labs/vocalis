@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Our own pages may call our commands and listen to our events. Nothing else is granted: no file system, shell, HTTP or window control from a page.",
-  "windows": ["app", "overlay", "setup", "fixlast"],
+  "windows": ["app", "overlay", "setup", "fixlast", "review"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

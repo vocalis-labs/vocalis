@@ -300,6 +300,7 @@ impl Native for FakeNative {
 #[derive(Default)]
 struct FakeUi {
     log: Mutex<Vec<String>>,
+    review: Mutex<Option<Value>>,
     failed: Mutex<Vec<(bool, bool, String)>>, // partial, can_retry, message
 }
 
@@ -330,6 +331,14 @@ impl Ui for FakeUi {
             .lock()
             .unwrap()
             .push(format!("flash:{kind}:{message}"));
+    }
+    fn review(&self, view: Option<Value>) {
+        let line = match &view {
+            Some(v) => format!("review:{}", v["text"].as_str().unwrap_or("")),
+            None => "review:closed".to_string(),
+        };
+        self.log.lock().unwrap().push(line);
+        *self.review.lock().unwrap() = view;
     }
     fn event(&self, e: UiEvent) {
         let s = match e {
@@ -2649,4 +2658,136 @@ async fn the_shortcut_of_a_mode_that_is_off_dictates_as_usual() {
     r.c.start_mode("mail", false);
     r.c.stop().await;
     assert!(!r.calls()[0].0.contains("Sign every email"));
+}
+
+/// Answers the "ask first" window as soon as it shows, the way a person would.
+fn answer_when_shown(r: &Rig, action: &'static str, text: &'static str) {
+    let (c, ui) = (r.c.clone(), r.ui.clone());
+    tokio::spawn(async move {
+        for _ in 0..400 {
+            let id = ui
+                .review
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|v| v["id"].as_u64().unwrap());
+            if let Some(id) = id {
+                let answer = Review::from_action(action, text).unwrap();
+                assert!(c.answer_review(id, answer));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the ask-first window never showed");
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_first_shows_the_text_and_types_it_as_changed() {
+    let m = mail_mode(json!({ "askFirst": true, "pressEnter": true }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    answer_when_shown(&r, "insert", "Hi Sam,");
+    r.dictate("dictate").await;
+    assert!(
+        r.ui.has("review:Hi team,"),
+        "{:?}",
+        r.ui.log.lock().unwrap()
+    );
+    assert!(r.ui.has("review:closed"));
+    let ins = r.inserted();
+    assert_eq!(ins, vec!["Hi Sam,".to_string(), "<Enter>".to_string()]);
+    assert_eq!(r.history()[0].text, "Hi Sam,");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_first_drop_puts_nothing_in_and_keeps_history() {
+    let m = mail_mode(json!({ "askFirst": true, "pressEnter": true }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    answer_when_shown(&r, "discard", "");
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+    assert_eq!(r.history()[0].text, "Hi team,");
+    assert!(r.ui.has("review:closed"));
+    // The keyboard goes back to the app, not to the hidden window.
+    assert_eq!(r.n.focuses.load(Ordering::SeqCst), 1);
+    // Its turn was freed: the next dictation still goes in.
+    r.live("see you");
+    r.queue(text("See you."));
+    answer_when_shown(&r, "insert", "See you.");
+    r.dictate("dictate").await;
+    assert_eq!(
+        r.inserted(),
+        vec!["See you.".to_string(), "<Enter>".to_string()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_first_copy_puts_the_text_on_the_clipboard_only() {
+    let m = mail_mode(json!({ "askFirst": true, "pressEnter": true }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    answer_when_shown(&r, "copy", "Hi team, all");
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+    assert_eq!(
+        *r.n.copied.lock().unwrap(),
+        vec!["Hi team, all".to_string()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_first_does_not_type_while_talking() {
+    let m = mail_mode(json!({ "askFirst": true }));
+    let r = rig(json!({ "modes": [m], "streamTyping": true }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    answer_when_shown(&r, "insert", "Hi team,");
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hi team, ".to_string()]);
+    assert_ne!(r.history()[0].engine, "stream");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_without_ask_first_never_shows_the_window() {
+    let r = rig(json!({ "modes": [mail_mode(json!({}))], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    r.dictate("dictate").await;
+    assert!(
+        !r.ui
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("review"))
+    );
+    assert_eq!(r.inserted(), vec!["Hi team, ".to_string()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_while_the_text_waits_puts_nothing_in() {
+    let m = mail_mode(json!({ "askFirst": true }));
+    let r = rig(json!({ "modes": [m], "streamTyping": false }));
+    r.live("hi team");
+    r.queue(text("Hi team,"));
+    let (c, ui) = (r.c.clone(), r.ui.clone());
+    tokio::spawn(async move {
+        for _ in 0..400 {
+            if ui.review.lock().unwrap().is_some() {
+                c.cancel(true);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+    assert!(r.ui.has("review:closed"));
+    assert!(r.ui.review.lock().unwrap().is_none());
+    assert_eq!(r.n.focuses.load(Ordering::SeqCst), 0, "not after a cancel");
 }

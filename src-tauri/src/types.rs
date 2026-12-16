@@ -55,6 +55,9 @@ pub struct AppMode {
     pub insert_method: String,
     /// Press Enter after the text, for example to send a chat message.
     pub press_enter: bool,
+    /// Show the text first, to send, change, copy or drop it.
+    #[serde(default)]
+    pub ask_first: bool,
     /// Its own shortcut, key names as in [`HotkeyCombos`]; empty for none.
     #[serde(default)]
     pub shortcut: Vec<String>,

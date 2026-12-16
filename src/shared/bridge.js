@@ -68,6 +68,11 @@
       close: () => invoke('fixlast_close'),
       onOpen: on('fix:open'),
     },
+    review: {
+      state: () => invoke('review_state'),
+      answer: (id, action, text) => invoke('review_answer', { id, action, text: text || '' }),
+      onOpen: on('review:open'),
+    },
     setup: {
       state: () => invoke('setup_state'),
       setKey: (key) => invoke('set_key', { key }),

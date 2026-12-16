@@ -173,6 +173,7 @@ pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
                     text_model: String::new(),
                     insert_method: String::new(),
                     press_enter: false,
+                    ask_first: false,
                     shortcut: vec![],
                 });
                 modes.len() - 1
@@ -254,6 +255,7 @@ fn clean_mode(x: &Value) -> Option<AppMode> {
             .get("pressEnter")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        ask_first: o.get("askFirst").and_then(Value::as_bool).unwrap_or(false),
         // A bad shortcut is dropped, not the Mode.
         shortcut: o
             .get("shortcut")
@@ -1729,7 +1731,7 @@ mod tests {
     fn modes_from_a_page_are_checked() {
         let d = defaults();
         let good = json!({ "id": "chat-1", "name": "  Chat  ", "apps": [{ "match": " slack.exe ", "field": "process" }, { "match": "", "field": "process" }, { "match": "x", "field": "other" }],
-            "style": "casual", "instructions": "x".repeat(1500), "outputLanguage": "bn", "textModel": "", "insertMethod": "paste", "pressEnter": true });
+            "style": "casual", "instructions": "x".repeat(1500), "outputLanguage": "bn", "textModel": "", "insertMethod": "paste", "pressEnter": true, "askFirst": true });
         let s = sanitize(
             &json!({ "modes": [
             good.clone(),
@@ -1753,8 +1755,9 @@ mod tests {
             (m.output_language.as_str(), m.insert_method.as_str()),
             ("bn", "paste")
         );
-        assert!(m.press_enter && m.on);
+        assert!(m.press_enter && m.on && m.ask_first);
         assert_eq!(s.modes[1].name, "Mode");
+        assert!(!s.modes[1].ask_first, "off unless asked for");
         assert!(m.shortcut.is_empty());
         let s = sanitize(
             &json!({ "modes": [

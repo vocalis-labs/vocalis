@@ -28,6 +28,9 @@ release.
   app, for example a translate Mode. A shortcut that starts with your Dictate
   keys (Ctrl + Win + T) works too: press its last key right after them. Its
   last key never reaches the app.
+- Ask first, for a Mode: the text shows in a small window before it goes
+  in. Change it, then put it in (Ctrl + Enter), copy it, or drop it (Esc).
+  History keeps it either way.
 
 ## [1.8.1] - 2026-12-16
 

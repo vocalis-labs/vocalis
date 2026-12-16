@@ -33,7 +33,7 @@ mod win;
 #[cfg(debug_assertions)]
 mod file_mic;
 
-use controller::{Controller, GeminiAi, Mic, Native, Ui, UiEvent};
+use controller::{Controller, GeminiAi, Mic, Native, Review, Ui, UiEvent};
 use hotkeys::{HotkeyEvent, Hotkeys};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -206,6 +206,79 @@ fn open_fixlast(app: &AppHandle, c: &Arc<Controller>) {
     let _ = w.emit("fix:open", view);
 }
 
+const REVIEW_W: f64 = 440.0;
+const REVIEW_H: f64 = 300.0;
+
+/// What the "ask first" window shows: `{id, text, app}`.
+static REVIEW_VIEW: Mutex<Option<Value>> = Mutex::new(None);
+
+/// Opens the "ask first" window near the cursor with this text, or closes it.
+/// It stays until it is answered: clicking elsewhere does not drop the words.
+fn show_review(app: &AppHandle, view: Option<Value>) {
+    *REVIEW_VIEW.lock().unwrap() = view.clone();
+    let Some(view) = view else {
+        if let Some(w) = app.get_webview_window("review") {
+            let _ = w.hide();
+        }
+        return;
+    };
+    let w = match app.get_webview_window("review") {
+        Some(w) => w,
+        None => {
+            let built = WebviewWindowBuilder::new(
+                app,
+                "review",
+                WebviewUrl::App("review/index.html".into()),
+            )
+            .title("Check before it goes in")
+            .inner_size(REVIEW_W, REVIEW_H)
+            .decorations(false)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .visible(false)
+            .build();
+            let Ok(w) = built else { return };
+            w
+        }
+    };
+    if let Some((x, y, ww, wh, scale)) = work_area_at_cursor(app) {
+        let (cx, cy) = win::cursor();
+        let (pw, ph) = ((REVIEW_W * scale).round(), (REVIEW_H * scale).round());
+        let left = (cx as f64 + 12.0 * scale).clamp(x, (x + ww - pw).max(x));
+        let top = (cy as f64 + 18.0 * scale).clamp(y, (y + wh - ph).max(y));
+        let _ = w.set_size(PhysicalSize::new(pw as u32, ph as u32));
+        let _ = w.set_position(PhysicalPosition::new(left as i32, top as i32));
+    }
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = w.emit("review:open", view);
+}
+
+#[tauri::command]
+async fn review_state(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["review"])?;
+    Ok(REVIEW_VIEW.lock().unwrap().clone().unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+async fn review_answer(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: u64,
+    action: String,
+    text: String,
+) -> CmdResult<bool> {
+    guard(&window, &["review"])?;
+    let answer = Review::from_action(&action, &text).ok_or("unknown action")?;
+    // Out of the way first, so the app it came from is in front again.
+    let _ = window.hide();
+    *REVIEW_VIEW.lock().unwrap() = None;
+    Ok(state(&app).controller.answer_review(id, answer))
+}
+
 #[tauri::command]
 async fn fixlast_state(window: WebviewWindow) -> CmdResult<Value> {
     guard(&window, &["fixlast"])?;
@@ -374,6 +447,9 @@ impl Ui for TauriUi {
                 TauriUi.hide();
             }
         });
+    }
+    fn review(&self, view: Option<Value>) {
+        show_review(&shared().app, view);
     }
     fn event(&self, e: UiEvent) {
         let app = &shared().app;
@@ -1787,6 +1863,7 @@ fn main() {
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close,
+            review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop
         ])
