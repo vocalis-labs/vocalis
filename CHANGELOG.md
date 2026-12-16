@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-16
+
 ### Added
 - Quality Lab has its own page. After a test it shows each dictation: your
   correction beside what every engine wrote, with the differences marked.
@@ -54,7 +56,6 @@ release.
   it. Nothing is added without your OK, and "No thanks" means never again.
 
 ### Fixed
-
 - Fix last no longer removes one character too many before a dictation
   typed entirely while you talked.
 
@@ -280,7 +281,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...v1.9.0
 [1.8.1]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/vocalis-labs/vocalis/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/vocalis-labs/vocalis/compare/v1.6.0...v1.7.0
