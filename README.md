@@ -100,7 +100,11 @@ colours, size, shape and place at the top or bottom of the screen.
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
 - Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in.
 - Command mode to rewrite, translate or reply to selected text by voice.
-- Translation: speak one language and type another, or type Bangla as "Banglish".
+- Translation: speak one language and type another, or type Bangla as "Banglish", Hindi as
+  "Hinglish" and Urdu as Roman Urdu.
+- Bangla writing controls: keep আপনি, তুমি or তুই, and চলিত or সাধু, even when you say
+  another form; write English words inside Bangla or Hindi in English letters, in Bangla or
+  Hindi letters (মিটিং), or translated. Each Mode can choose its own.
 
 **Languages**
 - Automatic detection of 100+ languages, or choose up to eight you speak.

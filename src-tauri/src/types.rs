@@ -70,6 +70,13 @@ pub struct AppMode {
     /// Its own shortcut, key names as in [`HotkeyCombos`]; empty for none.
     #[serde(default)]
     pub shortcut: Vec<String>,
+    /// Overrides of the Bangla writing settings; "" uses Settings.
+    #[serde(default)]
+    pub bn_address: String,
+    #[serde(default)]
+    pub bn_form: String,
+    #[serde(default)]
+    pub english_words: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +107,16 @@ pub struct Settings {
     pub anthropic_model: String,
     pub languages: Vec<String>,
     pub output_language: String,
+    /// Bangla address form to keep: "" as said, "apni", "tumi", "tui".
+    #[serde(default)]
+    pub bn_address: String,
+    /// Bangla form: "" as said, "cholito", "sadhu".
+    #[serde(default)]
+    pub bn_form: String,
+    /// English words inside other languages: "" English letters (as
+    /// today), "native" in that language's script, "translate".
+    #[serde(default)]
+    pub english_words: String,
     pub cleanup: bool,
     pub default_style: String,
     /// Kept as it was for older versions; Modes replaced it.

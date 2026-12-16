@@ -1186,6 +1186,18 @@ function styles() {
         m.outputLanguage = v;
         persist();
       }, t('Write in'))),
+      setRow(t('Bangla: address people as'), null, modeSelect(BN_ADDRESS, m.bnAddress, (v) => {
+        m.bnAddress = v;
+        persist();
+      }, t('Bangla: address people as'))),
+      setRow(t('Bangla: চলিত or সাধু'), null, modeSelect(BN_FORMS, m.bnForm, (v) => {
+        m.bnForm = v;
+        persist();
+      }, t('Bangla: চলিত or সাধু'))),
+      setRow(t('English words inside Bangla or Hindi'), null, modeSelect(ENGLISH_WORDS.map(([v, l]) => [v, t(l)]), m.englishWords, (v) => {
+        m.englishWords = v;
+        persist();
+      }, t('English words inside Bangla or Hindi'))),
       setRow(t('Writing model'), t('Gemini model for this Mode.'), modeModelSelect(m.textModel, (v) => {
         m.textModel = v;
         persist();
@@ -1268,7 +1280,12 @@ const OUTPUTS = [
   ['en', 'English'],
   ['bn', 'বাংলা'],
   ['banglish', 'Banglish'],
+  ['hinglish', 'Hinglish'],
+  ['roman-urdu', 'Roman Urdu'],
 ];
+const BN_ADDRESS = [['apni', 'আপনি'], ['tumi', 'তুমি'], ['tui', 'তুই']];
+const BN_FORMS = [['cholito', 'চলিত'], ['sadhu', 'সাধু']];
+const ENGLISH_WORDS = [['native', tl('In Bangla or Hindi letters')], ['translate', tl('Translated when there is a common word')]];
 
 function setRow(title, sub, control, stack) {
   return h('div', { class: 'set' + (stack ? ' stack' : '') }, h('div', {}, h('div', { class: 'row-title', text: title }), sub ? h('div', { class: 'row-sub', text: sub }) : null), h('div', { class: 'ctl' + (stack ? ' left' : '') }, control));
@@ -1915,9 +1932,12 @@ function settings() {
         setRow(t('Languages you speak'), t('Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.'), langBoxes, true),
         setRow(
           t('Write the result in'),
-          t('Speak in one language and get another. Banglish writes Bengali in Latin letters.'),
+          t('Speak in one language and get another. Banglish, Hinglish and Roman Urdu write Bengali, Hindi and Urdu in Latin letters.'),
           seg(OUTPUTS.map(([v, l]) => [v, t(l)]), s.outputLanguage, (v) => save({ outputLanguage: v }))
         ),
+        setRow(t('Bangla: address people as'), t('Keeps one form in Bangla text even when you say another. Each Mode can choose its own.'), seg([['', t('As said')], ...BN_ADDRESS], s.bnAddress || '', (v) => save({ bnAddress: v }))),
+        setRow(t('Bangla: চলিত or সাধু'), null, seg([['', t('As said')], ...BN_FORMS], s.bnForm || '', (v) => save({ bnForm: v }))),
+        setRow(t('English words inside Bangla or Hindi'), t('For example meeting: kept as meeting, written মিটিং, or translated.'), seg([['', t('In English letters')], ...ENGLISH_WORDS.map(([v, l]) => [v, t(l)])], s.englishWords || '', (v) => save({ englishWords: v }))),
         setRow(t('Clean up my speech'), t('Remove filler words, apply corrections like “no wait, 4 PM”, fix punctuation.'), sw(s.cleanup, (v) => save({ cleanup: v }), t('Clean up my speech')))
       )
     )

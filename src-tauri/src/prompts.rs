@@ -27,10 +27,70 @@ fn output_language_rule(output_language: &str) -> &'static str {
         "banglish" => {
             r#"Write Bengali speech in romanized Bengali ("Banglish": Latin letters, the way people type in chats, e.g. "ami kal tomake call korbo"). Keep English words in English. Do not use Bengali script."#
         }
+        "hinglish" => {
+            r#"Write Hindi speech in romanized Hindi ("Hinglish": Latin letters, the way people type in chats, e.g. "main kal tumhe call karunga"). Keep English words in English. Do not use Devanagari."#
+        }
+        "roman-urdu" => {
+            r#"Write Urdu speech in Roman Urdu (Latin letters, the way people type in chats, e.g. "main kal aap ko call karunga"). Keep English words in English. Do not use the Urdu (Perso-Arabic) script."#
+        }
         _ => {
             r#"Do not translate. Write each language in its own native script exactly as spoken: Bengali in Bengali script (বাংলা), Hindi in Devanagari, English in Latin letters, and so on. Code-mixed speech is very common (Bengali, Hindi, Urdu, Arabic and many other languages mixed with English). Every English word or phrase the speaker says inside another language is written in English letters with English spelling, even when the recognizer wrote it in the other script; only the words of the other language use its script. Grammatical endings attached to an English word stay in the native script after it, separated by a space only where natural. Example: spoken "আজকে meeting টা cancel হয়ে গেছে, so আমি report টা কালকে send করবো" is written exactly like that, never as "মিটিংটা ক্যান্সেল" or "রিপোর্টটা". Same for Hindi: "कल की meeting cancel हो गई"."#
         }
     }
+}
+
+/// How English words said inside other languages are written, when the
+/// person chose something other than English letters. Only for output in
+/// the spoken languages' own scripts.
+fn english_words_rule(choice: &str, output_language: &str) -> &'static str {
+    if !matches!(output_language, "as-spoken" | "bn" | "") {
+        return "";
+    }
+    match choice {
+        "native" => {
+            " ENGLISH WORDS: write English words said inside Bengali, Hindi or other non-English speech in that language's own script, spelled as they are pronounced (মিটিং, ক্যান্সেল; मीटिंग). This replaces the instruction above to keep them in English letters. URLs, email addresses and code stay as they are."
+        }
+        "translate" => {
+            " ENGLISH WORDS: replace English words said inside Bengali, Hindi or other non-English speech with the everyday word of that language when a common one exists (cancel -> বাতিল, send -> পাঠানো); keep names, brands and technical terms with no common equivalent in English letters. This replaces the instruction above to keep them in English letters."
+        }
+        _ => "",
+    }
+}
+
+/// The Bangla address form and চলিত/সাধু the person chose, for Bengali
+/// text (Bengali script or Banglish).
+fn bengali_rule(address: &str, form: &str, output_language: &str) -> String {
+    if matches!(output_language, "en" | "hinglish" | "roman-urdu") {
+        return String::new();
+    }
+    let address = match address {
+        "apni" => {
+            "address people with the polite আপনি and its verb forms (আপনি করবেন, আপনার), never তুমি or তুই"
+        }
+        "tumi" => {
+            "address people with the familiar তুমি and its verb forms (তুমি করবে, তোমার), never আপনি or তুই"
+        }
+        "tui" => {
+            "address people with the intimate তুই and its verb forms (তুই করবি, তোর), never আপনি or তুমি"
+        }
+        _ => "",
+    };
+    let form = match form {
+        "cholito" => "use the standard colloquial চলিত form (করেছি, তাদের, এই), never সাধু forms",
+        "sadhu" => "use the literary সাধু form throughout (করিয়াছি, তাহাদের, এই), never চলিত forms",
+        _ => "",
+    };
+    let parts: Vec<&str> = [address, form]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nBENGALI WRITING (for text in Bengali): {}, even where the speaker used another form. Change only these forms, never the meaning.",
+        parts.join("; ")
+    )
 }
 
 /// The STYLE rule for a style name; unknown values fall back to "auto".
@@ -238,6 +298,11 @@ pub struct DictationOpts {
     pub near_cursor: bool,
     /// The Mode's own instructions, written by the person.
     pub instructions: String,
+    /// Bangla writing choices, "" for as said ([`bengali_rule`]).
+    pub bn_address: String,
+    pub bn_form: String,
+    /// How English words inside other languages are written ([`english_words_rule`]).
+    pub english_words: String,
 }
 
 impl Default for DictationOpts {
@@ -255,6 +320,9 @@ impl Default for DictationOpts {
             detail: false,
             near_cursor: false,
             instructions: String::new(),
+            bn_address: String::new(),
+            bn_form: String::new(),
+            english_words: String::new(),
         }
     }
 }
@@ -276,12 +344,14 @@ pub fn dictation_system(o: &DictationOpts) -> String {
         format!(" in {}", o.app_name)
     };
     format!(
-        "You are the text engine of a voice dictation app. A person dictated text that will be typed at their cursor{app}. Turn {source} into exactly the text they intended to type.\n\n{DICTATION_RULES}\n\nLANGUAGE: {}\nSTYLE: {}{}{}{}{}{}\n\n{}",
+        "You are the text engine of a voice dictation app. A person dictated text that will be typed at their cursor{app}. Turn {source} into exactly the text they intended to type.\n\n{DICTATION_RULES}\n\nLANGUAGE: {}{}\nSTYLE: {}{}{}{}{}{}{}\n\n{}",
         output_language_rule(&o.output_language),
+        english_words_rule(&o.english_words, &o.output_language),
         style_rule(&o.style),
         speaker_language_rule(&o.languages, &o.usual, o.from_audio, o.with_hint),
         vocabulary_rule(&o.dictionary),
         corrections_rule(&o.corrections),
+        bengali_rule(&o.bn_address, &o.bn_form, &o.output_language),
         if o.near_cursor { NEAR_CURSOR_RULE } else { "" },
         instructions_rule(&o.instructions),
         if o.detail {
@@ -510,6 +580,54 @@ mod tests {
             ..Default::default()
         };
         assert!(dictation_system(&o).contains("TEXT AROUND THE CURSOR"));
+    }
+
+    #[test]
+    fn bangla_writing_rules_are_added_only_when_chosen() {
+        let plain = dictation_system(&DictationOpts::default());
+        assert!(!plain.contains("BENGALI WRITING") && !plain.contains("ENGLISH WORDS"));
+        let o = DictationOpts {
+            bn_address: "apni".into(),
+            bn_form: "sadhu".into(),
+            english_words: "translate".into(),
+            ..Default::default()
+        };
+        let t = dictation_system(&o);
+        assert!(
+            t.contains("polite আপনি") && t.contains("সাধু form throughout"),
+            "{t}"
+        );
+        assert!(t.contains("ENGLISH WORDS: replace English words"), "{t}");
+        // English output has no Bengali to shape; romanized output keeps
+        // English words in English letters.
+        let en = dictation_system(&DictationOpts {
+            output_language: "en".into(),
+            ..o.clone()
+        });
+        assert!(!en.contains("BENGALI WRITING") && !en.contains("ENGLISH WORDS"));
+        let banglish = dictation_system(&DictationOpts {
+            output_language: "banglish".into(),
+            ..o.clone()
+        });
+        assert!(banglish.contains("BENGALI WRITING") && !banglish.contains("ENGLISH WORDS"));
+        let unknown = dictation_system(&DictationOpts {
+            bn_address: "sir".into(),
+            bn_form: "x".into(),
+            english_words: "y".into(),
+            ..Default::default()
+        });
+        assert_eq!(unknown, plain);
+    }
+
+    #[test]
+    fn hinglish_and_roman_urdu_write_in_latin_letters() {
+        for (lang, script) in [("hinglish", "Devanagari"), ("roman-urdu", "Perso-Arabic")] {
+            let t = dictation_system(&DictationOpts {
+                output_language: lang.into(),
+                ..Default::default()
+            });
+            assert!(t.contains("Latin letters") && t.contains(script), "{lang}");
+        }
         assert!(!dictation_system(&DictationOpts::default()).contains("TEXT AROUND"));
     }
 
