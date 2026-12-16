@@ -215,4 +215,4 @@ Maintainers add people with a comment such as
 ## License
 
 [MIT](LICENSE) © 2026 Vocalis Labs and contributors.
-Fonts: Instrument Sans and Geist Mono (SIL Open Font License). Icons: Lucide (ISC).
+Fonts: Instrument Sans, Noto Sans Bengali and Geist Mono (SIL Open Font License). Icons: Lucide (ISC).

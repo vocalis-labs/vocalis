@@ -53,6 +53,25 @@ app shows to users should be short, plain and easy to translate.
 - **Send a pull request.** For anything larger than a small fix, open an issue
   first so we can agree on the approach.
 
+## Translating the interface
+
+Each language is one file in `src/shared/lang`, named by its code
+(`bn.json` is Bangla). It maps the English text to the translation:
+
+```json
+{ "Open Vocalis": "Vocalis খুলুন", "Update to {v}": "{v} সংস্করণে আপডেট করুন" }
+```
+
+Keep every `{name}` as it is; Vocalis fills it in. Text that a file
+leaves out shows in English.
+
+- **Fix or finish a language:** edit its file.
+- **Add a language:** copy `bn.json` to `<code>.json`, translate it, and add
+  the language to `LANGUAGES` and `FILES` in `src-tauri/src/i18n.rs`.
+- **Add text to the interface:** write it in English inside `t('…')` in a
+  page (`i18n::tr` in Rust), and add it to every language file.
+  `npm run test:js` lists text that is missing from a file or no longer used.
+
 ## Project layout
 
 ```
@@ -63,6 +82,7 @@ src/                  the app's screens (plain HTML, CSS, JavaScript)
   fixlast/            the Fix-last window (Alt+Shift+F)
   review/             the "ask first" window of a Mode
   shared/             styles, fonts, icons and the bridge to Rust
+  shared/lang/        the interface in other languages (see below)
 compat/apps.json      apps where Vocalis works differently (see above)
 src-tauri/            the app itself (Rust, Tauri 2)
   src/main.rs         windows, tray and the commands the screens can call
@@ -76,6 +96,7 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/variables.rs    {date}, {time}, {clipboard} and {cursor} in snippets
   src/lang.rs         language and script checks
   src/memory.rs       learned corrections and dictionary
+  src/i18n.rs         interface languages and the tray menu's words
   src/hotkeys.rs      keyboard hook and shortcut state machine
   src/hookwatch.rs    when to install a dead keyboard hook again
   src/diagnostics.rs  the Diagnostics page: checks and dictation timings

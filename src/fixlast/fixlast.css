@@ -54,12 +54,16 @@ body {
 }
 .row {
   display: flex;
+  align-items: center;
   gap: 8px;
   justify-content: flex-end;
 }
 .btn {
+  flex: none;
   height: 34px;
   padding: 0 14px;
+  /* Longer words (Bangla) keep a button on one line; the link wraps. */
+  white-space: nowrap;
   border-radius: var(--r-control);
   border: 1px solid var(--line-strong);
   background: var(--card);
@@ -102,6 +106,8 @@ textarea:focus-visible,
   flex: 1;
 }
 .link {
+  min-width: 0;
+  text-align: left;
   padding: 0;
   border: 0;
   background: none;

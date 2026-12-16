@@ -71,8 +71,8 @@ function setState(next, opts = {}) {
   if (next !== 'recording') tally.style.transform = '';
   if (opts.mode !== undefined || opts.handsFree !== undefined) {
     const parts = [];
-    if (opts.mode === 'command') parts.push('Command');
-    if (opts.handsFree) parts.push(window.icon('lock', 12) + 'Hands-free');
+    if (opts.mode === 'command') parts.push(t('Command'));
+    if (opts.handsFree) parts.push(window.icon('lock', 12) + t('Hands-free'));
     tag.innerHTML = parts.join(' · ');
     requestAnimationFrame(reportHitArea);
   }
@@ -84,7 +84,7 @@ function showMessage(kind, text, detail, id) {
   const icons = { done: 'check', info: 'info', warning: 'circle-alert', error: 'circle-alert' };
   msg.innerHTML = window.icon(icons[kind] || 'info', 16);
   const span = document.createElement('span');
-  span.textContent = text || (kind === 'done' ? 'Inserted' : '');
+  span.textContent = text || (kind === 'done' ? t('Inserted') : '');
   msg.appendChild(span);
   if (detail) {
     const why = document.createElement('span');
@@ -97,7 +97,7 @@ function showMessage(kind, text, detail, id) {
   retryId = id || null;
   retry.hidden = !retryId;
   retry.disabled = false;
-  setRetryLabel('Retry');
+  setRetryLabel(t('Retry'));
   setState(kind);
 }
 
@@ -188,7 +188,7 @@ retry.addEventListener('mousedown', (e) => e.preventDefault());
 retry.addEventListener('click', () => {
   if (!retryId) return;
   retry.disabled = true;
-  setRetryLabel('Retrying…');
+  setRetryLabel(t('Retrying…'));
   api.action('retry', retryId).catch(() => {});
 });
 // Keep a problem on screen while the pointer is on it.
@@ -201,6 +201,7 @@ pill.addEventListener('mouseleave', () => {
 });
 
 // ---------- wiring ----------
+I18N.load();
 api.onStart(start);
 api.onStop(stop);
 api.onCancel(cancel);

@@ -1,7 +1,7 @@
 'use strict';
 // Copies bundled fonts and the Lucide icons we use into the app screens, and
 // draws the app/tray icons as PNGs. Run with `npm run assets`.
-// Fonts: Instrument Sans (OFL), Geist Mono (OFL). Icons: Lucide (ISC).
+// Fonts: Instrument Sans (OFL), Geist Mono (OFL), Noto Sans Bengali (OFL). Icons: Lucide (ISC).
 
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +18,8 @@ const fonts = [
   ['@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-normal.woff2', 'instrument-sans-latin-ext.woff2'],
   ['@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2', 'geist-mono-400.woff2'],
   ['@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2', 'geist-mono-500.woff2'],
+  // Bangla only: Latin text keeps Instrument Sans.
+  ['@fontsource-variable/noto-sans-bengali/files/noto-sans-bengali-bengali-wght-normal.woff2', 'noto-sans-bengali.woff2'],
 ];
 for (const [src, dst] of fonts) fs.copyFileSync(path.join(root, 'node_modules', src), path.join(shared, 'fonts', dst));
 

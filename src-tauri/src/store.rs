@@ -144,6 +144,7 @@ pub fn defaults() -> Settings {
         mic_device_id: "default".into(),
         mic_priority: vec![],
         launch_at_login: false,
+        ui_language: "en".into(),
         auto_update: true,
         max_record_seconds: 360,
         silence_stop_seconds: 0,
@@ -481,6 +482,9 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = one_of(i.get("insertMethod"), INSERT_METHODS) {
         s.insert_method = v;
+    }
+    if let Some(v) = one_of(i.get("uiLanguage"), &crate::i18n::codes()) {
+        s.ui_language = v;
     }
     if let Some(v) = i.get("audioRetentionDays") {
         s.audio_retention_days = clamp_int(v, 1, 90, s.audio_retention_days);
@@ -1927,6 +1931,33 @@ mod tests {
         // Not a list: left as it was.
         let s = sanitize(&json!({ "micPriority": "A" }), &d);
         assert!(s.mic_priority.is_empty());
+    }
+
+    #[test]
+    fn the_app_language_is_one_vocalis_has() {
+        let d = defaults();
+        assert_eq!(d.ui_language, "en");
+        assert_eq!(
+            sanitize(&json!({ "uiLanguage": "bn" }), &d).ui_language,
+            "bn"
+        );
+        // Unknown or not text: left as it was.
+        assert_eq!(
+            sanitize(&json!({ "uiLanguage": "xx" }), &d).ui_language,
+            "en"
+        );
+        assert_eq!(sanitize(&json!({ "uiLanguage": 3 }), &d).ui_language, "en");
+        // A settings file from before has no language and stays in English.
+        let old: Settings = serde_json::from_value(
+            serde_json::to_value(&d)
+                .map(|mut v| {
+                    v.as_object_mut().unwrap().remove("uiLanguage");
+                    v
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(old.ui_language, "en");
     }
 
     #[test]
