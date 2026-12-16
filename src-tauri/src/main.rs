@@ -4,6 +4,7 @@
 mod active_app;
 mod audio;
 mod backup;
+mod context;
 mod controller;
 mod diagnostics;
 mod dpapi;
