@@ -1792,6 +1792,16 @@ function settings() {
       h(
         'div',
         { class: 'card rows' },
+        setRow(
+          t('App language'),
+          t('Menus, buttons and messages. It doesn’t change the language you dictate in.'),
+          seg(S.uiLanguages || [['en', 'English']], s.uiLanguage || 'en', async (v) => {
+            await save({ uiLanguage: v });
+            await I18N.load();
+            renderChrome();
+            render(true);
+          })
+        ),
         setRow('Languages you speak', 'Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.', langBoxes, true),
         setRow(
           'Write the result in',
@@ -2445,7 +2455,7 @@ function about() {
         'div',
         { class: 'card rows' },
         link('MIT License', 'Free to use, change and share.', `${REPO}/blob/main/LICENSE`),
-        setRow('Built with', 'Google Gemini for speech and cleanup, Tauri and Rust for the app, Lucide icons (ISC), Instrument Sans and Geist Mono fonts (SIL Open Font License).', null)
+        setRow('Built with', 'Google Gemini for speech and cleanup, Tauri and Rust for the app, Lucide icons (ISC), Instrument Sans, Noto Sans Bengali and Geist Mono fonts (SIL Open Font License).', null)
       )
     )
   );
@@ -2515,4 +2525,4 @@ api.onEvent(async (ev) => {
   }
 });
 
-refreshState();
+I18N.load().then(() => refreshState());

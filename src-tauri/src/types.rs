@@ -142,6 +142,9 @@ pub struct Settings {
     /// Microphones in order of preference; the first one connected is used.
     pub mic_priority: Vec<String>,
     pub launch_at_login: bool,
+    /// The interface language (`i18n::LANGUAGES`), not the dictation language.
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String,
     /// Download and install new releases on their own.
     pub auto_update: bool,
     pub max_record_seconds: i64,
@@ -229,3 +232,7 @@ pub fn now_ms() -> i64 {
 /// The keyboard hook ignores events carrying it, so our own typing can never
 /// trigger or end a dictation.
 pub const INJECTED_TAG: usize = 0x564F_4341; // "VOCA"
+
+fn default_ui_language() -> String {
+    "en".into()
+}

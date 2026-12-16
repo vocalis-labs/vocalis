@@ -32,14 +32,14 @@
     if (!v || typeof v.id !== 'number') return;
     view = v;
     const where = [v.mode, v.app].filter(Boolean).join(' · ');
-    box = h('textarea', { 'aria-label': 'Text', spellcheck: 'true' });
+    box = h('textarea', { 'aria-label': t('Text'), spellcheck: 'true' });
     box.value = v.text || '';
-    const drop = h('button', { class: 'btn', type: 'button', text: 'Drop', title: 'Put nothing in (Esc). History keeps it.', onclick: () => answer('discard') });
-    const copy = h('button', { class: 'btn', type: 'button', text: 'Copy', title: 'Put it on the clipboard instead', onclick: () => answer('copy') });
-    const go = h('button', { class: 'btn primary', type: 'button', text: v.sends ? 'Send' : 'Put in', title: 'Ctrl+Enter', onclick: () => answer('insert') });
-    const note = h('p', { class: 'why', text: v.sends ? 'Ctrl+Enter puts it in and presses Enter. Esc drops it.' : 'Ctrl+Enter puts it in. Esc drops it.' });
+    const drop = h('button', { class: 'btn', type: 'button', text: t('Drop'), title: t('Put nothing in (Esc). History keeps it.'), onclick: () => answer('discard') });
+    const copy = h('button', { class: 'btn', type: 'button', text: t('Copy'), title: t('Put it on the clipboard instead'), onclick: () => answer('copy') });
+    const go = h('button', { class: 'btn primary', type: 'button', text: v.sends ? t('Send') : t('Put in'), title: 'Ctrl+Enter', onclick: () => answer('insert') });
+    const note = h('p', { class: 'why', text: v.sends ? t('Ctrl+Enter puts it in and presses Enter. Esc drops it.') : t('Ctrl+Enter puts it in. Esc drops it.') });
     root.replaceChildren(
-      h('div', { class: 'head' }, h('h1', { text: 'Check before it goes in' }), where ? h('span', { class: 'app', text: where }) : null),
+      h('div', { class: 'head' }, h('h1', { text: t('Check before it goes in') }), where ? h('span', { class: 'app', text: where }) : null),
       box,
       note,
       h('div', { class: 'row' }, drop, copy, go),
@@ -58,7 +58,9 @@
     }
   });
   if (api) {
-    api.onOpen(show);
-    api.state().then((v) => v && show(v));
+    I18N.load().then(() => {
+      api.onOpen(show);
+      api.state().then((v) => v && show(v));
+    });
   }
 })();

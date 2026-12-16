@@ -26,13 +26,13 @@
   function show(v) {
     view = v;
     if (!v) return;
-    const head = h('div', { class: 'head' }, h('h1', { text: 'Fix last' }), v.app ? h('span', { class: 'app', text: v.app }) : null);
+    const head = h('div', { class: 'head' }, h('h1', { text: t('Fix last') }), v.app ? h('span', { class: 'app', text: v.app }) : null);
     const said = h('p', { class: 'said', text: v.text });
     const why = v.canReplace ? null : h('p', { class: 'why', text: v.why });
-    const undo = h('button', { class: 'btn', type: 'button', text: 'Undo', onclick: () => run('undo') });
-    const raw = h('button', { class: 'btn', type: 'button', text: 'As heard', title: 'Put back the words as they were heard, before tidying', onclick: () => run('raw') });
-    const edit = h('button', { class: 'btn primary', type: 'button', text: 'Edit…', onclick: () => editing(v) });
-    const report = v.app ? h('button', { class: 'link', type: 'button', text: 'Doesn’t work in this app?', title: 'Opens a GitHub issue with the app’s name and your Vocalis version. Nothing you said is in it.', onclick: () => api.report() }) : null;
+    const undo = h('button', { class: 'btn', type: 'button', text: t('Undo'), onclick: () => run('undo') });
+    const raw = h('button', { class: 'btn', type: 'button', text: t('As heard'), title: t('Put back the words as they were heard, before tidying'), onclick: () => run('raw') });
+    const edit = h('button', { class: 'btn primary', type: 'button', text: t('Edit…'), onclick: () => editing(v) });
+    const report = v.app ? h('button', { class: 'link', type: 'button', text: t('Doesn’t work in this app?'), title: t('Opens a GitHub issue with the app’s name and your Vocalis version. Nothing you said is in it.'), onclick: () => api.report() }) : null;
     undo.disabled = !v.canReplace;
     raw.disabled = !v.canReplace || !v.raw;
     // replaceChildren turns null into the text "null", so leave it out.
@@ -41,12 +41,12 @@
   }
 
   function editing(v) {
-    const box = h('textarea', { 'aria-label': 'Text', spellcheck: 'true' });
+    const box = h('textarea', { 'aria-label': t('Text'), spellcheck: 'true' });
     box.value = v.text;
-    const go = h('button', { class: 'btn primary', type: 'button', text: v.canReplace ? 'Replace' : 'Save fix', onclick: () => run('edit', box.value) });
-    const back = h('button', { class: 'btn', type: 'button', text: 'Back', onclick: () => show(v) });
-    const note = h('p', { class: 'why', text: v.canReplace ? 'The text in the app is replaced, and Vocalis learns from your changes.' : `${v.why} The fix is saved in History and learned.` });
-    root.replaceChildren(h('div', { class: 'head' }, h('h1', { text: 'Edit' })), box, note, h('div', { class: 'row' }, back, go));
+    const go = h('button', { class: 'btn primary', type: 'button', text: v.canReplace ? t('Replace') : t('Save fix'), onclick: () => run('edit', box.value) });
+    const back = h('button', { class: 'btn', type: 'button', text: t('Back'), onclick: () => show(v) });
+    const note = h('p', { class: 'why', text: v.canReplace ? t('The text in the app is replaced, and Vocalis learns from your changes.') : t('{why} The fix is saved in History and learned.', { why: v.why }) });
+    root.replaceChildren(h('div', { class: 'head' }, h('h1', { text: t('Edit') })), box, note, h('div', { class: 'row' }, back, go));
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
     box.addEventListener('keydown', (e) => {
@@ -58,7 +58,9 @@
     if (e.key === 'Escape') api.close();
   });
   if (api) {
-    api.onOpen(show);
-    api.state().then((v) => v && show(v));
+    I18N.load().then(() => {
+      api.onOpen(show);
+      api.state().then((v) => v && show(v));
+    });
   }
 })();

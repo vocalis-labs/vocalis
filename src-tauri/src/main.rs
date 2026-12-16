@@ -13,6 +13,7 @@ mod filedialog;
 mod gemini;
 mod hookwatch;
 mod hotkeys;
+mod i18n;
 mod input;
 mod lang;
 mod live;
@@ -137,7 +138,7 @@ fn open_setup_window(app: &AppHandle) {
         return;
     }
     let _ = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup/index.html".into()))
-        .title("Set up Vocalis")
+        .title(window_title(app, "setup"))
         .inner_size(640.0, 640.0)
         .min_inner_size(560.0, 560.0)
         .resizable(true)
@@ -146,7 +147,7 @@ fn open_setup_window(app: &AppHandle) {
         .build();
 }
 
-const FIX_W: f64 = 420.0;
+const FIX_W: f64 = 480.0;
 const FIX_H: f64 = 320.0;
 /// The Fix-last window's data, for a page that loads after the event.
 static FIX_VIEW: Mutex<Option<Value>> = Mutex::new(None);
@@ -170,7 +171,7 @@ fn open_fixlast(app: &AppHandle, c: &Arc<Controller>) {
                 "fixlast",
                 WebviewUrl::App("fixlast/index.html".into()),
             )
-            .title("Fix last")
+            .title(window_title(app, "fixlast"))
             .inner_size(FIX_W, FIX_H)
             .decorations(false)
             .resizable(false)
@@ -231,7 +232,7 @@ fn show_review(app: &AppHandle, view: Option<Value>) {
                 "review",
                 WebviewUrl::App("review/index.html".into()),
             )
-            .title("Check before it goes in")
+            .title(window_title(app, "review"))
             .inner_size(REVIEW_W, REVIEW_H)
             .decorations(false)
             .resizable(false)
@@ -525,73 +526,103 @@ fn hide_overlay_after(ms: u64) {
     });
 }
 
+/// A window's title in the app language.
+fn window_title(app: &AppHandle, label: &str) -> String {
+    let lang = state(app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .ui_language
+        .clone();
+    let t = |text: &str| i18n::tr(&lang, text);
+    match label {
+        "setup" => t("Set up Vocalis"),
+        "fixlast" => t("Fix last"),
+        "review" => t("Check before it goes in"),
+        _ => "Vocalis".to_string(),
+    }
+}
+
 // ---------- tray ----------
 
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let st = state(app);
     let s = st.store.lock().unwrap().settings().clone();
     let c = &st.controller;
-    let label = format!("Dictate: hold {}", hotkeys::combo_label(&s.hotkeys.dictate));
+    let lang = s.ui_language.as_str();
+    let t = |text: &str| i18n::tr(lang, text);
+    let label = i18n::tr_with(
+        lang,
+        "Dictate: hold {keys}",
+        &[("keys", &hotkeys::combo_label(&s.hotkeys.dictate))],
+    );
     let last_app = c.last_app_name();
     let report = match &last_app {
-        Some(name) => format!("Doesn't work in {name}? Report it…"),
-        None => "Report an app that doesn't work…".to_string(),
+        Some(name) => i18n::tr_with(lang, "Doesn't work in {app}? Report it…", &[("app", name)]),
+        None => t("Report an app that doesn't work…"),
     };
     let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "open", "Open Vocalis", true, None::<&str>)?,
+            &MenuItem::with_id(app, "open", t("Open Vocalis"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "hint", label, false, None::<&str>)?,
             &MenuItem::with_id(
                 app,
                 "handsfree",
-                "Start hands-free dictation",
+                t("Start hands-free dictation"),
                 !s.paused,
                 None::<&str>,
             )?,
             &MenuItem::with_id(
                 app,
                 "retry",
-                "Retry last dictation",
+                t("Retry last dictation"),
                 c.has_last_audio(),
                 None::<&str>,
             )?,
             &MenuItem::with_id(
                 app,
                 "paste",
-                "Paste last result",
+                t("Paste last result"),
                 !c.last_text().is_empty(),
                 None::<&str>,
             )?,
             &MenuItem::with_id(
                 app,
                 "copy",
-                "Copy last result",
+                t("Copy last result"),
                 !c.last_text().is_empty(),
                 None::<&str>,
             )?,
-            &MenuItem::with_id(app, "voice", "Voice check…", true, None::<&str>)?,
+            &MenuItem::with_id(app, "voice", t("Voice check…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "report", report, last_app.is_some(), None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(
                 app,
                 "pause",
                 if s.paused {
-                    "Resume Vocalis"
+                    t("Resume Vocalis")
                 } else {
-                    "Pause Vocalis"
+                    t("Pause Vocalis")
                 },
                 true,
                 None::<&str>,
             )?,
-            &MenuItem::with_id(app, "quit", "Quit Vocalis", true, None::<&str>)?,
+            &MenuItem::with_id(app, "quit", t("Quit Vocalis"), true, None::<&str>)?,
         ],
     )?;
     // An update that waits for the person (automatic updates are off).
     if let Some(v) = update::offer() {
         menu.insert(
-            &MenuItem::with_id(app, "update", format!("Update to {v}"), true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                "update",
+                i18n::tr_with(lang, "Update to {v}", &[("v", &v)]),
+                true,
+                None::<&str>,
+            )?,
             0,
         )?;
         menu.insert(&PredefinedMenuItem::separator(app)?, 1)?;
@@ -700,6 +731,7 @@ fn app_state_json(app: &AppHandle) -> Value {
         "failedCount": store.failed_count(),
         "update": update::status(),
         "dataDir": st.data_dir.to_string_lossy(),
+        "uiLanguages": i18n::LANGUAGES.iter().map(|(code, _, name)| json!([code, name])).collect::<Vec<_>>(),
     })
 }
 
@@ -726,7 +758,18 @@ async fn save_settings(
 ) -> CmdResult<Settings> {
     guard(&window, &["app", "setup"])?;
     let st = state(&app);
+    let lang_before = st.store.lock().unwrap().settings().ui_language.clone();
     let s = st.store.lock().unwrap().update_settings(&partial);
+    if s.ui_language != lang_before {
+        // The other windows draw their text once; open them again in the
+        // new language. The main window redraws itself.
+        for (label, w) in app.webview_windows() {
+            if label != window.label() {
+                let _ = w.eval("location.reload()");
+            }
+            let _ = w.set_title(&window_title(&app, &label));
+        }
+    }
     if let Some(h) = &st.hotkeys {
         h.set_enabled(!s.paused);
         h.set_toggle(s.toggle_mode);
@@ -746,6 +789,19 @@ async fn save_settings(
         );
     }
     Ok(s)
+}
+
+/// The interface text in the chosen language, for any of our windows.
+#[tauri::command]
+fn ui_strings(app: AppHandle) -> Value {
+    let lang = state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .ui_language
+        .clone();
+    json!({ "lang": lang, "strings": i18n::table(&lang) })
 }
 
 #[tauri::command]
@@ -1883,7 +1939,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .invoke_handler(tauri::generate_handler![
-            app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
+            app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
