@@ -8,6 +8,13 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Vocalis checks where the cursor is before it types. If the window in front
+  has no text box (the desktop, a file list, a page you can only read), it
+  copies the text and says so, instead of typing into nothing or setting off
+  the app's shortcuts. It never types a dictation into a password field.
+  Settings > Dictation > "Copy when there is nowhere to type" (on by default).
+
 ## [1.8.1] - 2026-12-16
 
 ### Fixed

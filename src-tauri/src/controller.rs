@@ -377,8 +377,28 @@ pub trait Mic: Send {
     fn stop(self: Box<Self>) -> f32;
 }
 
+/// What the field in front can take, for the typing safety guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FieldCheck {
+    /// A text box, or UI Automation cannot tell: type as usual.
+    #[default]
+    Ok,
+    /// A window or control that takes no text (the desktop, a list, a
+    /// read-only page): copy the text instead.
+    NoTextBox,
+    /// A password field: never type a dictation into it.
+    Password,
+}
+
+const COPIED: &str = "Copied: nothing here takes text. Paste it with Ctrl+V";
+const NOT_IN_PASSWORD: &str = "Not typed: this is a password field";
+
 pub trait Native: Send + Sync {
     fn active_app(&self) -> Option<AppInfo>;
+    /// Blocking, a fraction of a second at most. What the focused field takes.
+    fn field_check(&self) -> FieldCheck;
+    /// Blocking. Puts `text` on the clipboard; false if that failed.
+    fn copy_text(&self, text: &str) -> bool;
     fn focus_app(&self, app: &AppInfo) -> bool;
     /// Blocking. Returns "typed" | "pasted" | "failed".
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
@@ -480,6 +500,8 @@ struct Stream {
     pending: Vec<String>,
     /// Leave the screen alone from here on.
     frozen: bool,
+    /// The typing safety guard has looked at the field for this dictation.
+    checked: bool,
     /// Something typed that Backspace could not take back exactly: a paste,
     /// a line break or a cursor mark.
     unsure: bool,
@@ -1469,7 +1491,7 @@ impl Controller {
                     can_retry,
                 });
             }
-            None => self.show_result("done", ""),
+            None => self.show_delivered(how),
         }
         Ok(())
     }
@@ -1677,6 +1699,15 @@ impl Controller {
     /// the app the dictation started in is no longer in front.
     async fn type_phrase(&self, s: &Session, text: String) {
         if s.stream.lock().unwrap().frozen || !self.back_in_window(s) {
+            let mut st = s.stream.lock().unwrap();
+            st.frozen = true;
+            st.pending.push(text);
+            return;
+        }
+        // Before the first sentence, see whether the field takes text at all.
+        // If not, keep everything for the end, where it is copied instead.
+        let first = !std::mem::replace(&mut s.stream.lock().unwrap().checked, true);
+        if first && self.settings().typing_guard && self.field_check().await != FieldCheck::Ok {
             let mut st = s.stream.lock().unwrap();
             st.frozen = true;
             st.pending.push(text);
@@ -1934,7 +1965,7 @@ impl Controller {
                     can_retry,
                 });
             }
-            None => self.show_result("done", ""),
+            None => self.show_delivered(how),
         }
         Ok(())
     }
@@ -2258,6 +2289,31 @@ impl Controller {
         {
             sleep(150).await;
         }
+        // Typing safety guard: never type into nothing or into a password field.
+        let check = if settings.typing_guard {
+            self.field_check().await
+        } else {
+            FieldCheck::Ok
+        };
+        if check != FieldCheck::Ok {
+            let plain = variables::plain(text);
+            {
+                let mut st = self.state.lock().unwrap();
+                st.last_text = plain.clone();
+                st.last_target = s.focus_first.clone().or_else(|| s.app.clone());
+            }
+            let how = if check == FieldCheck::NoTextBox {
+                let n = self.native.clone();
+                let copied = rt::spawn_blocking(move || n.copy_text(&plain))
+                    .await
+                    .unwrap_or(false);
+                if copied { "copied" } else { "failed" }
+            } else {
+                "held"
+            };
+            s.release();
+            return Some(how);
+        }
         if let Some(u) = undo_first
             && u()
         {
@@ -2282,6 +2338,22 @@ impl Controller {
             .unwrap_or("failed");
         s.release();
         Some(how)
+    }
+
+    async fn field_check(&self) -> FieldCheck {
+        let n = self.native.clone();
+        rt::spawn_blocking(move || n.field_check())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The overlay after a dictation went in, or did not.
+    fn show_delivered(&self, how: Option<&str>) {
+        match how {
+            Some("copied") => self.show_result("info", COPIED),
+            Some("held") => self.show_result("info", NOT_IN_PASSWORD),
+            _ => self.show_result("done", ""),
+        }
     }
 
     fn show_result(&self, kind: &str, message: &str) {
@@ -2439,7 +2511,7 @@ impl Controller {
                 });
             }
             self.ui.event(UiEvent::History);
-            self.show_result("done", "");
+            self.show_delivered(how);
             Ok(json!({ "ok": true, "text": text, "replaced": replaced.load(Ordering::SeqCst) }))
         }
         .await;
@@ -2478,7 +2550,10 @@ impl Controller {
         let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let s = Arc::new(Session::new(id, "paste", None, target, None, 1.0));
         let settings = self.settings();
-        self.deliver(&s, &text, &settings, None).await;
+        let how = self.deliver(&s, &text, &settings, None).await;
+        if matches!(how, Some("copied" | "held")) {
+            self.show_delivered(how);
+        }
     }
 
     /// Runs `f` on the runtime with a strong reference (for callers that only hold &self).

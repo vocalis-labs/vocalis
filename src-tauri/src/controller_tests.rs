@@ -149,6 +149,11 @@ struct FakeNative {
     lost: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Audio the next start delivers after the first (a switched microphone).
     pcm_next_start: Mutex<Vec<u8>>,
+    /// What the focused field takes, how often Vocalis asked, and the text
+    /// it copied instead of typing.
+    field: Mutex<FieldCheck>,
+    field_checks: AtomicUsize,
+    copied: Mutex<Vec<String>>,
 }
 
 struct FakeMic {
@@ -182,6 +187,14 @@ impl FakeNative {
 impl Native for FakeNative {
     fn active_app(&self) -> Option<AppInfo> {
         self.app.lock().unwrap().clone()
+    }
+    fn field_check(&self) -> FieldCheck {
+        self.field_checks.fetch_add(1, Ordering::SeqCst);
+        *self.field.lock().unwrap()
+    }
+    fn copy_text(&self, text: &str) -> bool {
+        self.copied.lock().unwrap().push(text.to_string());
+        true
     }
     fn focus_app(&self, app: &AppInfo) -> bool {
         self.focuses.fetch_add(1, Ordering::SeqCst);
@@ -2253,4 +2266,92 @@ async fn the_lab_can_be_stopped() {
         .await;
     assert_eq!(out["stopped"], true);
     assert_eq!(engine(&out, "hybrid")["n"], 1);
+}
+
+// ---------- typing safety guard ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn where_nothing_takes_text_the_dictation_is_copied_instead() {
+    let r = rig(json!({}));
+    *r.n.field.lock().unwrap() = FieldCheck::NoTextBox;
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty(), "nothing typed into nothing");
+    assert_eq!(
+        *r.n.copied.lock().unwrap(),
+        vec!["Hello there."],
+        "no trailing space to paste"
+    );
+    assert!(
+        r.ui.last_flash().starts_with("flash:info:Copied"),
+        "{}",
+        r.ui.last_flash()
+    );
+    let h = r.history();
+    assert_eq!(h[0].text, "Hello there.");
+    assert_eq!(h[0].status, "ok");
+    // Nothing went into the app, so Fix last has nothing to take back.
+    assert_eq!(r.c.fix_open()["canReplace"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dictation_is_never_typed_or_copied_into_a_password_field() {
+    let r = rig(json!({}));
+    *r.n.field.lock().unwrap() = FieldCheck::Password;
+    r.live("my secret words");
+    r.queue(text("My secret words."));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty());
+    assert!(
+        r.n.copied.lock().unwrap().is_empty(),
+        "not on the clipboard either"
+    );
+    assert!(
+        r.ui.last_flash().starts_with("flash:info:Not typed"),
+        "{}",
+        r.ui.last_flash()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_box_or_an_unknown_field_is_typed_into_as_usual() {
+    let r = rig(json!({}));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert!(r.n.copied.lock().unwrap().is_empty());
+    assert_eq!(r.n.field_checks.load(Ordering::SeqCst), 1, "asked once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_the_guard_off_vocalis_types_without_asking() {
+    let r = rig(json!({ "typingGuard": false }));
+    *r.n.field.lock().unwrap() = FieldCheck::NoTextBox;
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Hello there. "]);
+    assert_eq!(r.n.field_checks.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_types_no_sentence_where_nothing_takes_text() {
+    let r = rig(json!({}));
+    *r.n.field.lock().unwrap() = FieldCheck::NoTextBox;
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 3.5));
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    // The streamer looks at the field before its first sentence.
+    let t0 = std::time::Instant::now();
+    while r.n.field_checks.load(Ordering::SeqCst) == 0 && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    r.c.stop().await;
+    assert_eq!(r.screen(), "", "no sentence typed while talking");
+    let copied = r.n.copied.lock().unwrap().clone();
+    assert_eq!(copied.len(), 1, "{copied:?}");
+    assert!(copied[0].contains("My name is Maria."), "{copied:?}");
 }

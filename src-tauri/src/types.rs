@@ -69,6 +69,9 @@ pub struct Settings {
     pub audio_retention_days: i64,
     pub insert_method: String,
     pub restore_clipboard: bool,
+    /// Copy instead of typing where nothing takes text; never type into a
+    /// password field.
+    pub typing_guard: bool,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,

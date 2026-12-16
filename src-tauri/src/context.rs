@@ -13,7 +13,7 @@
 //! dictation. A call that runs out of time returns `None`, and its answer is
 //! dropped when it comes.
 
-// Used by #114 and #115; until then only by the tests.
+// `text_around` is for #115; until then only the tests use it.
 #![allow(dead_code)]
 
 use std::sync::OnceLock;

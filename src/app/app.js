@@ -1668,6 +1668,7 @@ function settings() {
           )
         ),
         setRow('Restore my clipboard after pasting', 'When Vocalis has to paste, it puts back what you had copied.', sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), 'Restore clipboard')),
+        setRow('Copy when there is nowhere to type', 'If the window in front has no text box, Vocalis copies the text for you to paste instead of typing into nothing. It never types a dictation into a password field.', sw(s.typingGuard, (v) => save({ typingGuard: v }), 'Copy when there is nowhere to type')),
         setRow('Start with Windows', 'Runs quietly in the tray.', sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), 'Start with Windows'))
       )
     )
