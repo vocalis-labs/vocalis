@@ -20,6 +20,7 @@ mod live;
 mod memory;
 mod mics;
 mod people;
+mod pill;
 mod prompts;
 mod providers;
 mod speaker;
@@ -89,6 +90,8 @@ struct Shared {
     overlay_visible: AtomicBool,
     tray: Mutex<Option<TrayIcon>>,
     recording_icon: AtomicBool,
+    /// How the recording pill looks, as last saved.
+    pill: Mutex<pill::PillLook>,
 }
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -413,11 +416,19 @@ impl Ui for TauriUi {
         sh.overlay_gen.fetch_add(1, Ordering::SeqCst);
         let Some(w) = Self::overlay() else { return };
         if let Some((x, y, ww, wh, scale)) = work_area_at_cursor(&sh.app) {
-            let (pw, ph) = (OVERLAY_W * scale, OVERLAY_H * scale);
+            let look = sh.pill.lock().unwrap().clone();
+            // A bigger pill gets a bigger window, so it still fits.
+            let k = scale * pill::scale(&look);
+            let (pw, ph) = (OVERLAY_W * k, OVERLAY_H * k);
             let _ = w.set_size(PhysicalSize::new(pw.round() as u32, ph.round() as u32));
+            let top = if look.position == "top" {
+                y + 8.0 * scale
+            } else {
+                y + wh - ph - 8.0 * scale
+            };
             let _ = w.set_position(PhysicalPosition::new(
                 (x + (ww - pw) / 2.0).round() as i32,
-                (y + wh - ph - 8.0 * scale).round() as i32,
+                top.round() as i32,
             ));
         }
         if !sh.overlay_visible.swap(true, Ordering::SeqCst) {
@@ -786,6 +797,11 @@ async fn save_settings(
         h.set_toggle(s.toggle_mode);
         h.set_combos(s.hotkeys.clone());
         h.set_mode_combos(&mode_shortcuts(&s));
+    }
+    if partial.get("pill").is_some() {
+        let look = pill::resolve(&s.pill);
+        *shared().pill.lock().unwrap() = look.clone();
+        let _ = app.emit_to("overlay", "ov:look", &look);
     }
     if partial.get("launchAtLogin").is_some() {
         let (a, on) = (app.clone(), s.launch_at_login);
@@ -1579,6 +1595,40 @@ async fn overlay_action(
     Ok(())
 }
 
+/// The pill's look, for the pill page when it loads.
+#[tauri::command]
+async fn overlay_look(window: WebviewWindow) -> CmdResult<pill::PillLook> {
+    guard(&window, &["overlay"])?;
+    Ok(shared().pill.lock().unwrap().clone())
+}
+
+/// The ready-made looks of the pill, for Settings.
+#[tauri::command]
+async fn pill_presets(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(pill::presets_json())
+}
+
+/// Shows the pill as it looks now for a few seconds. Nothing is recorded.
+#[tauri::command]
+async fn pill_preview(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    let c = state(&app).controller.clone();
+    if c.is_recording() || c.busy() {
+        return Ok(false);
+    }
+    TauriUi.show();
+    TauriUi.send("ov:state", json!({ "state": "preview" }));
+    let g = shared().overlay_gen.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        if shared().overlay_gen.load(Ordering::SeqCst) == g {
+            TauriUi.hide();
+        }
+    });
+    Ok(true)
+}
+
 #[tauri::command]
 async fn overlay_hit(window: WebviewWindow, rects: Vec<HitRect>) -> CmdResult<()> {
     guard(&window, &["overlay"])?;
@@ -1986,7 +2036,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
@@ -2000,10 +2050,12 @@ fn main() {
                 overlay_visible: AtomicBool::new(false),
                 tray: Mutex::new(None),
                 recording_icon: AtomicBool::new(true),
+                pill: Mutex::new(pill::resolve(&pill::PillSettings::default())),
             }));
             let data_dir = app.path().app_data_dir()?;
             let store = Arc::new(Mutex::new(Store::open(data_dir.clone())));
             let settings = store.lock().unwrap().settings().clone();
+            *shared().pill.lock().unwrap() = pill::resolve(&settings.pill);
             // Moves a Run entry from an older version to the sign-in task, and
             // keeps the task pointing at this exe.
             if settings.launch_at_login {

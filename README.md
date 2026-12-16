@@ -87,7 +87,9 @@ Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
 | `Esc` | Cancel |
 
 While recording, the small pill at the bottom of the screen has buttons: **✕** cancel,
-**↺** start over, **✓** finish now. All shortcuts can be changed in Settings.
+**↺** start over, **✓** finish now. All shortcuts can be changed in Settings, and so can the
+pill's look: five ready-made looks (Classic, Light, Ocean, Compact, High contrast) or your own
+colours, size, shape and place at the top or bottom of the screen.
 
 ## Features
 

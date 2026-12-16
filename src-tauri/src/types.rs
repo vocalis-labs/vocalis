@@ -153,6 +153,9 @@ pub struct Settings {
     /// Press the Dictate shortcut once to start and again to stop.
     pub toggle_mode: bool,
     pub paused: bool,
+    /// How the recording pill looks.
+    #[serde(default)]
+    pub pill: crate::pill::PillSettings,
 }
 
 /// One dictation in History. Unknown fields from older or newer versions are

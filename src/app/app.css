@@ -1220,3 +1220,67 @@ p {
     opacity: 0;
   }
 }
+
+/* Recording pill looks (Settings) */
+.pill-box {
+  display: grid;
+  gap: 12px;
+}
+.pill-looks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.pill-look {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 16px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--card);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease);
+}
+.pill-look:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.pill-look[aria-checked='true'] {
+  border-color: var(--ink);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.pill-look:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.pill-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line-strong);
+}
+.pill-mini b {
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-radius: 50%;
+}
+.pill-mini i {
+  width: 3px;
+  border-radius: 2px;
+}
+.pill-colour {
+  width: 44px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--card);
+  cursor: pointer;
+}

@@ -8,6 +8,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Choose how the recording pill looks, in Settings > Recording pill. There
+  are five ready-made looks: Classic (as before), Light, Ocean, Compact (small,
+  at the top of the screen) and High contrast (large, black and yellow). You
+  can also make your own: background, text and wave, and lamp colours, size,
+  round or square corners, and bottom or top of the screen. **Show a
+  preview** shows the real pill for a few seconds without recording.
+
 ## [1.9.1] - 2026-12-16
 
 ### Fixed
