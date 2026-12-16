@@ -4,6 +4,7 @@
 mod active_app;
 mod audio;
 mod backup;
+mod compat;
 mod context;
 mod controller;
 mod diagnostics;
@@ -315,6 +316,18 @@ async fn fixlast_apply(
     Ok(out)
 }
 
+/// "Doesn't work in this app?": a new GitHub issue about the app, filled in
+/// with its file name and versions only.
+#[tauri::command]
+async fn fixlast_report(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["fixlast"])?;
+    let _ = window.hide();
+    if let Some(url) = state(&app).controller.report_app_url() {
+        win::open_url(&url);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn fixlast_close(window: WebviewWindow) -> CmdResult<()> {
     guard(&window, &["fixlast"])?;
@@ -519,6 +532,11 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let s = st.store.lock().unwrap().settings().clone();
     let c = &st.controller;
     let label = format!("Dictate: hold {}", hotkeys::combo_label(&s.hotkeys.dictate));
+    let last_app = c.last_app_name();
+    let report = match &last_app {
+        Some(name) => format!("Doesn't work in {name}? Report it…"),
+        None => "Report an app that doesn't work…".to_string(),
+    };
     let menu = Menu::with_items(
         app,
         &[
@@ -554,6 +572,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 None::<&str>,
             )?,
             &MenuItem::with_id(app, "voice", "Voice check…", true, None::<&str>)?,
+            &MenuItem::with_id(app, "report", report, last_app.is_some(), None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(
                 app,
@@ -605,6 +624,11 @@ fn on_menu(app: &AppHandle, id: &str) {
             win::set_clipboard_text(&c.last_text());
         }
         "voice" => open_setup_window(app),
+        "report" => {
+            if let Some(url) = c.report_app_url() {
+                win::open_url(&url);
+            }
+        }
         "pause" => {
             let paused = st.store.lock().unwrap().settings().paused;
             set_paused(app, !paused);
@@ -1862,7 +1886,7 @@ fn main() {
             app_state, save_settings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
             open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, setup_state, setup_record, setup_learn, setup_finish,
-            fixlast_state, fixlast_apply, fixlast_close,
+            fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop

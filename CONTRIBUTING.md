@@ -36,6 +36,20 @@ app shows to users should be short, plain and easy to translate.
 - **Suggest a feature** with the [feature form](https://github.com/vocalis-labs/vocalis/issues/new?template=feature_request.yml).
 - **Report bad recognition in your language**: tell us the language, what you
   said and what Vocalis typed. Short examples help most.
+- **Report an app Vocalis doesn't work in** with the
+  [app form](https://github.com/vocalis-labs/vocalis/issues/new?template=app.yml),
+  or the "Doesn't work in this app?" button in the Fix-last window or the tray
+  menu, which fills in the app for you.
+- **Add an app to the compatibility list.** [`compat/apps.json`](compat/apps.json)
+  lists the apps where Vocalis works differently. Each entry has the app's
+  lower-case file name (`process`, as in Task Manager's Details tab), a `name`,
+  and at least one of:
+  - `paste`: text is pasted, because the app garbles typed keys;
+  - `terminal`: a terminal, where Ctrl+C stops the running program;
+  - `private`: the text around the cursor is never read there (password
+    managers).
+
+  Add `why` in a few words. `cargo test` checks the file.
 - **Send a pull request.** For anything larger than a small fix, open an issue
   first so we can agree on the approach.
 
@@ -49,6 +63,7 @@ src/                  the app's screens (plain HTML, CSS, JavaScript)
   fixlast/            the Fix-last window (Alt+Shift+F)
   review/             the "ask first" window of a Mode
   shared/             styles, fonts, icons and the bridge to Rust
+compat/apps.json      apps where Vocalis works differently (see above)
 src-tauri/            the app itself (Rust, Tauri 2)
   src/main.rs         windows, tray and the commands the screens can call
   src/win.rs          Win32 helpers (window regions, clipboard, dialogs)

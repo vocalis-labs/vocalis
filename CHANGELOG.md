@@ -31,6 +31,12 @@ release.
 - Ask first, for a Mode: the text shows in a small window before it goes
   in. Change it, then put it in (Ctrl + Enter), copy it, or drop it (Esc).
   History keeps it either way.
+- The apps where Vocalis works differently (pastes instead of typing, a
+  terminal, a password manager) are now a list anyone can add to by pull
+  request: `compat/apps.json`.
+- "Doesn't work in this app?" in the Fix-last window and the tray menu opens
+  a GitHub issue about the app your last dictation went to, filled in with
+  its file name and your Vocalis version. Nothing you said is in it.
 
 ## [1.8.1] - 2026-12-16
 

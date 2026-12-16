@@ -32,10 +32,11 @@
     const undo = h('button', { class: 'btn', type: 'button', text: 'Undo', onclick: () => run('undo') });
     const raw = h('button', { class: 'btn', type: 'button', text: 'As heard', title: 'Put back the words as they were heard, before tidying', onclick: () => run('raw') });
     const edit = h('button', { class: 'btn primary', type: 'button', text: 'Edit…', onclick: () => editing(v) });
+    const report = v.app ? h('button', { class: 'link', type: 'button', text: 'Doesn’t work in this app?', title: 'Opens a GitHub issue with the app’s name and your Vocalis version. Nothing you said is in it.', onclick: () => api.report() }) : null;
     undo.disabled = !v.canReplace;
     raw.disabled = !v.canReplace || !v.raw;
     // replaceChildren turns null into the text "null", so leave it out.
-    root.replaceChildren(...[head, said, why, h('div', { class: 'row' }, undo, raw, edit)].filter(Boolean));
+    root.replaceChildren(...[head, said, why, h('div', { class: 'row' }, report, h('span', { class: 'grow' }), undo, raw, edit)].filter(Boolean));
     edit.focus();
   }
 
