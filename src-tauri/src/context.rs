@@ -13,9 +13,6 @@
 //! dictation. A call that runs out of time returns `None`, and its answer is
 //! dropped when it comes.
 
-// `text_around` is for #115; until then only the tests use it.
-#![allow(dead_code)]
-
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};

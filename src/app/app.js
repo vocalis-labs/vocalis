@@ -1669,6 +1669,7 @@ function settings() {
         ),
         setRow('Restore my clipboard after pasting', 'When Vocalis has to paste, it puts back what you had copied.', sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), 'Restore clipboard')),
         setRow('Copy when there is nowhere to type', 'If the window in front has no text box, Vocalis copies the text for you to paste instead of typing into nothing. It never types a dictation into a password field.', sw(s.typingGuard, (v) => save({ typingGuard: v }), 'Copy when there is nowhere to type')),
+        setRow('Use the text around the cursor', 'Sends up to 300 characters before the cursor and 100 after it to Gemini with each dictation, so the new text continues your sentence: no capital letter mid-sentence, names spelled the same way. Never from password fields, terminals or password managers. Off by default.', sw(s.fieldContext, (v) => save({ fieldContext: v }), 'Use the text around the cursor')),
         setRow('Start with Windows', 'Runs quietly in the tray.', sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), 'Start with Windows'))
       )
     )

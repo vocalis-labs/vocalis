@@ -1625,6 +1625,19 @@ impl Native for RealNative {
     fn copy_text(&self, text: &str) -> bool {
         input::copy_text(text)
     }
+    fn text_near_cursor(&self) -> Option<controller::NearCursor> {
+        use context::FieldKind;
+        // About 400 characters in all: more before the cursor than after it.
+        let (field, around) = context::text_around(300, std::time::Duration::from_millis(250))?;
+        if field.password || field.kind == FieldKind::Terminal {
+            return None;
+        }
+        let a = around?;
+        Some(controller::NearCursor {
+            before: a.before,
+            after: a.after.chars().take(100).collect(),
+        })
+    }
     fn focus_app(&self, app: &AppInfo) -> bool {
         if let Some(h) = self.hotkeys.as_ref().filter(|h| h.holding_keys()) {
             h.ignore_injected_modifiers(600);

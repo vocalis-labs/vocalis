@@ -72,6 +72,8 @@ pub struct Settings {
     /// Copy instead of typing where nothing takes text; never type into a
     /// password field.
     pub typing_guard: bool,
+    /// Send the text around the cursor with a dictation (off by default).
+    pub field_context: bool,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,

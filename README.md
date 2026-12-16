@@ -109,6 +109,7 @@ While recording, the small pill at the bottom of the screen has buttons: **✕**
 **Learns from you**
 - Personal dictionary for names and terms.
 - Fix a word once in History and Vocalis fixes it from then on.
+- Continue the sentence (optional, off by default): Vocalis can send the text around the cursor with a dictation, so new words continue what is already there, with no capital letter mid-sentence and names spelled the same way.
 - Snippets: say a short trigger ("my address") to type a longer text. A snippet can hold `{date}`, `{time}`, `{clipboard}` and `{cursor}`; they are filled in on your PC, and the clipboard text is never sent to Gemini.
 
 **Reliable**
@@ -145,6 +146,10 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 - If you choose another writing provider in Settings (an OpenAI-compatible server or
   Anthropic), the text to clean up goes to that provider with your key for it, under its
   terms. A key is only ever sent over `https://`, or `http://` to a server on your own PC.
+- If you turn on "Use the text around the cursor" (Settings > Dictation, off by
+  default), up to 300 characters before the cursor and 100 after it go to Gemini with
+  each dictation. It is never read from a password field, a terminal or a password
+  manager.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never
