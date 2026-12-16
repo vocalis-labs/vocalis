@@ -14,9 +14,12 @@
 //! `with_held_keys_lifted` lets text go in while the person still holds the
 //! push-to-talk shortcut: each SendInput call lifts the held modifiers first
 //! and presses them again after, in one atomic batch (as AutoHotkey does).
+//! Which modifiers are held is read once, when the run starts: reading the
+//! key state again per batch can miss the previous batch's re-press while
+//! Windows is busy, and the next batch's letters then become Win+letter.
 
 use crate::types::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -41,6 +44,27 @@ const MASK_VK: u16 = 0xE8;
 const SIDED_MODIFIERS: [u16; 8] = [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C];
 /// Set while `with_held_keys_lifted` runs.
 static LIFT: AtomicBool = AtomicBool::new(false);
+/// The modifiers held when that run started, one bit per `SIDED_MODIFIERS`.
+static HELD: AtomicU8 = AtomicU8::new(0);
+
+/// `SIDED_MODIFIERS` for which `down` is true, as bits.
+fn held_mask(down: impl Fn(u16) -> bool) -> u8 {
+    SIDED_MODIFIERS
+        .iter()
+        .enumerate()
+        .filter(|&(_, &v)| down(v))
+        .fold(0, |m, (i, _)| m | 1 << i)
+}
+
+/// The modifiers in `mask`, in `SIDED_MODIFIERS` order.
+fn held_keys(mask: u8) -> Vec<u16> {
+    SIDED_MODIFIERS
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| mask & 1 << i != 0)
+        .map(|(_, &v)| v)
+        .collect()
+}
 
 // ---------------------------------------------------------------- typing
 
@@ -164,11 +188,7 @@ fn send(events: &[INPUT]) -> usize {
         return 0;
     }
     if LIFT.load(Ordering::SeqCst) {
-        let held: Vec<u16> = SIDED_MODIFIERS
-            .iter()
-            .copied()
-            .filter(|&v| logically_down(v))
-            .collect();
+        let held = held_keys(HELD.load(Ordering::SeqCst));
         if !held.is_empty() {
             let (all, pre) = lifted(events, &held);
             let sent = send_raw(&all);
@@ -328,13 +348,19 @@ pub fn lifting() -> bool {
 }
 
 /// Runs `f` (typing or pasting) while the person holds keys: every batch it
-/// sends lifts the held modifiers and presses them again. Afterwards a
-/// modifier the person let go of meanwhile (`still_held` asks the keyboard
-/// hook, which sees only real keys) is released, so none stays down.
+/// sends lifts the modifiers held when the run started and presses them
+/// again. Afterwards a modifier the person let go of meanwhile (`still_held`
+/// asks the keyboard hook, which sees only real keys) is released, so none
+/// stays down.
 pub fn with_held_keys_lifted<R>(f: impl FnOnce() -> R, still_held: impl Fn(u16) -> bool) -> R {
+    HELD.store(
+        held_mask(|v| logically_down(v) || still_held(v)),
+        Ordering::SeqCst,
+    );
     LIFT.store(true, Ordering::SeqCst);
     let r = f();
     LIFT.store(false, Ordering::SeqCst);
+    HELD.store(0, Ordering::SeqCst);
     let stuck: Vec<INPUT> = SIDED_MODIFIERS
         .iter()
         .copied()
@@ -676,6 +702,15 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn the_keys_held_at_the_start_are_the_ones_every_batch_lifts() {
+        // Ctrl+Win, the default hold shortcut, read once at the start.
+        let mask = held_mask(|v| v == 0xA2 || v == 0x5B);
+        assert_eq!(held_keys(mask), vec![0xA2, 0x5B]);
+        assert_eq!(held_keys(0), Vec::<u16>::new());
+        assert_eq!(held_keys(held_mask(|_| true)), SIDED_MODIFIERS.to_vec());
     }
 
     #[test]
