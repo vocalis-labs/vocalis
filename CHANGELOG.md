@@ -8,6 +8,16 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Term packs in Dictionary: ready-made word lists you can switch on. The first
+  three are Bangladesh's 64 districts, banks and mobile banking (বিকাশ, নগদ,
+  bKash, Nagad …), and government terms (উপজেলা নির্বাহী কর্মকর্তা, প্রজ্ঞাপন
+  …). Their words go to Gemini with your own dictionary words, so they are
+  spelled the same way every time. Packs live in `term-packs/` and anyone can
+  add one with a pull request.
+- Import words into the dictionary from a text file (one word per line, or
+  separated by commas), and save your dictionary to a text file.
+
 ## [1.12.0] - 2026-12-16
 
 ### Added

@@ -2635,6 +2635,26 @@ async fn a_mode_for_the_app_in_front_shapes_the_writing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn words_of_term_packs_that_are_on_go_with_the_dictionary() {
+    let r =
+        rig(json!({ "dictionary": ["Zentrix"], "termPacks": ["bd-money"], "streamTyping": false }));
+    r.live("bikash e pathao");
+    r.queue(text("বিকাশে পাঠাও।"));
+    r.dictate("dictate").await;
+    let system = &r.calls()[0].0;
+    assert!(
+        system.contains("\"Zentrix\"")
+            && system.contains("\"bKash\"")
+            && system.contains("\"বিকাশ\""),
+        "{system}"
+    );
+    assert!(
+        !system.contains("ব্রাহ্মণবাড়িয়া"),
+        "a pack that is off sends nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bangla_writing_choices_reach_the_prompt_and_a_mode_overrides_them() {
     // Settings alone.
     let r = rig(json!({ "bnAddress": "tumi", "bnForm": "cholito", "streamTyping": false }));

@@ -646,7 +646,7 @@
   "Already listening": "আগে থেকেই শুনছে",
   "No API key": "কোনো API কী নেই",
   "Save backup": "ব্যাকআপ রাখুন",
-  "The file could not be read.": "ফাইলটি পড়া গেল না।",
+  "The file could not be read.": "ফাইলটা পড়া গেল না।",
   "Choose the backup file first.": "আগে ব্যাকআপ ফাইলটি বাছুন।",
   "That took too long. Choose the file again.": "অনেক বেশি সময় লেগেছে। ফাইলটি আবার বাছুন।",
   "Not recording": "রেকর্ড হচ্ছে না",
@@ -720,5 +720,14 @@
   "For example meeting: kept as meeting, written মিটিং, or translated.": "যেমন meeting: meeting-ই থাকে, মিটিং লেখা হয়, অথবা অনুবাদ হয়।",
   "In English letters": "ইংরেজি অক্ষরে",
   "In Bangla or Hindi letters": "বাংলা বা হিন্দি অক্ষরে",
-  "Translated when there is a common word": "চেনা শব্দ থাকলে অনুবাদ"
+  "Translated when there is a common word": "চেনা শব্দ থাকলে অনুবাদ",
+  "Import words": "শব্দ আনুন",
+  "Save words": "শব্দ সেভ করুন",
+  "Added {n} words": "{n}টা শব্দ যোগ হয়েছে",
+  "Saved {n} words": "{n}টা শব্দ সেভ হয়েছে",
+  "The file could not be saved.": "ফাইলটা সেভ করা গেল না।",
+  "The file is larger than 1 MB.": "ফাইলটা ১ MB-র চেয়ে বড়।",
+  "A text file with one word per line, or words separated by commas. Saving writes your words to a plain text file.": "প্রতি লাইনে একটা শব্দ, অথবা কমা দিয়ে আলাদা করা শব্দের টেক্সট ফাইল। সেভ করলে আপনার শব্দগুলো সাধারণ টেক্সট ফাইলে লেখা হয়।",
+  "Term packs": "শব্দের প্যাক",
+  "Ready-made word lists. The words of the packs that are on go to Gemini with your own words.": "তৈরি শব্দের তালিকা। চালু করা প্যাকের শব্দগুলো আপনার নিজের শব্দের সাথে Gemini-তে যায়।"
 }

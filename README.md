@@ -102,6 +102,8 @@ colours, size, shape and place at the top or bottom of the screen.
 - Command mode to rewrite, translate or reply to selected text by voice.
 - Translation: speak one language and type another, or type Bangla as "Banglish", Hindi as
   "Hinglish" and Urdu as Roman Urdu.
+- Dictionary with term packs you can switch on (Bangladesh's districts, banks and mobile
+  banking, government terms), plus import from and saving to a text file.
 - Bangla writing controls: keep আপনি, তুমি or তুই, and চলিত or সাধু, even when you say
   another form; write English words inside Bangla or Hindi in English letters, in Bangla or
   Hindi letters (মিটিং), or translated. Each Mode can choose its own.

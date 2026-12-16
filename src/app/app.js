@@ -759,6 +759,8 @@ function history() {
 let historyReload = null;
 
 // ---------- Dictionary ----------
+// A note for the Dictionary page that outlives its redraw.
+let dictNote = '';
 function dictionary() {
   const words = S.settings.dictionary;
   const input = h('input', { class: 'input', placeholder: t('A name, brand or term'), maxlength: '80' });
@@ -831,10 +833,69 @@ function dictionary() {
         )
       )
     : null;
+  const fileNote = h('p', { class: 'hint', role: 'status', text: dictNote });
+  dictNote = '';
+  // One file dialog at a time.
+  const fileButtons = [];
+  const oneDialog = (fn) => async () => {
+    if (fileButtons.some((b) => b.disabled)) return;
+    for (const b of fileButtons) b.disabled = true;
+    try {
+      await fn();
+    } finally {
+      for (const b of fileButtons) b.disabled = false;
+    }
+  };
+  const importWords = async () => {
+    const r = await api.dictionaryImport().catch((e) => ({ ok: false, error: String(e) }));
+    if (!r.ok) {
+      fileNote.textContent = r.cancelled ? '' : r.error ? t(r.error) : t('The file could not be read.');
+      return;
+    }
+    const have = new Set(words.map((w) => w.toLowerCase()));
+    const fresh = r.words.filter((w) => !have.has(w.toLowerCase()));
+    if (fresh.length) await save({ dictionary: [...fresh, ...words] });
+    dictNote = t('Added {n} words', { n: Math.max(0, S.settings.dictionary.length - words.length) });
+    render(true);
+  };
+  const exportWords = async () => {
+    const r = await api.dictionaryExport().catch((e) => ({ ok: false, error: String(e) }));
+    fileNote.textContent = r.ok ? t('Saved {n} words', { n: r.count }) : r.cancelled ? '' : r.error ? t(r.error) : t('The file could not be saved.');
+  };
+  const packBox = h('div', { class: 'card rows' });
+  api.termPacks().then((packs) => {
+    const on = new Set(S.settings.termPacks || []);
+    packBox.replaceChildren(
+      ...packs.map((p) =>
+        setRow(`${p.name} (${p.count})`, p.description, sw(on.has(p.id), (v) => {
+          if (v) on.add(p.id);
+          else on.delete(p.id);
+          save({ termPacks: [...on] });
+        }, p.name))
+      )
+    );
+  });
   return [
     pageHead(t('Dictionary'), t('Words Vocalis should always spell your way. They are sent to the recognizer as hints and enforced during cleanup.')),
-    h('div', { class: 'card' }, h('div', { class: 'add-form' }, h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: t('Add') }))), h('p', { class: 'hint', text: t('Separate several words with commas.') }))),
+    h(
+      'div',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'add-form' },
+        h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: t('Add') }))),
+        h('p', { class: 'hint', text: t('Separate several words with commas.') }),
+        h('div', { class: 'field-row' }, ...['Import words', 'Save words'].map((label, i) => {
+          const b = h('button', { class: 'btn', type: 'button', text: t(label), onclick: oneDialog(i ? exportWords : importWords) });
+          fileButtons.push(b);
+          return b;
+        })),
+        h('p', { class: 'hint', text: t('A text file with one word per line, or words separated by commas. Saving writes your words to a plain text file.') }),
+        fileNote
+      )
+    ),
     inbox,
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: t('Term packs') })), h('p', { class: 'hint', text: t('Ready-made word lists. The words of the packs that are on go to Gemini with your own words.') }), packBox),
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: `${words.length} ${words.length === 1 ? 'word' : 'words'}` })), h('div', { class: 'card' }, list)),
   ];
 }
