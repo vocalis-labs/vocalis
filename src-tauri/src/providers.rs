@@ -358,7 +358,7 @@ fn missing(p: &Provider) -> Option<GeminiError> {
     }
     if p.model().is_empty() {
         return Some(GeminiError::new(
-            format!("Choose a model for {} in Settings", p.name()),
+            format!("Choose a model for {name} in Settings", name = p.name()),
             Kind::Model,
         ));
     }

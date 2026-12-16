@@ -19,7 +19,8 @@ function files(dir, exts) {
   return out;
 }
 
-const unquote = (s, q) => s.replace(new RegExp('\\\\' + q, 'g'), q).replace(/\\\\/g, '\\');
+const unquote = (s, q) =>
+  s.replace(new RegExp('\\\\' + q, 'g'), q).replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
 
 // Texts the code asks for: t('…') and tl('…') in pages, tr(lang, "…") and t("…") in Rust,
 // and the title, tooltips and labels written in the pages' HTML.
@@ -60,7 +61,13 @@ for (const file of langs) {
   });
 
   test(`${file} has no texts the interface no longer uses`, () => {
-    const unused = Object.keys(table).filter((s) => !used.has(s));
+    // The app's own messages are plain Rust strings, shown through tm().
+    const rust = files(path.join(root, 'src-tauri', 'src'), ['.rs'])
+      .filter((f) => !f.endsWith('_tests.rs'))
+      .map((f) => fs.readFileSync(f, 'utf8'))
+      .join('\n');
+    const inRust = (s) => rust.includes(JSON.stringify(s)) || rust.includes(JSON.stringify(' ' + s));
+    const unused = Object.keys(table).filter((s) => !used.has(s) && !inRust(s));
     assert.deepStrictEqual(unused, []);
   });
 }

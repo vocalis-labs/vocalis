@@ -28,7 +28,7 @@
     if (!v) return;
     const head = h('div', { class: 'head' }, h('h1', { text: t('Fix last') }), v.app ? h('span', { class: 'app', text: v.app }) : null);
     const said = h('p', { class: 'said', text: v.text });
-    const why = v.canReplace ? null : h('p', { class: 'why', text: v.why });
+    const why = v.canReplace ? null : h('p', { class: 'why', text: tm(v.why) });
     const undo = h('button', { class: 'btn', type: 'button', text: t('Undo'), onclick: () => run('undo') });
     const raw = h('button', { class: 'btn', type: 'button', text: t('As heard'), title: t('Put back the words as they were heard, before tidying'), onclick: () => run('raw') });
     const edit = h('button', { class: 'btn primary', type: 'button', text: t('Edit…'), onclick: () => editing(v) });
@@ -45,7 +45,7 @@
     box.value = v.text;
     const go = h('button', { class: 'btn primary', type: 'button', text: v.canReplace ? t('Replace') : t('Save fix'), onclick: () => run('edit', box.value) });
     const back = h('button', { class: 'btn', type: 'button', text: t('Back'), onclick: () => show(v) });
-    const note = h('p', { class: 'why', text: v.canReplace ? t('The text in the app is replaced, and Vocalis learns from your changes.') : t('{why} The fix is saved in History and learned.', { why: v.why }) });
+    const note = h('p', { class: 'why', text: v.canReplace ? t('The text in the app is replaced, and Vocalis learns from your changes.') : t('{why} The fix is saved in History and learned.', { why: tm(v.why) }) });
     root.replaceChildren(h('div', { class: 'head' }, h('h1', { text: t('Edit') })), box, note, h('div', { class: 'row' }, back, go));
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
