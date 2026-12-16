@@ -1,0 +1,64 @@
+name: Doesn't work in an app
+description: Vocalis types wrong, or nothing, in one app or website.
+title: "Doesn't work in "
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. The "Doesn't work in this app?" button in Vocalis fills in the first fields. Please **don't paste what you dictated** or anything private: describe the problem instead.
+  - type: input
+    id: app
+    attributes:
+      label: App file name
+      description: In Task Manager, Details tab.
+      placeholder: notepad.exe
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: Website, if it is in a browser
+      placeholder: web.whatsapp.com
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What goes wrong
+      options:
+        - Letters are missing, doubled or out of order
+        - Nothing is typed
+        - The text goes to the wrong place
+        - The app does something else (sends, runs, closes)
+        - The shortcut does nothing in this app
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happens
+      description: What you did and what happened instead. Does it happen every time?
+    validations:
+      required: true
+  - type: input
+    id: vocalis
+    attributes:
+      label: Vocalis version
+      placeholder: "1.9.0"
+    validations:
+      required: true
+  - type: input
+    id: method
+    attributes:
+      label: How text goes in (Settings > Dictation)
+      placeholder: type or paste
+  - type: input
+    id: listed
+    attributes:
+      label: In the compatibility list as
+      description: Filled in by the button.
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2

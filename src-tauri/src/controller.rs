@@ -4,6 +4,7 @@
 //! the insertion line when it stops, so text always lands in spoken order.
 
 use crate::active_app::friendly_name;
+use crate::compat;
 use crate::diagnostics::{Timing, Timings};
 use crate::gemini::{self, Cancel, Detail, GeminiError, GenOpts, Kind};
 use crate::live::LiveTranscriber;
@@ -28,9 +29,6 @@ const MIN_SPEECH_MS: usize = 300;
 /// so a voice from across the room is still written.
 const SILENCE_PEAK: f32 = 0.005;
 const MAX_BYTES: usize = 360 * 1000 * BYTES_PER_MS;
-/// Apps that garble simulated keystrokes (Windows 11 Notepad drops and repeats
-/// characters of any fast key input): text is pasted there instead.
-const PASTE_ONLY: [&str; 1] = ["notepad.exe"];
 
 /// The text has words in a non-Latin script and the speaker may mix in English.
 pub fn may_hold_english_in_native_script(text: &str, expected: &[String]) -> bool {
@@ -254,33 +252,10 @@ pub fn keep_native_digits(before: &str, after: &str) -> String {
         .collect()
 }
 
+/// Apps that garble typed keys (see `compat/apps.json`): text is pasted there.
 fn paste_only(app: Option<&AppInfo>) -> bool {
-    app.is_some_and(|a| PASTE_ONLY.contains(&a.process.as_str()))
+    app.is_some_and(|a| compat::paste_only(&a.process))
 }
-
-// Windows terminals: Ctrl+C there interrupts the running program instead of copying.
-const TERMINALS: [&str; 11] = [
-    "windowsterminal.exe",
-    "wt.exe",
-    "cmd.exe",
-    "powershell.exe",
-    "pwsh.exe",
-    "conhost.exe",
-    "mintty.exe",
-    "alacritty.exe",
-    "wezterm-gui.exe",
-    "hyper.exe",
-    "tabby.exe",
-];
-// Password managers: the text around the cursor never leaves the PC from them.
-const NEAR_CURSOR_BLOCKED: [&str; 6] = [
-    "keepass.exe",
-    "keepassxc.exe",
-    "1password.exe",
-    "bitwarden.exe",
-    "dashlane.exe",
-    "enpass.exe",
-];
 
 /// Whether `text` typed right after `before` needs a space between them:
 /// "thanks for" + "the dinner", but not "(" + "see" or "word " + "next".
@@ -360,10 +335,8 @@ fn with_near(near: &Option<NearCursor>, mut parts: Vec<Value>) -> Vec<Value> {
 
 /// Whether the text around the cursor may be read in this app.
 fn near_cursor_allowed(app: Option<&AppInfo>) -> bool {
-    app.is_none_or(|a| {
-        let p = a.process.as_str();
-        !TERMINALS.contains(&p) && !NEAR_CURSOR_BLOCKED.contains(&p)
-    })
+    // Not in terminals or password managers (see `compat/apps.json`).
+    app.is_none_or(|a| compat::may_read_near_cursor(&a.process))
 }
 
 /// How long the prompt waits for the text around the cursor.
@@ -1029,6 +1002,34 @@ impl Controller {
         self.state.lock().unwrap().last_text.clone()
     }
 
+    /// The app the last dictation went to, by name, if any.
+    pub fn last_app_name(&self) -> Option<String> {
+        let st = self.state.lock().unwrap();
+        st.last_target
+            .as_ref()
+            .map(|a| friendly_name(Some(a)))
+            .filter(|n| !n.is_empty())
+    }
+
+    /// A new GitHub issue about the app the last dictation went to: its file
+    /// name and versions only, nothing dictated.
+    pub fn report_app_url(&self) -> Option<String> {
+        let app = self.state.lock().unwrap().last_target.clone()?;
+        if app.process.is_empty() {
+            return None;
+        }
+        let method = if paste_only(Some(&app)) {
+            "paste".to_string()
+        } else {
+            self.settings().insert_method
+        };
+        Some(compat::report_url(
+            &app.process,
+            &friendly_name(Some(&app)),
+            &method,
+        ))
+    }
+
     /// Forgets everything kept in memory (used by "Erase all data").
     pub fn forget(&self) {
         let mut st = self.state.lock().unwrap();
@@ -1661,7 +1662,11 @@ impl Controller {
                 }
                 Review::Copy(t) if !t.trim().is_empty() => {
                     let plain = variables::plain(t.trim());
-                    self.state.lock().unwrap().last_text = plain.clone();
+                    {
+                        let mut st = self.state.lock().unwrap();
+                        st.last_text = plain.clone();
+                        st.last_target = s.app.clone();
+                    }
                     let n = self.native.clone();
                     let copied = rt::spawn_blocking(move || n.copy_text(&plain))
                         .await
@@ -2195,7 +2200,11 @@ impl Controller {
                 Undo::Keys(total)
             }
         };
-        self.state.lock().unwrap().last_text = text.clone();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.last_text = text.clone();
+            st.last_target = s.focus_first.clone().or_else(|| s.app.clone());
+        }
         let words = prompts::count_words(&text);
         let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;
         self.note_timing(duration_ms, started, engine);
@@ -2260,7 +2269,7 @@ impl Controller {
             let terminal = s
                 .app
                 .as_ref()
-                .is_some_and(|a| TERMINALS.contains(&a.process.as_str()));
+                .is_some_and(|a| compat::is_terminal(&a.process));
             let selection = if terminal {
                 String::new()
             } else {

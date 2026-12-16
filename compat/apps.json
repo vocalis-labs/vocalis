@@ -1,0 +1,25 @@
+{
+  "about": "Apps where Vocalis has to work differently. Add an app by pull request; CONTRIBUTING.md says how. Keys: paste = paste the text, because the app garbles typed keys. terminal = a terminal, where Ctrl+C stops the running program and the text is not prose. private = never read the text around the cursor in this app.",
+  "apps": [
+    { "process": "notepad.exe", "name": "Notepad", "paste": true, "why": "Windows 11 Notepad drops and repeats characters of fast key input." },
+
+    { "process": "windowsterminal.exe", "name": "Windows Terminal", "terminal": true },
+    { "process": "wt.exe", "name": "Windows Terminal", "terminal": true },
+    { "process": "cmd.exe", "name": "Command Prompt", "terminal": true },
+    { "process": "powershell.exe", "name": "Windows PowerShell", "terminal": true },
+    { "process": "pwsh.exe", "name": "PowerShell", "terminal": true },
+    { "process": "conhost.exe", "name": "Console Window Host", "terminal": true },
+    { "process": "mintty.exe", "name": "mintty (Git Bash)", "terminal": true },
+    { "process": "alacritty.exe", "name": "Alacritty", "terminal": true },
+    { "process": "wezterm-gui.exe", "name": "WezTerm", "terminal": true },
+    { "process": "hyper.exe", "name": "Hyper", "terminal": true },
+    { "process": "tabby.exe", "name": "Tabby", "terminal": true },
+
+    { "process": "keepass.exe", "name": "KeePass", "private": true, "why": "A password manager." },
+    { "process": "keepassxc.exe", "name": "KeePassXC", "private": true, "why": "A password manager." },
+    { "process": "1password.exe", "name": "1Password", "private": true, "why": "A password manager." },
+    { "process": "bitwarden.exe", "name": "Bitwarden", "private": true, "why": "A password manager." },
+    { "process": "dashlane.exe", "name": "Dashlane", "private": true, "why": "A password manager." },
+    { "process": "enpass.exe", "name": "Enpass", "private": true, "why": "A password manager." }
+  ]
+}

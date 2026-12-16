@@ -66,6 +66,7 @@
       state: () => invoke('fixlast_state'),
       apply: (action, text) => invoke('fixlast_apply', { action, text: text || '' }),
       close: () => invoke('fixlast_close'),
+      report: () => invoke('fixlast_report'),
       onOpen: on('fix:open'),
     },
     review: {

@@ -2791,3 +2791,37 @@ async fn cancelling_while_the_text_waits_puts_nothing_in() {
     assert!(r.ui.review.lock().unwrap().is_none());
     assert_eq!(r.n.focuses.load(Ordering::SeqCst), 0, "not after a cancel");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_report_link_is_about_the_last_dictations_app_and_nothing_said() {
+    let r = rig(json!({ "streamTyping": false }));
+    assert!(r.c.report_app_url().is_none(), "nothing dictated yet");
+    assert!(r.c.last_app_name().is_none());
+    r.live("hi team");
+    r.queue(text("Hi team, the secret plan"));
+    r.dictate("dictate").await;
+    let url = r.c.report_app_url().unwrap();
+    assert!(url.contains("&app=notepad.exe&"), "{url}");
+    // Notepad is in the list as paste-only, so text is pasted there.
+    assert!(url.contains("&method=paste&listed=paste"), "{url}");
+    assert!(
+        !url.to_lowercase().contains("secret") && !url.contains("team"),
+        "{url}"
+    );
+    assert!(r.c.last_app_name().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dictation_typed_while_talking_also_remembers_its_app() {
+    let r = rig(json!({}));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 3.5));
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    r.c.stop().await;
+    assert_eq!(r.history()[0].engine, "stream", "the streamed path ran");
+    let url =
+        r.c.report_app_url()
+            .expect("the app of a streamed dictation");
+    assert!(url.contains("&app=notepad.exe&"), "{url}");
+}

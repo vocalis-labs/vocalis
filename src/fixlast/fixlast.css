@@ -98,3 +98,24 @@ textarea:focus-visible,
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
+.grow {
+  flex: 1;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link:hover {
+  color: var(--text);
+}
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
