@@ -2868,3 +2868,33 @@ async fn no_suggestions_when_learning_from_edits_is_off() {
     }
     assert!(r.store.lock().unwrap().settings().word_fixes.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_takes_back_exactly_a_dictation_typed_entirely_while_talking() {
+    // #129: every sentence went in while talking, so the end is empty.
+    // That empty end must not count as a trailing space.
+    let r = rig(json!({}));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "code.exe".into(),
+        title: "notes".into(),
+        pid: 100,
+        hwnd: 0,
+    });
+    *r.n.screen.lock().unwrap() = "Dear Ana, thanks for".into();
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 3.5));
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("Dear Ana, thanks forMy name is Maria. ")
+        .await;
+    r.c.stop().await;
+    assert_eq!(r.history()[0].engine, "stream");
+    let v = r.c.fix_open();
+    assert_eq!(v["canReplace"], true, "{v}");
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], true);
+    assert_eq!(
+        r.screen(),
+        "Dear Ana, thanks for",
+        "nothing before it is removed"
+    );
+    assert_eq!(*r.n.erased.lock().unwrap(), vec![18]);
+}

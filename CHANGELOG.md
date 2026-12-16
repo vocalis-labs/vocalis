@@ -41,6 +41,11 @@ release.
   term twice (in Fix last or History), the Dictionary page suggests adding
   it. Nothing is added without your OK, and "No thanks" means never again.
 
+### Fixed
+
+- Fix last no longer removes one character too many before a dictation
+  typed entirely while you talked.
+
 ## [1.8.1] - 2026-12-16
 
 ### Fixed

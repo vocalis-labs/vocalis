@@ -2119,7 +2119,13 @@ impl Controller {
         };
         // The end of the dictation exactly as it goes in, and whether it is
         // a plain typed run that Backspace can take back.
-        let mut end_inserted = as_inserted(&s.mode(), &settings, &end_text);
+        // Nothing left to type is nothing typed: not even the trailing space
+        // (#129, or Fix last would erase one character too many).
+        let mut end_inserted = if end_text.is_empty() {
+            String::new()
+        } else {
+            as_inserted(&s.mode(), &settings, &end_text)
+        };
         let mut end_risky = false;
         let how = if end_text.is_empty() {
             s.release();
