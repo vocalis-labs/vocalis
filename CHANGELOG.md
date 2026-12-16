@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-16
+
 ### Added
 - Fix last (Alt+Shift+F): a small window next to the cursor with what you
   just dictated. Undo removes it, "As heard" puts back the words before
@@ -221,7 +223,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/vocalis-labs/vocalis/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/vocalis-labs/vocalis/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/vocalis-labs/vocalis/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/vocalis-labs/vocalis/compare/v1.5.1...v1.5.2
