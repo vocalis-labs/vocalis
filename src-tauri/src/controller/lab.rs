@@ -2,8 +2,12 @@
 //! again and measure how close each comes to their own corrections.
 //!
 //! The ground truth is what the person fixed in History (their saved
-//! recording and their corrected text). Only numbers come out: nothing here
-//! shows, logs or stores a dictation's words.
+//! recording and their corrected text). A run hands each engine's text back
+//! to the page that asked, so the person can see where it differs from their
+//! correction; nothing here logs or stores a dictation's words.
+//!
+//! History can also run one dictation again with another style or model, to
+//! compare it with the text it has now. That is not saved either.
 
 use super::*;
 
@@ -27,6 +31,8 @@ const PROMPT_TOKENS: f64 = 1200.0;
 const HYBRID_CALLS: f64 = 1.3;
 /// Pause between requests, to stay under rate limits.
 const GAP_MS: u64 = if cfg!(test) { 1 } else { 300 };
+/// The styles a dictation can be run again with, as Settings names them.
+pub const STYLES: [&str; 5] = ["auto", "formal", "casual", "code", "verbatim"];
 
 fn norm(text: &str) -> Vec<String> {
     memory::words(text)
@@ -92,29 +98,76 @@ impl Tally {
     }
 }
 
+/// Requests and tokens, added up to size the warning before a run.
+#[derive(Default)]
+struct Cost {
+    calls: f64,
+    text_in: f64,
+    audio_in: f64,
+    out: f64,
+}
+
+impl Cost {
+    /// One request that listens to the recording.
+    fn listen(&mut self, e: &HistoryEntry) {
+        self.calls += 1.0;
+        self.audio_in += e.duration_ms as f64 / 1000.0 * AUDIO_TOKENS_PER_SEC;
+        self.text_in += PROMPT_TOKENS;
+        self.out += prompts::count_words(&e.text) as f64 * 2.0 + 30.0;
+    }
+
+    /// Tidying up the live words: usually one request, sometimes two.
+    fn tidy(&mut self, e: &HistoryEntry) {
+        let said = prompts::count_words(&e.text) as f64;
+        self.calls += HYBRID_CALLS;
+        self.text_in += HYBRID_CALLS * (PROMPT_TOKENS + prompts::count_words(&e.raw) as f64 * 2.0);
+        self.out += HYBRID_CALLS * (said * 2.0 + 30.0);
+    }
+
+    fn json(&self) -> Value {
+        let usd = self.audio_in / 1e6 * USD_AUDIO_IN
+            + self.text_in / 1e6 * USD_TEXT_IN
+            + self.out / 1e6 * USD_OUT;
+        json!({
+            "calls": self.calls.ceil() as u64,
+            "tokens": (self.audio_in + self.text_in + self.out).round() as u64,
+            // Rounded up to a hundredth of a cent, so a small run can say
+            // "under 1 cent" instead of a whole one.
+            "usd": (usd * 10_000.0).ceil() / 10_000.0,
+        })
+    }
+}
+
 /// A rough size and cost for running the dictations through every engine.
 fn estimate(entries: &[HistoryEntry]) -> Value {
-    let (mut calls, mut text_in, mut audio_in, mut out) = (0.0, 0.0, 0.0, 0.0);
+    let mut c = Cost::default();
     for e in entries {
-        let secs = e.duration_ms as f64 / 1000.0;
-        let said = prompts::count_words(&e.text) as f64;
-        // Audio only: one request that listens.
-        calls += 1.0;
-        audio_in += secs * AUDIO_TOKENS_PER_SEC;
-        text_in += PROMPT_TOKENS;
-        out += said * 2.0 + 30.0;
+        c.listen(e);
         if !e.raw.is_empty() {
-            calls += HYBRID_CALLS;
-            text_in += HYBRID_CALLS * (PROMPT_TOKENS + prompts::count_words(&e.raw) as f64 * 2.0);
-            out += HYBRID_CALLS * (said * 2.0 + 30.0);
+            c.tidy(e);
         }
     }
-    let usd = audio_in / 1e6 * USD_AUDIO_IN + text_in / 1e6 * USD_TEXT_IN + out / 1e6 * USD_OUT;
-    json!({
-        "calls": calls.ceil() as u64,
-        "tokens": (audio_in + text_in + out).round() as u64,
-        "usd": (usd * 100.0).ceil() / 100.0,
-    })
+    c.json()
+}
+
+/// Running one dictation again tidies its live words, or listens to the
+/// recording when there are none.
+fn estimate_one(e: &HistoryEntry) -> Value {
+    let mut c = Cost::default();
+    if e.raw.trim().is_empty() {
+        c.listen(e);
+    } else {
+        c.tidy(e);
+    }
+    c.json()
+}
+
+/// A model name as Gemini spells them: no spaces, not absurdly long.
+fn plausible_model(m: &str) -> bool {
+    !m.is_empty()
+        && m.len() <= 100
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c))
 }
 
 impl Controller {
@@ -177,6 +230,8 @@ impl Controller {
         }
         let base = self.settings();
         let mut tallies: Vec<Tally> = vec![Tally::default(); ENGINES.len()];
+        // Each dictation with what every engine wrote, for the page only.
+        let mut details: Vec<Value> = Vec::new();
         let mut stopped = false;
         let mut failure: Option<String> = None;
         let total = entries.len();
@@ -187,6 +242,7 @@ impl Controller {
             }
             let pcm = self.store.lock().unwrap().load_audio(&entry.id);
             let Some(pcm) = pcm else { continue };
+            let mut outputs: Vec<Value> = Vec::new();
             for (i, engine) in ENGINES.iter().enumerate() {
                 // Without the live words of the day there is nothing for
                 // these two to work from.
@@ -223,13 +279,16 @@ impl Controller {
                 };
                 match r {
                     Ok(o) if o.warning.is_none() => {
-                        if let Some(w) = wer(&entry.text, &o.text) {
+                        let w = wer(&entry.text, &o.text);
+                        if let Some(w) = w {
                             t.wers.push(w);
                             t.ms.push(ms);
                         }
+                        outputs.push(json!({ "engine": engine, "text": o.text, "wer": w }));
                     }
                     Ok(_) => {
                         t.errors += 1;
+                        outputs.push(json!({ "engine": engine, "text": null, "wer": null }));
                         // The engine fell back to the raw words: not a fair
                         // score, and if it was the key or quota, stop here.
                         if fatal(&last) {
@@ -239,6 +298,7 @@ impl Controller {
                     }
                     Err(e) => {
                         t.errors += 1;
+                        outputs.push(json!({ "engine": engine, "text": null, "wer": null }));
                         if fatal(&Some(e.clone())) {
                             failure = Some(e.message);
                             break 'entries;
@@ -248,6 +308,15 @@ impl Controller {
                 if *engine != "live-raw" {
                     sleep(GAP_MS).await;
                 }
+            }
+            if !outputs.is_empty() {
+                details.push(json!({
+                    "id": entry.id,
+                    "ts": entry.ts,
+                    "app": entry.app,
+                    "reference": entry.text,
+                    "outputs": outputs,
+                }));
             }
             progress(done + 1, total);
         }
@@ -262,7 +331,105 @@ impl Controller {
             "stopped": stopped,
             "failure": failure,
             "results": results,
+            "details": details,
         })
+    }
+
+    /// What running one dictation again would cost, to show before asking.
+    pub fn rerun_plan(&self, id: &str) -> Value {
+        let Some(e) = self.store.lock().unwrap().get_history(id).cloned() else {
+            return json!({ "ok": false, "error": "This dictation no longer exists" });
+        };
+        if !e.has_audio {
+            return json!({ "ok": false, "error": "The recording for this dictation was not kept" });
+        }
+        let mut plan = estimate_one(&e);
+        plan["ok"] = json!(true);
+        plan
+    }
+
+    /// Runs one dictation from History again with another style and, with
+    /// Gemini, another model (empty keeps the one in Settings). Nothing is
+    /// typed or saved: the text goes back to the page to compare. `consent`
+    /// must be true, since the recording or its words go to the provider.
+    pub async fn rerun_entry(&self, id: &str, style: &str, model: &str, consent: bool) -> Value {
+        if !consent {
+            return json!({ "ok": false, "error": "Agree to send the recording first" });
+        }
+        if !STYLES.contains(&style) {
+            return json!({ "ok": false, "error": "Unknown style" });
+        }
+        let model = model.trim();
+        if !model.is_empty() && !plausible_model(model) {
+            return json!({ "ok": false, "error": "Unknown model" });
+        }
+        if self.is_recording() || self.busy() {
+            return json!({ "ok": false, "error": "Finish dictating first" });
+        }
+        if self.lab_running.swap(true, Ordering::SeqCst) {
+            return json!({ "ok": false, "error": "Another run is still going" });
+        }
+        let out = self.rerun_once(id, style, model).await;
+        self.lab_running.store(false, Ordering::SeqCst);
+        out
+    }
+
+    async fn rerun_once(&self, id: &str, style: &str, model: &str) -> Value {
+        let (entry, pcm) = {
+            let store = self.store.lock().unwrap();
+            let Some(e) = store.get_history(id).cloned() else {
+                return json!({ "ok": false, "error": "This dictation no longer exists" });
+            };
+            let pcm = if e.has_audio {
+                store.load_audio(id)
+            } else {
+                None
+            };
+            (e, pcm)
+        };
+        let Some(pcm) = pcm else {
+            return json!({ "ok": false, "error": "The recording for this dictation was not kept" });
+        };
+        let live = entry.raw.trim();
+        let mut settings = self.settings();
+        // The chosen style decides, even when clean-up is off in Settings.
+        settings.cleanup = true;
+        settings.engine = if live.is_empty() { "audio" } else { "hybrid" }.into();
+        if !model.is_empty() {
+            settings.text_model = model.to_string();
+        }
+        let sid = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let s = Arc::new(Session::new(sid, "dictate", None, None, None, 1.0));
+        *self.last_ai_error.lock().unwrap() = None;
+        let r = self
+            .run_dictation(
+                &s,
+                &pcm,
+                live,
+                &settings,
+                style,
+                &entry.app,
+                live.is_empty(),
+            )
+            .await;
+        match r {
+            Ok(o) if o.warning.is_none() && !o.text.trim().is_empty() => json!({
+                "ok": true,
+                "text": o.text.trim(),
+                "style": style,
+                "model": if settings.provider == "gemini" { settings.text_model.clone() } else { String::new() },
+                "provider": settings.provider,
+            }),
+            Ok(o) if o.warning.is_none() => {
+                json!({ "ok": false, "error": "No speech detected in the recording" })
+            }
+            // It fell back to the live words: say why instead.
+            Ok(_) => {
+                let why = self.last_ai_error.lock().unwrap().clone();
+                json!({ "ok": false, "error": why.map_or_else(|| "Something went wrong".to_string(), |e| e.message) })
+            }
+            Err(e) => json!({ "ok": false, "error": e.message }),
+        }
     }
 }
 
@@ -293,6 +460,32 @@ mod tests {
         let said = "আমি আজ ঢাকায় যাচ্ছি";
         assert_eq!(wer(said, said), Some(0.0));
         assert_eq!(wer(said, "আমি আজ ঢাকা যাচ্ছি"), Some(0.25));
+    }
+
+    #[test]
+    fn one_run_again_tidies_the_live_words_or_listens() {
+        let mut e = HistoryEntry {
+            has_audio: true,
+            text: "one two three".into(),
+            duration_ms: 10_000,
+            ..Default::default()
+        };
+        assert_eq!(estimate_one(&e)["calls"], 1);
+        e.raw = "one two three".into();
+        assert_eq!(estimate_one(&e)["calls"], 2);
+        // Running every engine costs more than running one.
+        assert!(estimate(&[e.clone()])["usd"].as_f64() >= estimate_one(&e)["usd"].as_f64());
+        // One short dictation costs well under a cent.
+        assert!(estimate_one(&e)["usd"].as_f64().unwrap() < 0.01);
+    }
+
+    #[test]
+    fn only_plausible_model_names_are_sent() {
+        assert!(plausible_model("gemini-2.5-flash-lite"));
+        assert!(plausible_model("models/gemini-flash-latest"));
+        assert!(!plausible_model(""));
+        assert!(!plausible_model("gemini flash"));
+        assert!(!plausible_model(&"a".repeat(101)));
     }
 
     #[test]

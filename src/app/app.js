@@ -145,7 +145,7 @@ function renderChrome() {
     ...VIEWS.map(([id, label, iconName]) =>
       h(
         'button',
-        { class: 'nav-item', type: 'button', 'aria-current': id === current ? 'page' : null, onclick: () => go(id) },
+        { class: 'nav-item', type: 'button', 'aria-current': id === current || (id === 'settings' && current === 'lab') ? 'page' : null, onclick: () => go(id) },
         ic(iconName, 16),
         h('span', { text: t(label) }),
         id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: t('Failed dictations') }) : null,
@@ -177,7 +177,7 @@ function go(id) {
 /** Draws the current page. `quiet` keeps the scroll position and skips the
  *  entrance animation: for updates of the page already on screen. */
 function render(quiet = false) {
-  const fn = { home, history, dictionary, memory, snippets, styles, settings, about }[current];
+  const fn = { home, history, dictionary, memory, snippets, styles, settings, about, lab }[current];
   const scroller = document.getElementById('scroll');
   const top = scroller.scrollTop;
   // replaceChildren turns null into the text "null": leave empty parts out.
@@ -515,6 +515,18 @@ function entryRow(e) {
         onclick: () => startFix(e, textEl),
       })
     );
+  const mid = h('div', {}, textEl, meta, err);
+  if (!failed && e.text && e.hasAudio && S.hasKey)
+    actions.append(
+      h('button', {
+        class: 'ghost icon-btn',
+        type: 'button',
+        title: t('Run again with another style or model'),
+        'aria-label': t('Run again with another style or model'),
+        html: window.icon('git-compare', 16),
+        onclick: () => startRerun(e, mid),
+      })
+    );
   if (!failed && e.text) actions.append(h('button', { class: 'ghost icon-btn', type: 'button', title: t('Copy'), 'aria-label': t('Copy'), html: window.icon('copy', 16), onclick: () => api.copy(e.text).then(() => note(t('Copied'))) }));
   actions.append(
     h('button', {
@@ -552,7 +564,7 @@ function entryRow(e) {
     })
   );
 
-  const row = h('div', { class: 'entry', 'data-id': e.id, 'data-status': e.status || 'ok' }, h('span', { class: 'time', text: fmtClock(e.ts) }), h('div', {}, textEl, meta, err), actions);
+  const row = h('div', { class: 'entry', 'data-id': e.id, 'data-status': e.status || 'ok' }, h('span', { class: 'time', text: fmtClock(e.ts) }), mid, actions);
   return row;
 }
 
@@ -1996,8 +2008,137 @@ const DIAG_ROWS = [
 ];
 const DIAG_STATE = { ok: tl('Working'), bad: tl('Problem'), unknown: tl('Not tested') };
 
+// ---------- word differences ----------
+/** Where `got` differs from `ref`, word by word, case and punctuation aside:
+ *  [{ w, op }] with op 'same', 'add' (a word `got` added or changed) or 'del'
+ *  (a word of `ref` that `got` left out). */
+function wordDiff(ref, got) {
+  const split = (x) => (x || '').split(/\s+/).filter(Boolean);
+  const a = split(ref);
+  const b = split(got);
+  const key = (w) => w.toLowerCase().replace(/[\p{P}\p{S}]/gu, '');
+  const ka = a.map(key);
+  const kb = b.map(key);
+  const n = a.length;
+  const m = b.length;
+  // Too long to compare word by word: show the text unmarked.
+  if (n * m > 1000000) return b.map((w) => ({ w, op: 'same' }));
+  const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = ka[i] === kb[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (ka[i] === kb[j]) {
+      ops.push({ w: b[j], op: 'same' });
+      i++;
+      j++;
+    }
+    else if (L[i + 1][j] >= L[i][j + 1]) ops.push({ w: a[i++], op: 'del' });
+    else ops.push({ w: b[j++], op: 'add' });
+  }
+  while (i < n) ops.push({ w: a[i++], op: 'del' });
+  while (j < m) ops.push({ w: b[j++], op: 'add' });
+  return ops;
+}
+
+/** `got`, with what differs from `ref` marked. */
+function diffView(ref, got) {
+  const el = h('div', { class: 'diff' });
+  wordDiff(ref, got).forEach((o, k) => {
+    if (k) el.append(' ');
+    el.append(o.op === 'same' ? o.w : h(o.op === 'add' ? 'ins' : 'del', { text: o.w }));
+  });
+  return el;
+}
+
+const DIFF_KEY = tl('Marked words differ from your text; struck-out words are missing.');
+
+// ---------- run a dictation again ----------
+/** History: runs one dictation again with another style or model and shows
+ *  the result beside the text it has now. Nothing is typed or saved. */
+function startRerun(e, mount) {
+  if (mount.querySelector('.rerun')) return;
+  const gemini = S.settings.provider === 'gemini';
+  let style = STYLE_NAMES[e.style] ? e.style : STYLE_NAMES[S.settings.defaultStyle] ? S.settings.defaultStyle : 'auto';
+  let model = '';
+  const styleSel = h('select', { class: 'select', 'aria-label': t('Writing style') }, Object.entries(STYLE_NAMES).map(([v, l]) => h('option', { value: v, text: t(l) })));
+  styleSel.value = style;
+  styleSel.onchange = () => (style = styleSel.value);
+  const agree = h('input', { type: 'checkbox' });
+  const consent = h('span', { text: t('Checking the cost…') });
+  const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, ic('git-compare', 14), h('span', { text: t('Run again') }));
+  const closeBtn = h('button', { class: 'btn', type: 'button', text: t('Close') });
+  const msg = h('p', { class: 'hint', role: 'status' });
+  const result = h('div', { class: 'compare-out' });
+  const box = h(
+    'div',
+    { class: 'fix rerun' },
+    h(
+      'div',
+      { class: 'rerun-pick' },
+      h('label', {}, h('span', { class: 'hint', text: t('Writing style') }), styleSel),
+      gemini ? h('label', {}, h('span', { class: 'hint', text: t('Writing model') }), modeModelSelect('', (v) => (model = v))) : null
+    ),
+    h('label', { class: 'check' }, agree, consent),
+    h('div', { class: 'btn-line' }, go, closeBtn),
+    msg,
+    result
+  );
+  mount.append(box);
+  agree.onchange = () => (go.disabled = !agree.checked);
+  api.rerunPlan(e.id).then((p) => {
+    if (!p.ok) {
+      consent.textContent = tm(p.error);
+      agree.disabled = true;
+      return;
+    }
+    const usd = p.usd < 0.01 ? t('under 1 cent') : t('about ${usd}', { usd: p.usd.toFixed(2) });
+    const who = gemini ? 'Gemini' : t('your AI provider');
+    consent.textContent =
+      p.calls > 1
+        ? t('Send this dictation to {who} again: about {calls} requests, {usd} on a paid plan (nothing on a free key).', { who, calls: p.calls, usd })
+        : t('Send this dictation to {who} again: one request, {usd} on a paid plan (nothing on a free key).', { who, usd });
+  });
+  closeBtn.onclick = () => {
+    box.remove();
+    if (listStale) refreshList();
+  };
+  go.onclick = async () => {
+    go.disabled = true;
+    msg.textContent = t('Writing…');
+    let r;
+    try {
+      r = await api.rerun(e.id, style, model, agree.checked);
+    } catch {
+      r = { ok: false, error: t('Something went wrong') };
+    }
+    go.disabled = !agree.checked;
+    if (!r.ok) return void (msg.textContent = tm(r.error));
+    msg.textContent = '';
+    const label = [t(STYLE_NAMES[r.style] || r.style), r.model || null].filter(Boolean).join(' · ');
+    result.replaceChildren(
+      h(
+        'div',
+        { class: 'compare' },
+        h('div', {}, h('h3', { text: t('Now') }), h('div', { class: 'diff', text: e.text })),
+        h(
+          'div',
+          {},
+          h('h3', {}, label, ' ', h('button', { class: 'ghost icon-btn', type: 'button', title: t('Copy'), 'aria-label': t('Copy'), html: window.icon('copy', 14), onclick: () => api.copy(r.text).then(() => note(t('Copied'))) })),
+          diffView(e.text, r.text)
+        )
+      ),
+      h('p', { class: 'hint', text: t(DIFF_KEY) + ' ' + t('Nothing was typed or saved.') })
+    );
+  };
+}
+
 // ---------- quality lab ----------
 let labProgressSink = null;
+/** The lab's last run, kept while Vocalis is open so the page can be left
+ *  and opened again. Never saved. */
+const labRun = { running: false, progress: '', result: null };
 
 const LAB_ENGINES = {
   hybrid: [tl('Live words, tidied up'), tl('The default.')],
@@ -2005,23 +2146,54 @@ const LAB_ENGINES = {
   'live-raw': [tl('Live words only'), tl('No tidy-up at all.')],
 };
 
+/** Settings: what the lab is, and the way into it. */
 function labSection() {
+  return h(
+    'section',
+    { class: 'section' },
+    h('div', { class: 'section-head' }, h('h2', { text: t('Quality Lab') })),
+    h(
+      'div',
+      { class: 'lab' },
+      h('p', { class: 'hint', text: t('Compares the ways Vocalis can write your words, using dictations you corrected in History, and shows each dictation with the differences marked.') }),
+      h('div', { class: 'btn-line' }, h('button', { class: 'btn', type: 'button', onclick: () => go('lab') }, ic('maximize-2', 14), h('span', { text: t('Open Quality Lab') })))
+    )
+  );
+}
+
+/** The Quality Lab page. */
+function lab() {
   const body = h('div', { class: 'lab' });
   const out = h('div', { class: 'lab-out', role: 'status' });
-  const head = h('div', { class: 'section-head' }, h('h2', { text: t('Quality Lab') }));
   let plan = null;
-  let running = false;
+  const pct = (v) => `${(v * 100).toFixed(1)}%`;
 
   const paintResults = (r) => {
+    if (!r) return out.replaceChildren();
     if (!r.ok) return out.replaceChildren(h('p', { class: 'hint', text: tm(r.error) }));
     const rows = r.results.filter((x) => x.n > 0);
     const best = rows.reduce((m, x) => (m === null || x.wer < m ? x.wer : m), null);
-    const pct = (v) => `${(v * 100).toFixed(1)}%`;
     const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
     const notes = [];
     if (r.failure) notes.push(t('Stopped early: {why}', { why: tm(r.failure) }));
     else if (r.stopped) notes.push(t('Stopped before the end, so these numbers use fewer dictations.'));
     if (!rows.length) notes.push(t('Nothing could be measured.'));
+    const details = (r.details || []).map((d) =>
+      h(
+        'div',
+        { class: 'card lab-entry' },
+        h('div', { class: 'meta' }, h('span', { class: 'mono', text: `${fmtDay(d.ts)} ${fmtClock(d.ts)}` }), d.app ? h('span', { text: d.app }) : null),
+        h('div', { class: 'lab-line' }, h('h3', { text: t('Your correction') }), h('div', { class: 'diff', text: d.reference })),
+        ...d.outputs.map((o) =>
+          h(
+            'div',
+            { class: 'lab-line' },
+            h('h3', {}, t(LAB_ENGINES[o.engine][0]), o.wer != null ? h('span', { class: 'mono', text: ` ${pct(o.wer)}` }) : null),
+            o.text == null ? h('p', { class: 'hint', text: t('No result for this one.') }) : diffView(d.reference, o.text)
+          )
+        )
+      )
+    );
     out.replaceChildren(
       ...(rows.length
         ? [
@@ -2048,69 +2220,82 @@ function labSection() {
             h('p', { class: 'hint', text: t('"Words wrong" is how far each engine is from the text you corrected yourself, so lower is better. Case and punctuation are not counted. Switch engine in Settings > Dictation if another one suits your voice better.') }),
           ]
         : []),
-      ...notes.map((x) => h('p', { class: 'hint', text: x }))
+      ...notes.map((x) => h('p', { class: 'hint', text: x })),
+      ...(details.length ? [h('h2', { class: 'gap-top', text: t('Each dictation') }), h('p', { class: 'hint', text: t(DIFF_KEY) }), ...details] : [])
     );
   };
 
   const paint = () => {
-    if (!plan || !plan.ok) return body.replaceChildren(h('p', { class: 'hint', text: t('Not available right now.') }));
+    if (!plan || !plan.ok) return body.replaceChildren(h('p', { class: 'hint', text: plan ? t('Not available right now.') : t('Checking…') }));
     if (!plan.enough) {
       const why = plan.keepAudio !== 'all' ? ' ' + t('Recordings are only kept for corrected dictations when “Keep recordings” is set to All.') : '';
       return body.replaceChildren(
-        h('p', { class: 'hint', text: t('Compares the ways Vocalis can write your words, using dictations you corrected in History. You have {n} with a recording; the test needs {min}.', { n: plan.entries, min: plan.min }) + why })
+        h('p', { class: 'hint', text: t('Compares the ways Vocalis can write your words, using dictations you corrected in History. You have {n} with a recording; the test needs {min}.', { n: plan.entries, min: plan.min }) + why }),
+        out
       );
     }
-    const agree = h('input', { type: 'checkbox' });
-    const go = h('button', { class: 'btn primary', type: 'button', text: t('Test on my history'), disabled: true });
-    const stop = h('button', { class: 'btn', type: 'button', text: t('Stop'), hidden: true });
-    const prog = h('span', { class: 'hint' });
-    agree.onchange = () => (go.disabled = !agree.checked || running);
+    const agree = h('input', { type: 'checkbox', disabled: labRun.running });
+    const goBtn = h('button', { class: 'btn primary', type: 'button', text: t('Test on my history'), disabled: true });
+    const stop = h('button', { class: 'btn', type: 'button', text: t('Stop'), hidden: !labRun.running });
+    const prog = h('span', { class: 'hint', text: labRun.progress });
+    labProgressSink = (p) => {
+      labRun.progress = t('{done} of {total} dictations done', { done: p.done, total: p.total });
+      prog.textContent = labRun.progress;
+    };
+    agree.onchange = () => (goBtn.disabled = !agree.checked || labRun.running);
     const usd = plan.usd < 0.01 ? t('under 1 cent') : t('about ${usd}', { usd: plan.usd.toFixed(2) });
-    go.onclick = async () => {
-      running = true;
-      go.disabled = true;
+    goBtn.onclick = async () => {
+      labRun.running = true;
+      labRun.result = null;
+      goBtn.disabled = true;
       agree.disabled = true;
       stop.hidden = false;
       out.replaceChildren();
-      prog.textContent = t('Starting...');
-      labProgressSink = (p) => (prog.textContent = t('{done} of {total} dictations done', { done: p.done, total: p.total }));
+      labRun.progress = t('Starting...');
+      prog.textContent = labRun.progress;
       let r;
       try {
         r = await api.labRun(agree.checked);
       } catch {
         r = { ok: false, error: t('The test could not run.') };
       }
-      labProgressSink = null;
-      running = false;
-      stop.hidden = true;
-      stop.disabled = false;
-      agree.disabled = false;
-      go.disabled = !agree.checked;
-      prog.textContent = '';
-      paintResults(r);
+      labRun.running = false;
+      labRun.progress = '';
+      labRun.result = r;
+      // The page may have been left and drawn again meanwhile.
+      if (current === 'lab') render(true);
     };
     stop.onclick = () => {
       stop.disabled = true;
-      prog.textContent = t('Stopping after the current request...');
+      labRun.progress = t('Stopping after the current request...');
+      prog.textContent = labRun.progress;
       api.labStop();
     };
     body.replaceChildren(
       h('p', { class: 'hint', text: t('Runs {n} corrected dictations from History (up to 20, newest first) through each way of writing your words, and shows which one gets closest to your corrections.', { n: plan.entries }) }),
       h('label', { class: 'check' }, agree, t('Send {n} recordings to Gemini again: about {calls} requests, {usd} on a paid plan (nothing on a free key).', { n: plan.entries, calls: plan.calls, usd })),
-      h('div', { class: 'btn-line' }, go, stop, prog),
+      h('div', { class: 'btn-line' }, goBtn, stop, prog),
       out,
-      h('p', { class: 'hint gap-top', text: t('The recordings go to your AI provider for this test, like when you dictate. The results stay on this screen: your words are not shown, logged or saved.') })
+      h('p', { class: 'hint gap-top', text: t('The recordings go to your AI provider for this test, like when you dictate. The results, with your words, show only on this page while Vocalis is open: nothing is logged or saved.') })
     );
+    paintResults(labRun.result);
   };
   paint();
   api.labPlan().then(
     (p) => {
       plan = p;
-      paint();
+      if (current === 'lab') paint();
     },
-    () => paint()
+    () => {
+      plan = { ok: false };
+      paint();
+    }
   );
-  return h('section', { class: 'section' }, head, body);
+  return [
+    h('button', { class: 'link back', type: 'button', onclick: () => go('settings') }, ic('arrow-left', 14), h('span', { text: t('Settings') })),
+    pageHead(t('Quality Lab'), t('How close each way of writing comes to the corrections you made in History.')),
+    body,
+  ];
 }
 
 function diagnosticsSection() {

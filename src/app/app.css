@@ -736,6 +736,22 @@ p {
 /* .btn sets display, which would beat the browser's hidden rule. */
 .btn[hidden] { display: none; }
 .btn-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.lab-entry { display: grid; gap: 12px; padding: 16px 18px; }
+.lab-entry .meta { display: flex; flex-wrap: wrap; gap: 6px 10px; color: var(--text-3); font-size: 12px; }
+.lab-line h3, .compare h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+
+/* ---------- differences from a text ---------- */
+.diff { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.diff ins { text-decoration: none; color: var(--tally); background: var(--tally-soft); border-radius: 3px; padding: 0 2px; }
+.diff del { color: var(--text-3); text-decoration: line-through; }
+
+/* ---------- run a dictation again ---------- */
+.rerun { gap: 10px; margin-top: 10px; padding: 12px; border-radius: var(--r-control); background: var(--sunken); }
+.rerun-pick { display: flex; flex-wrap: wrap; gap: 10px; }
+.rerun-pick label { display: grid; gap: 4px; flex: 1 1 180px; min-width: 0; }
+.compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.compare h3 .icon-btn { width: 24px; height: 24px; }
 .mic-box { display: grid; gap: 8px; min-width: 0; }
 .mic-order { display: grid; gap: 6px; }
 .mic-item { display: flex; align-items: center; gap: 6px; }

@@ -93,7 +93,7 @@ src-tauri/            the app itself (Rust, Tauri 2)
   src/main.rs         windows, tray and the commands the screens can call
   src/win.rs          Win32 helpers (window regions, clipboard, dialogs)
   src/controller.rs   one dictation from key press to typed text
-  src/controller/lab.rs  Quality Lab: engines re-run on corrected history
+  src/controller/lab.rs  Quality Lab and Run again: re-runs of saved dictations
   src/live.rs         Gemini Live (real-time transcript)
   src/gemini.rs       Gemini REST calls (cleanup, audio fallback, commands)
   src/providers.rs    other writing providers (OpenAI-compatible, Anthropic)

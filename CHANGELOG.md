@@ -9,6 +9,13 @@ release.
 ## [Unreleased]
 
 ### Added
+- Quality Lab has its own page. After a test it shows each dictation: your
+  correction beside what every engine wrote, with the differences marked.
+  The words show only on that page while Vocalis is open; nothing is saved.
+- In History, **Run again** writes a dictation again with another style or,
+  with Gemini, another model, and shows it beside the text it has now, with
+  the differences marked. It shows the rough cost and asks first. Nothing is
+  typed or saved.
 - Vocalis speaks Bangla. Choose **App language** in Settings > Language.
   Everything is translated: the main window, first-run setup, the tray menu,
   Fix last, the window of a Mode that asks first, the recording pill, and
