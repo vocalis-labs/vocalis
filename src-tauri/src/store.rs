@@ -2882,7 +2882,15 @@ mod tests {
             !dir.join(OLD_MIGRATED_MARKER).exists(),
             "old marker removed"
         );
-        assert!(!dir.join("secrets.bin").exists());
+        // Opening saves a new recordings key in the background, so a
+        // secrets.bin of its own appears: wait for it, then make sure it is
+        // not the old app's file and holds no key.
+        st.flush();
+        drop(st);
+        let own = fs::read(dir.join("secrets.bin")).unwrap_or_default();
+        assert_ne!(own, b"v10 not for us");
+        let st = Store::open(dir);
+        assert_eq!(st.key_count(), 0);
     }
 }
 
