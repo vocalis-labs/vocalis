@@ -293,6 +293,11 @@ fn needs_space(before: &str, text: &str) -> bool {
         && (t.is_alphanumeric() || "([{\"'“‘«".contains(t))
 }
 
+/// The Mode with this id, if it is on.
+fn find_mode(settings: &Settings, id: &str) -> Option<AppMode> {
+    settings.modes.iter().find(|m| m.id == id && m.on).cloned()
+}
+
 /// A Mode's choices over the main settings; an empty value keeps the main one.
 fn apply_mode(st: &mut Settings, m: &AppMode) {
     if !m.style.is_empty() {
@@ -316,6 +321,8 @@ fn apply_mode(st: &mut Settings, m: &AppMode) {
 /// A Mode's own instructions to the writing model, if any.
 fn mode_instructions(s: &Session) -> String {
     s.app_mode
+        .lock()
+        .unwrap()
         .as_ref()
         .map(|m| m.instructions.clone())
         .unwrap_or_default()
@@ -581,7 +588,8 @@ struct Session {
     /// The space in front of the first text typed was given out.
     lead_taken: AtomicBool,
     /// The Mode for the window the dictation started in.
-    app_mode: Option<AppMode>,
+    /// Chosen by the window it started in or by the Mode's own shortcut.
+    app_mode: Mutex<Option<AppMode>>,
 }
 
 #[derive(Default)]
@@ -655,7 +663,7 @@ impl Session {
             near_read: Mutex::new(None),
             near: Mutex::new(None),
             lead_taken: AtomicBool::new(false),
-            app_mode: None,
+            app_mode: Mutex::new(None),
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
@@ -854,7 +862,7 @@ impl Controller {
     /// The settings for a dictation: the main ones with its Mode applied.
     fn settings_in(&self, s: &Session) -> Settings {
         let mut st = self.settings();
-        if let Some(m) = &s.app_mode {
+        if let Some(m) = s.app_mode.lock().unwrap().as_ref() {
             apply_mode(&mut st, m);
         }
         st
@@ -865,7 +873,11 @@ impl Controller {
     /// which goes first so the message is not sent with it.
     async fn press_enter_after(&self, s: &Session, how: Option<&str>, space_typed: bool) -> bool {
         let wanted = s.mode() == "dictate"
-            && s.app_mode.as_ref().is_some_and(|m| m.press_enter)
+            && s.app_mode
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|m| m.press_enter)
             && matches!(how, Some("typed" | "pasted"))
             && !s.cancelled();
         if !wanted {
@@ -1045,6 +1057,25 @@ impl Controller {
     // ---------- recording ----------
 
     pub fn start(&self, mode: &str, hands_free: bool) {
+        self.start_in(mode, hands_free, None);
+    }
+
+    /// A Mode's own shortcut: dictate in that Mode, whatever window is in
+    /// front. A Mode that is off or gone is not used.
+    pub fn start_mode(&self, id: &str, hands_free: bool) {
+        self.start_in("dictate", hands_free, Some(id));
+    }
+
+    /// The dictation that just started goes on in this Mode.
+    pub fn use_mode(&self, id: &str) {
+        let found = find_mode(&self.settings(), id);
+        let st = self.state.lock().unwrap();
+        if let (Some(s), Some(m)) = (st.current.as_ref(), found) {
+            *s.app_mode.lock().unwrap() = Some(m);
+        }
+    }
+
+    fn start_in(&self, mode: &str, hands_free: bool, forced: Option<&str>) {
         let settings = self.settings();
         if self.is_recording() || settings.paused {
             if !self.is_recording() {
@@ -1085,8 +1116,11 @@ impl Controller {
                 }),
             )
         });
-        let mut session = Session::new(id, mode, self.native.active_app(), None, live, 0.0);
-        session.app_mode = prompts::mode_for(session.app.as_ref(), &settings.modes).cloned();
+        let session = Session::new(id, mode, self.native.active_app(), None, live, 0.0);
+        *session.app_mode.lock().unwrap() = match forced {
+            Some(id) => find_mode(&settings, id),
+            None => prompts::mode_for(session.app.as_ref(), &settings.modes).cloned(),
+        };
         let s = Arc::new(session);
         s.hands_free.store(hands_free, Ordering::SeqCst);
         if mode == "dictate" && settings.field_context && near_cursor_allowed(s.app.as_ref()) {

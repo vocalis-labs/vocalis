@@ -966,8 +966,54 @@ function modeModelSelect(value, onchange) {
   return sel;
 }
 
+// A Mode's own shortcut: hold it to dictate in that Mode, in any app.
+function modeShortcut(m, modes, saveNow) {
+  const box = h('div', { class: 'btn-line' });
+  const same = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
+  const show = () => {
+    const set = h('button', { class: 'hk-btn', type: 'button', title: 'Click, then press the new keys' }, m.shortcut.length ? keycaps(m.shortcut) : h('span', { text: 'Set a shortcut' }));
+    set.onclick = async () => {
+      set.dataset.rec = 'true';
+      set.replaceChildren(h('span', { text: 'Press the keys, then release' }));
+      const combo = await api.recordHotkey();
+      set.dataset.rec = 'false';
+      if (combo && combo.length) {
+        const hasMod = combo.some((k) => ['Ctrl', 'Alt', 'Meta'].includes(k)) || combo.some((k) => /^F\d+$/.test(k));
+        const hk = S.settings.hotkeys;
+        const main = [hk.dictate, hk.handsFree, hk.command].some((c) => same(c, combo));
+        const other = modes.find((o) => o !== m && same(o.shortcut || [], combo));
+        if (!hasMod) note('Use Ctrl, Alt or Win in a shortcut so it does not block typing');
+        else if (main) note('That shortcut is already used for dictating');
+        else if (other) note(`That shortcut is already used by ${other.name}`);
+        else {
+          m.shortcut = combo;
+          await saveNow();
+          note('Shortcut saved');
+          return;
+        }
+      }
+      show();
+    };
+    const clear = m.shortcut.length
+      ? h('button', {
+          class: 'ghost icon-btn',
+          type: 'button',
+          'aria-label': 'Remove shortcut',
+          html: window.icon('x', 16),
+          onclick: () => {
+            m.shortcut = [];
+            saveNow();
+          },
+        })
+      : null;
+    box.replaceChildren(set, ...(clear ? [clear] : []));
+  };
+  show();
+  return box;
+}
+
 function styles() {
-  const modes = S.settings.modes.map((m) => ({ ...m, apps: m.apps.map((a) => ({ ...a })) }));
+  const modes = S.settings.modes.map((m) => ({ ...m, apps: m.apps.map((a) => ({ ...a })), shortcut: [...(m.shortcut || [])] }));
   const clean = () => modes.map((m) => ({ ...m, apps: m.apps.filter((a) => a.match.trim()) }));
   const persist = debounce(() => save({ modes: clean() }), 400);
   const saveNow = async () => {
@@ -1078,6 +1124,7 @@ function styles() {
           )
         )
       ),
+      setRow('Shortcut', 'Hold it to dictate in this Mode, in any app. A shortcut that starts with your Dictate keys works too: press its last key right after them.', modeShortcut(m, modes, saveNow)),
       setRow('Writing style', null, modeSelect(Object.entries(STYLE_NAMES), m.style, (v) => {
         m.style = v;
         persist();
@@ -1102,7 +1149,7 @@ function styles() {
     );
   });
   return [
-    pageHead('Modes', 'A Mode is how Vocalis writes in certain apps and websites. The first Mode that is on and matches the window in front is used. Anything a Mode leaves on "' + SAME + '" follows your settings.'),
+    pageHead('Modes', 'A Mode is how Vocalis writes in certain apps and websites, or anywhere with its own shortcut. The first Mode that is on and matches the window in front is used. Anything a Mode leaves on "' + SAME + '" follows your settings.'),
     h(
       'div',
       { class: 'card rows' },
@@ -1131,7 +1178,7 @@ function styles() {
             type: 'button',
             disabled: modes.length >= 30,
             onclick: async () => {
-              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false });
+              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false, shortcut: [] });
               await save({ modes: clean() });
               render(true);
               const first = document.querySelector('#view .mode-name');

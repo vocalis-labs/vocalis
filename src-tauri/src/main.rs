@@ -609,6 +609,15 @@ async fn app_state(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
     Ok(app_state_json(&app))
 }
 
+/// The shortcuts of the Modes that are on, for the keyboard hook.
+fn mode_shortcuts(s: &Settings) -> Vec<(String, Vec<String>)> {
+    s.modes
+        .iter()
+        .filter(|m| m.on && !m.shortcut.is_empty())
+        .map(|m| (m.id.clone(), m.shortcut.clone()))
+        .collect()
+}
+
 #[tauri::command]
 async fn save_settings(
     app: AppHandle,
@@ -622,6 +631,7 @@ async fn save_settings(
         h.set_enabled(!s.paused);
         h.set_toggle(s.toggle_mode);
         h.set_combos(s.hotkeys.clone());
+        h.set_mode_combos(&mode_shortcuts(&s));
     }
     if partial.get("launchAtLogin").is_some() {
         let (a, on) = (app.clone(), s.launch_at_login);
@@ -1809,6 +1819,7 @@ fn main() {
                 Ok(h) => {
                     h.set_enabled(!settings.paused);
                     h.set_toggle(settings.toggle_mode);
+                    h.set_mode_combos(&mode_shortcuts(&settings));
                     Some(h)
                 }
                 Err(e) => {
@@ -1833,6 +1844,8 @@ fn main() {
                         HotkeyEvent::Escape => c.on_escape(),
                         HotkeyEvent::PasteLast => c.spawn(|c| async move { c.paste_last_here().await }),
                         HotkeyEvent::FixLast => open_fixlast(&handle_for_fix, &c),
+                        HotkeyEvent::StartMode { id, hands_free } => c.start_mode(&id, hands_free),
+                        HotkeyEvent::SwitchMode(id) => c.use_mode(&id),
                     }
                 }
             });
