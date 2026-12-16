@@ -31,6 +31,9 @@ function h(tag, props, ...kids) {
 }
 const ic = (name, size) => h('span', { class: 'ic', html: window.icon(name, size) });
 
+/** Dates in the app language. */
+const dateLocale = () => (I18N.lang === 'bn' ? 'bn-BD' : 'en-GB');
+
 const KEY_LABEL = { Meta: 'Win', Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Space: 'Space', Escape: 'Esc' };
 const keycaps = (combo) => h('span', { class: 'keys' }, (combo || []).map((k) => h('kbd', { class: 'key', text: KEY_LABEL[k] || k })));
 const comboText = (combo) => (combo || []).map((k) => KEY_LABEL[k] || k).join(' + ');
@@ -47,7 +50,7 @@ function note(text) {
 // In-app question, centred over the window with the page dimmed behind it.
 // Resolves true for the main button; false for Cancel, Esc or a click
 // outside. With cancel: null it only informs.
-function ask({ title, text, ok = 'OK', cancel = 'Cancel', danger = false }) {
+function ask({ title, text, ok = t('OK'), cancel = t('Cancel'), danger = false }) {
   return new Promise((resolve) => {
     const okBtn = h('button', { class: `btn ${danger ? 'danger-solid' : 'primary'}`, type: 'button', text: ok });
     const cancelBtn = cancel ? h('button', { class: 'btn', type: 'button', text: cancel }) : null;
@@ -98,9 +101,9 @@ function debounce(fn, ms) {
 const nf = new Intl.NumberFormat('en-US');
 function fmtDuration(ms) {
   const min = Math.round(ms / 60000);
-  if (min < 60) return { v: String(min), u: 'min' };
+  if (min < 60) return { v: String(min), u: t('min') };
   const hh = Math.floor(min / 60);
-  return { v: `${hh}:${String(min % 60).padStart(2, '0')}`, u: 'h' };
+  return { v: `${hh}:${String(min % 60).padStart(2, '0')}`, u: t('h') };
 }
 function fmtClock(ts) {
   const d = new Date(ts);
@@ -111,9 +114,9 @@ function fmtDay(ts) {
   const today = new Date();
   const y = new Date();
   y.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return 'Today';
-  if (d.toDateString() === y.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  if (d.toDateString() === today.toDateString()) return t('Today');
+  if (d.toDateString() === y.toDateString()) return t('Yesterday');
+  return d.toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 function fmtSecs(ms) {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -122,14 +125,14 @@ function fmtSecs(ms) {
 
 // ---------- chrome ----------
 const VIEWS = [
-  ['home', 'Overview', 'house'],
-  ['history', 'History', 'history'],
-  ['dictionary', 'Dictionary', 'book-open'],
-  ['memory', 'Memory', 'notebook-pen'],
-  ['snippets', 'Snippets', 'quote'],
-  ['styles', 'Modes', 'app-window'],
-  ['settings', 'Settings', 'sliders-horizontal'],
-  ['about', 'About', 'info'],
+  ['home', tl('Overview'), 'house'],
+  ['history', tl('History'), 'history'],
+  ['dictionary', tl('Dictionary'), 'book-open'],
+  ['memory', tl('Memory'), 'notebook-pen'],
+  ['snippets', tl('Snippets'), 'quote'],
+  ['styles', tl('Modes'), 'app-window'],
+  ['settings', tl('Settings'), 'sliders-horizontal'],
+  ['about', tl('About'), 'info'],
 ];
 
 /** How many words are suggested for the dictionary (see dictionary()). */
@@ -144,23 +147,23 @@ function renderChrome() {
         'button',
         { class: 'nav-item', type: 'button', 'aria-current': id === current ? 'page' : null, onclick: () => go(id) },
         ic(iconName, 16),
-        h('span', { text: label }),
-        id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: 'Failed dictations' }) : null,
-        id === 'dictionary' && suggestedWords() ? h('span', { class: 'count', text: String(suggestedWords()), title: 'Suggested words' }) : null
+        h('span', { text: t(label) }),
+        id === 'history' && S.failedCount ? h('span', { class: 'count', text: String(S.failedCount), title: t('Failed dictations') }) : null,
+        id === 'dictionary' && suggestedWords() ? h('span', { class: 'count', text: String(suggestedWords()), title: t('Suggested words') }) : null
       )
     )
   );
   const st = document.getElementById('status');
   let s = S.status;
-  let text = `Hold ${comboText(S.settings.hotkeys.dictate)} to dictate`;
-  if (!S.hasKey) [s, text] = ['nokey', 'Add an API key to start'];
-  else if (S.settings.paused) [s, text] = ['paused', 'Paused'];
-  else if (S.status === 'recording') text = 'Listening';
-  else if (S.status === 'processing') text = 'Writing';
+  let text = t('Hold {keys} to dictate', { keys: comboText(S.settings.hotkeys.dictate) });
+  if (!S.hasKey) [s, text] = ['nokey', t('Add an API key to start')];
+  else if (S.settings.paused) [s, text] = ['paused', t('Paused')];
+  else if (S.status === 'recording') text = t('Listening');
+  else if (S.status === 'processing') text = t('Writing');
   st.dataset.s = s;
   st.querySelector('.status-text').textContent = text;
   const pause = document.getElementById('pause');
-  pause.replaceChildren(ic(S.settings.paused ? 'play' : 'pause', 14), h('span', { text: S.settings.paused ? 'Resume' : 'Pause' }));
+  pause.replaceChildren(ic(S.settings.paused ? 'play' : 'pause', 14), h('span', { text: S.settings.paused ? t('Resume') : t('Pause') }));
   pause.onclick = () => save({ paused: !S.settings.paused });
 }
 
@@ -237,11 +240,11 @@ function pageHead(title, lede, right) {
 
 // ---------- shared: API key form ----------
 function keyForm(onDone, extra = false) {
-  const input = h('input', { class: 'input', type: 'password', placeholder: 'Paste your API key', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false' });
   const err = h('p', { class: 'error-text' });
-  const label = extra ? 'Add key' : 'Save key';
+  const label = extra ? t('Add key') : t('Save key');
   const btn = h('button', { class: 'btn primary', type: 'button', text: label });
-  const toggle = h('button', { class: 'ghost icon-btn', type: 'button', 'aria-label': 'Show key', html: window.icon('eye', 16) });
+  const toggle = h('button', { class: 'ghost icon-btn', type: 'button', 'aria-label': t('Show key'), html: window.icon('eye', 16) });
   toggle.onclick = () => {
     const show = input.type === 'password';
     input.type = show ? 'text' : 'password';
@@ -250,7 +253,7 @@ function keyForm(onDone, extra = false) {
   const submit = async () => {
     err.textContent = '';
     btn.disabled = true;
-    btn.textContent = 'Checking';
+    btn.textContent = t('Checking');
     const r = await api.setKey(input.value, extra);
     btn.disabled = false;
     btn.textContent = label;
@@ -263,7 +266,7 @@ function keyForm(onDone, extra = false) {
     S.keyHint = r.keyHint;
     if (r.keys) S.keys = r.keys;
     modelLists = r.models;
-    note(extra ? 'Key added and verified' : 'Key saved and verified');
+    note(extra ? t('Key added and verified') : t('Key saved and verified'));
     renderChrome();
     onDone && onDone();
   };
@@ -281,7 +284,7 @@ function home() {
   const savedMs = Math.max(0, (st.words / 40) * 60000 - st.speakingMs);
   const saved = fmtDuration(savedMs);
 
-  const out = [pageHead('Overview', S.hasKey ? `Vocalis is running in the tray. Put the cursor anywhere, hold ${comboText(hk.dictate)} and speak.` : 'Two steps and you can dictate into any app.')];
+  const out = [pageHead(t('Overview'), S.hasKey ? t('Vocalis is running in the tray. Put the cursor anywhere, hold {keys} and speak.', { keys: comboText(hk.dictate) }) : t('Two steps and you can dictate into any app.'))];
 
   if (S.hasKey && !S.settings.languages.length) {
     out.push(
@@ -289,8 +292,8 @@ function home() {
         'div',
         { class: 'card nudge' },
         ic('languages', 18),
-        h('div', {}, h('strong', { text: 'Which languages do you speak?' }), h('p', { text: 'Tell Vocalis, and it stops mixing up languages that sound alike, such as Bengali and Hindi.' })),
-        h('button', { class: 'btn', type: 'button', text: 'Choose', onclick: () => go('settings') })
+        h('div', {}, h('strong', { text: t('Which languages do you speak?') }), h('p', { text: t('Tell Vocalis, and it stops mixing up languages that sound alike, such as Bengali and Hindi.') })),
+        h('button', { class: 'btn', type: 'button', text: t('Choose'), onclick: () => go('settings') })
       )
     );
   }
@@ -307,9 +310,9 @@ function home() {
           h(
             'div',
             {},
-            h('p', { class: 'row-title', text: 'Create a free Gemini API key' }),
-            h('p', { class: 'row-sub', text: 'Sign in to Google AI Studio and create a key. The free tier needs no card.' }),
-            h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal('https://aistudio.google.com/apikey') }, h('span', { text: 'Open Google AI Studio' }), ic('arrow-up-right', 14))
+            h('p', { class: 'row-title', text: t('Create a free Gemini API key') }),
+            h('p', { class: 'row-sub', text: t('Sign in to Google AI Studio and create a key. The free tier needs no card.') }),
+            h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal('https://aistudio.google.com/apikey') }, h('span', { text: t('Open Google AI Studio') }), ic('arrow-up-right', 14))
           )
         ),
         h(
@@ -319,8 +322,8 @@ function home() {
           h(
             'div',
             {},
-            h('p', { class: 'row-title', text: 'Paste it here' }),
-            h('p', { class: 'row-sub', text: 'It is encrypted with your Windows account and only ever sent to Google.' }),
+            h('p', { class: 'row-title', text: t('Paste it here') }),
+            h('p', { class: 'row-sub', text: t('It is encrypted with your Windows account and only ever sent to Google.') }),
             keyForm(() => render())
           )
         )
@@ -332,15 +335,15 @@ function home() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Shortcuts' }), h('button', { class: 'link hint', type: 'button', text: 'Change', onclick: () => go('settings') })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Shortcuts') }), h('button', { class: 'link hint', type: 'button', text: t('Change'), onclick: () => go('settings') })),
       h(
         'div',
         { class: 'card rows shortcuts' },
-        shortcutRow('Hold to dictate, release to insert', hk.dictate),
-        shortcutRow('Hands-free: double-tap, then press once to stop', hk.dictate, true),
-        shortcutRow('Hands-free, the other way: add Space while holding', hk.handsFree),
-        shortcutRow('Command: select text, hold and say what to change', hk.command),
-        shortcutRow('Cancel while recording', ['Escape'])
+        shortcutRow(t('Hold to dictate, release to insert'), hk.dictate),
+        shortcutRow(t('Hands-free: double-tap, then press once to stop'), hk.dictate, true),
+        shortcutRow(t('Hands-free, the other way: add Space while holding'), hk.handsFree),
+        shortcutRow(t('Command: select text, hold and say what to change'), hk.command),
+        shortcutRow(t('Cancel while recording'), ['Escape'])
       )
     )
   );
@@ -349,25 +352,25 @@ function home() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Since ' + new Date(st.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Since {date}', { date: new Date(st.since).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric' }) }) })),
       h(
         'div',
         { class: 'stats' },
-        stat('Words dictated', nf.format(st.words), '', true),
-        stat('Dictations', nf.format(st.sessions)),
-        stat('Speaking speed', wpm ? String(wpm) : '–', wpm ? 'wpm' : ''),
-        stat('Saved vs typing', saved.v, saved.u)
+        stat(t('Words dictated'), nf.format(st.words), '', true),
+        stat(t('Dictations'), nf.format(st.sessions)),
+        stat(t('Speaking speed'), wpm ? String(wpm) : '–', wpm ? 'wpm' : ''),
+        stat(t('Saved vs typing'), saved.v, saved.u)
       ),
-      h('p', { class: 'hint gap-top', text: 'Time saved compares your speaking time with typing at 40 words per minute.' })
+      h('p', { class: 'hint gap-top', text: t('Time saved compares your speaking time with typing at 40 words per minute.') })
     )
   );
 
-  const recent = h('div', { class: 'card rows' }, h('div', { class: 'empty', text: 'Loading' }));
-  out.push(h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: 'Recent' }), h('button', { class: 'link hint', type: 'button', text: 'All history', onclick: () => go('history') })), recent));
+  const recent = h('div', { class: 'card rows' }, h('div', { class: 'empty', text: t('Loading') }));
+  out.push(h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: t('Recent') }), h('button', { class: 'link hint', type: 'button', text: t('All history'), onclick: () => go('history') })), recent));
   api.history('').then((items) => {
     const top = items.slice(0, 5);
     if (!top.length) {
-      recent.replaceChildren(h('div', { class: 'empty' }, h('strong', { text: 'Nothing yet' }), `Your dictations will show up here. Try it in any text field: hold ${comboText(hk.dictate)} and talk.`));
+      recent.replaceChildren(h('div', { class: 'empty' }, h('strong', { text: t('Nothing yet') }), t('Your dictations will show up here. Try it in any text field: hold {keys} and talk.', { keys: comboText(hk.dictate) })));
     } else recent.replaceChildren(...top.map(entryRow));
   });
   return out;
@@ -392,7 +395,7 @@ const player = { ctx: null, source: null, id: null, btn: null };
 
 function setPlayIcon(btn, playing) {
   if (!btn) return;
-  const label = playing ? 'Stop' : 'Play the recording';
+  const label = playing ? t('Stop') : t('Play the recording');
   btn.innerHTML = window.icon(playing ? 'pause' : 'play', 16);
   btn.title = label;
   btn.setAttribute('aria-label', label);
@@ -428,7 +431,7 @@ async function togglePlayback(e, btn) {
     bytes = await api.historyAudio(e.id);
   } catch (err) {
     if (player.id === e.id) stopPlayback();
-    note(String(err || 'The recording for this dictation was not kept'));
+    note(String(err || t('The recording for this dictation was not kept')));
     return;
   }
   if (player.id !== e.id) return; // another row was pressed meanwhile
@@ -436,7 +439,7 @@ async function togglePlayback(e, btn) {
   const pcm = new Int16Array(raw, 0, raw.byteLength >> 1);
   if (!pcm.length) {
     stopPlayback();
-    note('This recording is empty');
+    note(t('This recording is empty'));
     return;
   }
   player.ctx ||= new AudioContext();
@@ -470,31 +473,31 @@ let historyQuery = '';
 function entryRow(e) {
   const failed = e.status === 'failed';
   const partial = e.status === 'partial';
-  const body = failed ? e.raw || 'No transcript' : e.text;
+  const body = failed ? e.raw || t('No transcript') : e.text;
   const meta = h(
     'div',
     { class: 'meta' },
-    e.mode === 'command' ? h('span', { class: 'tag', text: 'Command' }) : null,
-    failed ? h('span', { class: 'tag fail', text: 'Failed' }) : null,
-    partial ? h('span', { class: 'tag', text: 'Raw transcript' }) : null,
+    e.mode === 'command' ? h('span', { class: 'tag', text: t('Command') }) : null,
+    failed ? h('span', { class: 'tag fail', text: t('Failed') }) : null,
+    partial ? h('span', { class: 'tag', text: t('Raw transcript') }) : null,
     e.app ? h('span', { text: e.app }) : null,
-    e.words ? h('span', { class: 'mono', text: `${e.words} words` }) : null,
+    e.words ? h('span', { class: 'mono', text: t('{n} words', { n: e.words }) }) : null,
     e.durationMs ? h('span', { class: 'mono', text: fmtSecs(e.durationMs) }) : null
   );
   const err = (failed || partial) && e.error ? h('div', { class: 'meta err', text: e.error }) : null;
 
   const actions = h('div', { class: 'actions' });
   if ((failed || partial) && e.hasAudio) {
-    const rb = h('button', { class: 'btn retry-btn', type: 'button' }, ic('rotate-ccw', 14), h('span', { text: 'Retry' }));
+    const rb = h('button', { class: 'btn retry-btn', type: 'button' }, ic('rotate-ccw', 14), h('span', { text: t('Retry') }));
     rb.onclick = async () => {
       rb.disabled = true;
-      rb.lastChild.textContent = 'Retrying';
+      rb.lastChild.textContent = t('Retrying');
       const r = await api.retryHistory(e.id);
-      if (r.ok) note('Inserted at your cursor');
+      if (r.ok) note(t('Inserted at your cursor'));
       else {
-        note(r.error || 'Retry failed');
+        note(r.error || t('Retry failed'));
         rb.disabled = false;
-        rb.lastChild.textContent = 'Retry';
+        rb.lastChild.textContent = t('Retry');
       }
     };
     actions.append(rb);
@@ -506,26 +509,26 @@ function entryRow(e) {
       h('button', {
         class: 'ghost icon-btn',
         type: 'button',
-        title: 'Fix the text',
-        'aria-label': 'Fix the text',
+        title: t('Fix the text'),
+        'aria-label': t('Fix the text'),
         html: window.icon('pencil', 16),
         onclick: () => startFix(e, textEl),
       })
     );
-  if (!failed && e.text) actions.append(h('button', { class: 'ghost icon-btn', type: 'button', title: 'Copy', 'aria-label': 'Copy', html: window.icon('copy', 16), onclick: () => api.copy(e.text).then(() => note('Copied')) }));
+  if (!failed && e.text) actions.append(h('button', { class: 'ghost icon-btn', type: 'button', title: t('Copy'), 'aria-label': t('Copy'), html: window.icon('copy', 16), onclick: () => api.copy(e.text).then(() => note(t('Copied'))) }));
   actions.append(
     h('button', {
       class: 'ghost icon-btn',
       type: 'button',
-      title: 'Delete',
-      'aria-label': 'Delete',
+      title: t('Delete'),
+      'aria-label': t('Delete'),
       html: window.icon('trash-2', 16),
       onclick: async (ev) => {
         const btn = ev.currentTarget;
         const sure = await ask({
-          title: 'Delete this dictation?',
-          text: `${e.hasAudio ? 'It and its recording are' : 'It is'} deleted from this PC. This can’t be undone.`,
-          ok: 'Delete',
+          title: t('Delete this dictation?'),
+          text: e.hasAudio ? t('It and its recording are deleted from this PC. This can’t be undone.') : t('It is deleted from this PC. This can’t be undone.'),
+          ok: t('Delete'),
           danger: true,
         });
         if (!sure) return;
@@ -556,15 +559,15 @@ function entryRow(e) {
 /** Inline editor for a dictation. Changed words are learned as corrections. */
 function startFix(e, textEl) {
   if (textEl.nextElementSibling?.classList.contains('fix')) return;
-  const ta = h('textarea', { class: 'textarea', 'aria-label': 'Corrected text', maxlength: '100000' });
+  const ta = h('textarea', { class: 'textarea', 'aria-label': t('Corrected text'), maxlength: '100000' });
   ta.value = e.text;
-  const saveBtn = h('button', { class: 'btn primary', type: 'button' }, ic('check', 16), h('span', { text: 'Save fix' }));
-  const cancel = h('button', { class: 'btn', type: 'button', text: 'Cancel' });
+  const saveBtn = h('button', { class: 'btn primary', type: 'button' }, ic('check', 16), h('span', { text: t('Save fix') }));
+  const cancel = h('button', { class: 'btn', type: 'button', text: t('Cancel') });
   const box = h(
     'div',
     { class: 'fix' },
     ta,
-    h('p', { class: 'hint', text: S.settings.learnFromEdits ? 'Change the words that came out wrong. Vocalis remembers each change and fixes it by itself next time.' : 'Learning from fixes is off in Memory.' }),
+    h('p', { class: 'hint', text: S.settings.learnFromEdits ? t('Change the words that came out wrong. Vocalis remembers each change and fixes it by itself next time.') : t('Learning from fixes is off in Memory.') }),
     h('div', { class: 'field-row end' }, cancel, saveBtn)
   );
   textEl.hidden = true;
@@ -586,15 +589,15 @@ function startFix(e, textEl) {
     saveBtn.disabled = true;
     const r = await api.editHistory(e.id, ta.value);
     if (!r.ok) {
-      note(r.error || 'Could not save');
+      note(r.error || t('Could not save'));
       saveBtn.disabled = false;
       return;
     }
     S.settings = r.settings;
     if (r.learned.length) {
       const first = r.learned[0];
-      note(`Remembered: ${first.from} → ${first.to}${r.learned.length > 1 ? ` and ${r.learned.length - 1} more` : ''}`);
-    } else note('Saved');
+      note(r.learned.length > 1 ? t('Remembered: {from} → {to} and {n} more', { from: first.from, to: first.to, n: r.learned.length - 1 }) : t('Remembered: {from} → {to}', { from: first.from, to: first.to }));
+    } else note(t('Saved'));
     box.remove();
     textEl.hidden = false;
     refreshList();
@@ -650,8 +653,8 @@ function history() {
         h(
           'div',
           { class: 'card empty' },
-          h('strong', { text: historyQuery ? 'No matches' : historyFilter === 'failed' ? 'No failed dictations' : 'No history yet' }),
-          historyQuery ? 'Try another word.' : S.settings.historyEnabled ? 'Everything you dictate is kept here, encrypted on this PC.' : 'History is off. Failed dictations are still kept so you can retry them.'
+          h('strong', { text: historyQuery ? t('No matches') : historyFilter === 'failed' ? t('No failed dictations') : t('No history yet') }),
+          historyQuery ? t('Try another word.') : S.settings.historyEnabled ? t('Everything you dictate is kept here, encrypted on this PC.') : t('History is off. Failed dictations are still kept so you can retry them.')
         )
       );
       return;
@@ -674,7 +677,7 @@ function history() {
   };
   historyReload = load;
 
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search', value: historyQuery });
+  const search = h('input', { class: 'input', type: 'search', placeholder: t('Search'), value: historyQuery });
   search.addEventListener(
     'input',
     debounce(() => {
@@ -684,10 +687,10 @@ function history() {
   );
   const seg = h(
     'div',
-    { class: 'seg', role: 'group', 'aria-label': 'Filter' },
+    { class: 'seg', role: 'group', 'aria-label': t('Filter') },
     ...[
-      ['all', 'All'],
-      ['failed', 'Needs retry'],
+      ['all', t('All')],
+      ['failed', t('Needs retry')],
     ].map(([id, label]) =>
       h('button', {
         type: 'button',
@@ -703,12 +706,12 @@ function history() {
   const clear = h('button', {
     class: 'btn danger',
     type: 'button',
-    text: 'Clear history',
+    text: t('Clear history'),
     onclick: async () => {
       const sure = await ask({
-        title: 'Clear all history?',
-        text: 'Every dictation and saved recording on this PC is deleted. This can’t be undone.',
-        ok: 'Clear history',
+        title: t('Clear all history?'),
+        text: t('Every dictation and saved recording on this PC is deleted. This can’t be undone.'),
+        ok: t('Clear history'),
         danger: true,
       });
       if (!sure) return;
@@ -719,24 +722,24 @@ function history() {
   const exportBtn = h('button', {
     class: 'btn',
     type: 'button',
-    text: 'Export',
-    title: 'Save every dictation as a file in a folder you choose (not encrypted)',
+    text: t('Export'),
+    title: t('Save every dictation as a file in a folder you choose (not encrypted)'),
     onclick: async () => {
       let path;
       try {
         path = await api.exportHistory();
       } catch (e) {
-        await ask({ title: 'History wasn’t exported', text: String(e), cancel: null });
+        await ask({ title: t('History wasn’t exported'), text: String(e), cancel: null });
         return;
       }
       if (!path) return; // cancelled
-      const show = await ask({ title: 'History exported', text: path, ok: 'Show in folder', cancel: 'Close' });
+      const show = await ask({ title: t('History exported'), text: path, ok: t('Show in folder'), cancel: t('Close') });
       if (show) api.showExport();
     },
   });
   load();
   return [
-    pageHead('History', 'Stored on this PC and encrypted with your Windows account. Retry runs a saved recording again and types the result where your cursor was.', h('div', { class: 'head-actions' }, exportBtn, clear)),
+    pageHead(t('History'), t('Stored on this PC and encrypted with your Windows account. Retry runs a saved recording again and types the result where your cursor was.'), h('div', { class: 'head-actions' }, exportBtn, clear)),
     h('div', { class: 'toolbar' }, h('div', { class: 'search' }, ic('search', 16), search), seg),
     list,
   ];
@@ -746,7 +749,7 @@ let historyReload = null;
 // ---------- Dictionary ----------
 function dictionary() {
   const words = S.settings.dictionary;
-  const input = h('input', { class: 'input', placeholder: 'A name, brand or term', maxlength: '80' });
+  const input = h('input', { class: 'input', placeholder: t('A name, brand or term'), maxlength: '80' });
   const add = async () => {
     const vals = input.value
       .split(',')
@@ -756,7 +759,7 @@ function dictionary() {
     const have = new Set(words.map((w) => w.toLowerCase()));
     const fresh = vals.filter((v) => !have.has(v.toLowerCase()) && have.add(v.toLowerCase()));
     if (!fresh.length) {
-      note(vals.length === 1 ? `“${vals[0]}” is already in your dictionary` : 'These words are already in your dictionary');
+      note(vals.length === 1 ? t('“{word}” is already in your dictionary', { word: vals[0] }) : t('These words are already in your dictionary'));
       input.select();
       return;
     }
@@ -776,7 +779,7 @@ function dictionary() {
             h('span', { text: w }),
             h('button', {
               type: 'button',
-              'aria-label': `Remove ${w}`,
+              'aria-label': t('Remove {word}', { word: w }),
               html: window.icon('x', 14),
               onclick: async () => {
                 await save({ dictionary: words.filter((x) => x !== w) });
@@ -786,7 +789,7 @@ function dictionary() {
           )
         )
       )
-    : h('div', { class: 'empty' }, h('strong', { text: 'No words yet' }), 'Add the names of people you write to, your company, products and technical terms.');
+    : h('div', { class: 'empty' }, h('strong', { text: t('No words yet') }), t('Add the names of people you write to, your company, products and technical terms.'));
   // Words you corrected dictations to twice (memory::SUGGEST_AFTER), newest
   // first. Nothing is added without your OK.
   const fixes = S.settings.wordFixes || [];
@@ -800,7 +803,7 @@ function dictionary() {
     ? h(
         'section',
         { class: 'section' },
-        h('div', { class: 'section-head' }, h('h2', { text: 'Suggested from your corrections' })),
+        h('div', { class: 'section-head' }, h('h2', { text: t('Suggested from your corrections') })),
         h(
           'div',
           { class: 'card suggest' },
@@ -808,17 +811,17 @@ function dictionary() {
             h(
               'div',
               { class: 'suggest-row' },
-              h('div', { class: 'suggest-text' }, h('strong', { text: f.word }), h('span', { class: 'hint', text: f.from ? `You changed “${f.from}” to it, ${f.seen} times` : `You corrected to it ${f.seen} times` })),
-              h('button', { class: 'btn', type: 'button', text: 'No thanks', 'aria-label': `Don't add ${f.word}`, onclick: () => answer(f, false) }),
-              h('button', { class: 'btn primary', type: 'button', text: 'Add', 'aria-label': `Add ${f.word}`, onclick: () => answer(f, true) })
+              h('div', { class: 'suggest-text' }, h('strong', { text: f.word }), h('span', { class: 'hint', text: f.from ? t('You changed “{from}” to it, {n} times', { from: f.from, n: f.seen }) : t('You corrected to it {n} times', { n: f.seen }) })),
+              h('button', { class: 'btn', type: 'button', text: t('No thanks'), 'aria-label': t('Don’t add {word}', { word: f.word }), onclick: () => answer(f, false) }),
+              h('button', { class: 'btn primary', type: 'button', text: t('Add'), 'aria-label': t('Add {word}', { word: f.word }), onclick: () => answer(f, true) })
             )
           )
         )
       )
     : null;
   return [
-    pageHead('Dictionary', 'Words Vocalis should always spell your way. They are sent to the recognizer as hints and enforced during cleanup.'),
-    h('div', { class: 'card' }, h('div', { class: 'add-form' }, h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Add' }))), h('p', { class: 'hint', text: 'Separate several words with commas.' }))),
+    pageHead(t('Dictionary'), t('Words Vocalis should always spell your way. They are sent to the recognizer as hints and enforced during cleanup.')),
+    h('div', { class: 'card' }, h('div', { class: 'add-form' }, h('div', { class: 'field-row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: t('Add') }))), h('p', { class: 'hint', text: t('Separate several words with commas.') }))),
     inbox,
     h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: `${words.length} ${words.length === 1 ? 'word' : 'words'}` })), h('div', { class: 'card' }, list)),
   ];
@@ -827,35 +830,35 @@ function dictionary() {
 // ---------- Memory ----------
 function memory() {
   const items = S.settings.corrections;
-  const from = h('input', { class: 'input', placeholder: 'Maria Lopez', maxlength: '80', 'aria-label': 'Vocalis writes' });
-  const to = h('input', { class: 'input', placeholder: 'Mariana Lopez', maxlength: '200', 'aria-label': 'Write instead' });
+  const from = h('input', { class: 'input', placeholder: 'Maria Lopez', maxlength: '80', 'aria-label': t('Vocalis writes') });
+  const to = h('input', { class: 'input', placeholder: 'Mariana Lopez', maxlength: '200', 'aria-label': t('Write instead') });
   const add = async () => {
     const f = from.value.trim();
-    const t = to.value.trim();
-    if (!f || !t || f === t) return;
-    await save({ corrections: [{ from: f, to: t }, ...items.filter((c) => c.from.toLowerCase() !== f.toLowerCase())] });
+    const w = to.value.trim();
+    if (!f || !w || f === w) return;
+    await save({ corrections: [{ from: f, to: w }, ...items.filter((c) => c.from.toLowerCase() !== f.toLowerCase())] });
     render(true);
   };
   for (const el of [from, to]) el.addEventListener('keydown', (ev) => ev.key === 'Enter' && add());
   return [
-    pageHead('Memory', 'Mistakes you have fixed once are fixed for good. Vocalis passes these to the recognizer and the cleanup step, then checks the final text against them.'),
+    pageHead(t('Memory'), t('Mistakes you have fixed once are fixed for good. Vocalis passes these to the recognizer and the cleanup step, then checks the final text against them.')),
     h(
       'div',
       { class: 'card rows' },
-      setRow('Learn from my fixes', 'When you fix a dictation in History, remember the words you changed.', sw(S.settings.learnFromEdits, (v) => save({ learnFromEdits: v }), 'Learn from my fixes'))
+      setRow(t('Learn from my fixes'), t('When you fix a dictation in History, remember the words you changed.'), sw(S.settings.learnFromEdits, (v) => save({ learnFromEdits: v }), t('Learn from my fixes')))
     ),
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Add a correction' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Add a correction') })),
       h(
         'div',
         { class: 'card' },
         h(
           'div',
           { class: 'add-form' },
-          h('div', { class: 'pair' }, h('label', {}, 'Vocalis writes', from), h('span', { class: 'pair-arrow' }, ic('arrow-right', 16)), h('label', {}, 'Write instead', to)),
-          h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Remember' })))
+          h('div', { class: 'pair' }, h('label', {}, t('Vocalis writes'), from), h('span', { class: 'pair-arrow' }, ic('arrow-right', 16)), h('label', {}, t('Write instead'), to)),
+          h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: t('Remember') })))
         )
       )
     ),
@@ -875,14 +878,14 @@ function memory() {
                 h('button', {
                   class: 'ghost icon-btn',
                   type: 'button',
-                  'aria-label': `Forget ${c.from}`,
-                  title: 'Forget',
+                  'aria-label': t('Forget {word}', { word: c.from }),
+                  title: t('Forget'),
                   html: window.icon('trash-2', 16),
                   onclick: (ev) => removeRow(ev.currentTarget, () => save({ corrections: items.filter((x) => x !== c) })),
                 })
               )
             )
-          : h('div', { class: 'empty' }, h('strong', { text: 'Nothing learned yet' }), 'Open History, press the pencil on a dictation and fix the words that came out wrong.')
+          : h('div', { class: 'empty' }, h('strong', { text: t('Nothing learned yet') }), t('Open History, press the pencil on a dictation and fix the words that came out wrong.'))
       )
     ),
   ];
@@ -890,18 +893,18 @@ function memory() {
 
 // ---------- Snippets ----------
 const VARIABLES = [
-  ['{date}', 'today’s date'],
-  ['{time}', 'the time now'],
-  ['{clipboard}', 'what you last copied'],
-  ['{cursor}', 'where the cursor stops'],
+  ['{date}', tl('today’s date')],
+  ['{time}', tl('the time now')],
+  ['{clipboard}', tl('what you last copied')],
+  ['{cursor}', tl('where the cursor stops')],
 ];
 function snippets() {
   const items = S.settings.snippets;
-  const trig = h('input', { class: 'input', placeholder: 'my address', maxlength: '80' });
+  const trig = h('input', { class: 'input', placeholder: t('my address'), maxlength: '80' });
   const text = h('textarea', { class: 'textarea', placeholder: '221B Baker Street, London NW1 6XE', maxlength: '5000' });
   const add = async () => {
     if (!trig.value.trim() || !text.value.trim()) {
-      note('Fill in both the phrase and the text to insert');
+      note(t('Fill in both the phrase and the text to insert'));
       (trig.value.trim() ? text : trig).focus();
       return;
     }
@@ -909,23 +912,23 @@ function snippets() {
     render(true);
   };
   return [
-    pageHead('Snippets', 'Say a short phrase, get the full text. Useful for addresses, links, sign-offs and boilerplate replies.'),
+    pageHead(t('Snippets'), t('Say a short phrase, get the full text. Useful for addresses, links, sign-offs and boilerplate replies.')),
     h(
       'div',
       { class: 'card' },
       h(
         'div',
         { class: 'add-form' },
-        h('label', {}, 'When I say', trig),
-        h('label', {}, 'Insert', text),
-        h('p', { class: 'hint' }, 'You can use ', ...VARIABLES.flatMap(([name, what], i) => [i ? ', ' : '', h('span', { class: 'mono', text: name }), ` (${what})`]), '. They are filled in on this PC when the text is typed. Type ', h('span', { class: 'mono', text: '{{date}}' }), ' to get the word itself.'),
-        h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: 'Save snippet' })))
+        h('label', {}, t('When I say'), trig),
+        h('label', {}, t('Insert'), text),
+        h('p', { class: 'hint' }, t('You can use:'), ' ', ...VARIABLES.flatMap(([name, what], i) => [i ? ', ' : '', h('span', { class: 'mono', text: name }), ` (${t(what)})`]), '. ', t('They are filled in on this PC when the text is typed. To get the word itself, type:'), ' ', h('span', { class: 'mono', text: '{{date}}' }), '.'),
+        h('div', {}, h('button', { class: 'btn primary', type: 'button', onclick: add }, ic('plus', 16), h('span', { text: t('Save snippet') })))
       )
     ),
     h(
       'div',
       { class: 'card rows' },
-      setRow('Write date and time in Bangla', 'For example ৫ ডিসেম্বর ২০২৬ and বিকাল ৩:০৭.', sw(S.settings.banglaDates, (v) => save({ banglaDates: v }), 'Write date and time in Bangla'))
+      setRow(t('Write date and time in Bangla'), t('For example ৫ ডিসেম্বর ২০২৬ and বিকাল ৩:০৭.'), sw(S.settings.banglaDates, (v) => save({ banglaDates: v }), t('Write date and time in Bangla')))
     ),
     h(
       'section',
@@ -943,48 +946,48 @@ function snippets() {
                 h('button', {
                   class: 'ghost icon-btn',
                   type: 'button',
-                  'aria-label': 'Delete snippet',
+                  'aria-label': t('Delete snippet'),
                   html: window.icon('trash-2', 16),
                   onclick: (ev) => removeRow(ev.currentTarget, () => save({ snippets: items.filter((x) => x !== s) })),
                 })
               )
             )
-          : h('div', { class: 'empty' }, h('strong', { text: 'No snippets yet' }), 'Save one above, then say its phrase while dictating.')
+          : h('div', { class: 'empty' }, h('strong', { text: t('No snippets yet') }), t('Save one above, then say its phrase while dictating.'))
       )
     ),
   ];
 }
 
 // ---------- Modes ----------
-const STYLE_NAMES = { auto: 'Neutral', formal: 'Formal', casual: 'Casual', code: 'Code', verbatim: 'Verbatim' };
+const STYLE_NAMES = { auto: tl('Neutral'), formal: tl('Formal'), casual: tl('Casual'), code: tl('Code'), verbatim: tl('Verbatim') };
 const STYLE_DESC = {
-  auto: 'Matches how formally you speak. Complete sentences.',
-  formal: 'Polished grammar for email and documents. Greetings and sign-offs on their own lines.',
-  casual: 'Chat tone. Keeps contractions, no full stop after a one-liner.',
-  code: 'Keeps identifiers, file names and commands exact. "camel case user id" becomes userId.',
-  verbatim: 'Only punctuation and capitals. Every word stays.',
+  auto: tl('Matches how formally you speak. Complete sentences.'),
+  formal: tl('Polished grammar for email and documents. Greetings and sign-offs on their own lines.'),
+  casual: tl('Chat tone. Keeps contractions, no full stop after a one-liner.'),
+  code: tl('Keeps identifiers, file names and commands exact. "camel case user id" becomes userId.'),
+  verbatim: tl('Only punctuation and capitals. Every word stays.'),
 };
 function styleSelect(value, onchange) {
-  const sel = h('select', { class: 'select' }, Object.entries(STYLE_NAMES).map(([v, l]) => h('option', { value: v, text: l })));
+  const sel = h('select', { class: 'select' }, Object.entries(STYLE_NAMES).map(([v, l]) => h('option', { value: v, text: t(l) })));
   sel.value = value;
   sel.onchange = () => onchange(sel.value);
   return sel;
 }
 
 // A Mode's choice that keeps the main setting.
-const SAME = 'Same as main settings';
+const SAME = tl('Same as main settings');
 function modeSelect(options, value, onchange, label) {
-  const sel = h('select', { class: 'select', 'aria-label': label }, h('option', { value: '', text: SAME }), options.map(([v, l]) => h('option', { value: v, text: l })));
+  const sel = h('select', { class: 'select', 'aria-label': label }, h('option', { value: '', text: t(SAME) }), options.map(([v, l]) => h('option', { value: v, text: l })));
   sel.value = value || '';
   sel.onchange = () => onchange(sel.value);
   return sel;
 }
 function modeModelSelect(value, onchange) {
-  const sel = h('select', { class: 'select', 'aria-label': 'Writing model' });
+  const sel = h('select', { class: 'select', 'aria-label': t('Writing model') });
   const fill = () => {
     const list = (modelLists && modelLists.text) || [];
     const vals = [...new Set([value, ...list].filter(Boolean))];
-    sel.replaceChildren(h('option', { value: '', text: SAME }), ...vals.map((v) => h('option', { value: v, text: v })));
+    sel.replaceChildren(h('option', { value: '', text: t(SAME) }), ...vals.map((v) => h('option', { value: v, text: v })));
     sel.value = value || '';
   };
   fill();
@@ -1008,10 +1011,10 @@ function modeShortcut(m, modes, saveNow) {
   const box = h('div', { class: 'btn-line' });
   const same = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
   const show = () => {
-    const set = h('button', { class: 'hk-btn', type: 'button', title: 'Click, then press the new keys' }, m.shortcut.length ? keycaps(m.shortcut) : h('span', { text: 'Set a shortcut' }));
+    const set = h('button', { class: 'hk-btn', type: 'button', title: t('Click, then press the new keys') }, m.shortcut.length ? keycaps(m.shortcut) : h('span', { text: t('Set a shortcut') }));
     set.onclick = async () => {
       set.dataset.rec = 'true';
-      set.replaceChildren(h('span', { text: 'Press the keys, then release' }));
+      set.replaceChildren(h('span', { text: t('Press the keys, then release') }));
       const combo = await api.recordHotkey();
       set.dataset.rec = 'false';
       if (combo && combo.length) {
@@ -1019,13 +1022,13 @@ function modeShortcut(m, modes, saveNow) {
         const hk = S.settings.hotkeys;
         const main = [hk.dictate, hk.handsFree, hk.command].some((c) => same(c, combo));
         const other = modes.find((o) => o !== m && same(o.shortcut || [], combo));
-        if (!hasMod) note('Use Ctrl, Alt or Win in a shortcut so it does not block typing');
-        else if (main) note('That shortcut is already used for dictating');
-        else if (other) note(`That shortcut is already used by ${other.name}`);
+        if (!hasMod) note(t('Use Ctrl, Alt or Win in a shortcut so it does not block typing'));
+        else if (main) note(t('That shortcut is already used for dictating'));
+        else if (other) note(t('That shortcut is already used by {mode}', { mode: other.name }));
         else {
           m.shortcut = combo;
           await saveNow();
-          note('Shortcut saved');
+          note(t('Shortcut saved'));
           return;
         }
       }
@@ -1035,7 +1038,7 @@ function modeShortcut(m, modes, saveNow) {
       ? h('button', {
           class: 'ghost icon-btn',
           type: 'button',
-          'aria-label': 'Remove shortcut',
+          'aria-label': t('Remove shortcut'),
           html: window.icon('x', 16),
           onclick: () => {
             m.shortcut = [];
@@ -1058,18 +1061,18 @@ function styles() {
     render(true);
   };
   const cards = modes.map((m, idx) => {
-    const name = h('input', { class: 'input mode-name', value: m.name, maxlength: '60', 'aria-label': 'Mode name' });
+    const name = h('input', { class: 'input mode-name', value: m.name, maxlength: '60', 'aria-label': t('Mode name') });
     name.oninput = () => {
       m.name = name.value;
       persist();
     };
     const apps = m.apps.map((a, ai) => {
-      const inp = h('input', { class: 'input', value: a.match, placeholder: 'slack.exe', maxlength: '120', 'aria-label': 'App or website' });
+      const inp = h('input', { class: 'input', value: a.match, placeholder: 'slack.exe', maxlength: '120', 'aria-label': t('App or website') });
       inp.oninput = () => {
         a.match = inp.value;
         persist();
       };
-      const field = h('select', { class: 'select', 'aria-label': 'Match on' }, h('option', { value: 'process', text: 'App file' }), h('option', { value: 'title', text: 'Window title' }));
+      const field = h('select', { class: 'select', 'aria-label': t('Match on') }, h('option', { value: 'process', text: t('App file') }), h('option', { value: 'title', text: t('Window title') }));
       field.value = a.field;
       field.onchange = () => {
         a.field = field.value;
@@ -1083,7 +1086,7 @@ function styles() {
         h('button', {
           class: 'ghost icon-btn',
           type: 'button',
-          'aria-label': 'Remove app',
+          'aria-label': t('Remove app'),
           html: window.icon('x', 16),
           onclick: () => {
             m.apps.splice(ai, 1);
@@ -1092,7 +1095,7 @@ function styles() {
         })
       );
     });
-    const instructions = h('textarea', { class: 'textarea', maxlength: '1000', placeholder: 'For example: sign every email as Sam.', 'aria-label': 'Extra instructions' });
+    const instructions = h('textarea', { class: 'textarea', maxlength: '1000', placeholder: t('For example: sign every email as Sam.'), 'aria-label': t('Extra instructions') });
     instructions.value = m.instructions;
     instructions.oninput = () => {
       m.instructions = instructions.value;
@@ -1108,13 +1111,13 @@ function styles() {
         sw(m.on, (v) => {
           m.on = v;
           persist();
-        }, 'Mode on'),
+        }, t('Mode on')),
         idx > 0
           ? h('button', {
               class: 'ghost icon-btn flip',
               type: 'button',
-              'aria-label': 'Move up',
-              title: 'Move up: the first matching Mode wins',
+              'aria-label': t('Move up'),
+              title: t('Move up: the first matching Mode wins'),
               html: window.icon('chevron-down', 16),
               onclick: () => {
                 modes.splice(idx - 1, 0, modes.splice(idx, 1)[0]);
@@ -1125,7 +1128,7 @@ function styles() {
         h('button', {
           class: 'ghost icon-btn',
           type: 'button',
-          'aria-label': 'Remove Mode',
+          'aria-label': t('Remove Mode'),
           html: window.icon('trash-2', 16),
           onclick: () => {
             modes.splice(idx, 1);
@@ -1136,7 +1139,7 @@ function styles() {
       h(
         'div',
         { class: 'set stack' },
-        h('div', {}, h('div', { class: 'row-title', text: 'Apps and websites' }), h('div', { class: 'row-sub', text: 'Part of the app file name, or of the window title (a website shows its name there).' })),
+        h('div', {}, h('div', { class: 'row-title', text: t('Apps and websites') }), h('div', { class: 'row-sub', text: t('Part of the app file name, or of the window title (a website shows its name there).') })),
         h(
           'div',
           { class: 'ctl left mode-apps' },
@@ -1157,47 +1160,47 @@ function styles() {
               },
             },
             ic('plus', 16),
-            h('span', { text: 'Add app or website' })
+            h('span', { text: t('Add app or website') })
           )
         )
       ),
-      setRow('Shortcut', 'Hold it to dictate in this Mode, in any app. A shortcut that starts with your Dictate keys works too: press its last key right after them.', modeShortcut(m, modes, saveNow)),
-      setRow('Writing style', null, modeSelect(Object.entries(STYLE_NAMES), m.style, (v) => {
+      setRow(t('Shortcut'), t('Hold it to dictate in this Mode, in any app. A shortcut that starts with your Dictate keys works too: press its last key right after them.'), modeShortcut(m, modes, saveNow)),
+      setRow(t('Writing style'), null, modeSelect(Object.entries(STYLE_NAMES).map(([v, l]) => [v, t(l)]), m.style, (v) => {
         m.style = v;
         persist();
-      }, 'Writing style')),
-      setRow('Extra instructions', 'Your own words to the writing model, used only here.', instructions, true),
-      setRow('Write in', null, modeSelect(OUTPUTS, m.outputLanguage, (v) => {
+      }, t('Writing style'))),
+      setRow(t('Extra instructions'), t('Your own words to the writing model, used only here.'), instructions, true),
+      setRow(t('Write in'), null, modeSelect(OUTPUTS.map(([v, l]) => [v, t(l)]), m.outputLanguage, (v) => {
         m.outputLanguage = v;
         persist();
-      }, 'Write in')),
-      setRow('Writing model', 'Gemini model for this Mode.', modeModelSelect(m.textModel, (v) => {
+      }, t('Write in'))),
+      setRow(t('Writing model'), t('Gemini model for this Mode.'), modeModelSelect(m.textModel, (v) => {
         m.textModel = v;
         persist();
       })),
-      setRow('How text goes in', null, modeSelect([['type', 'Type it'], ['paste', 'Paste it']], m.insertMethod, (v) => {
+      setRow(t('How text goes in'), null, modeSelect([['type', t('Type it')], ['paste', t('Paste it')]], m.insertMethod, (v) => {
         m.insertMethod = v;
         persist();
-      }, 'How text goes in')),
-      setRow('Press Enter after', 'For chat apps: sends the message. A sent message cannot be taken back with Fix last.', sw(m.pressEnter, (v) => {
+      }, t('How text goes in'))),
+      setRow(t('Press Enter after'), t('For chat apps: sends the message. A sent message cannot be taken back with Fix last.'), sw(m.pressEnter, (v) => {
         m.pressEnter = v;
         persist();
-      }, 'Press Enter after')),
-      setRow('Ask first', 'Shows the text in a small window before it goes in, to change, copy or drop it. Text is then not typed while you talk.', sw(!!m.askFirst, (v) => {
+      }, t('Press Enter after'))),
+      setRow(t('Ask first'), t('Shows the text in a small window before it goes in, to change, copy or drop it. Text is then not typed while you talk.'), sw(!!m.askFirst, (v) => {
         m.askFirst = v;
         persist();
-      }, 'Ask first'))
+      }, t('Ask first')))
     );
   });
   return [
-    pageHead('Modes', 'A Mode is how Vocalis writes in certain apps and websites, or anywhere with its own shortcut. The first Mode that is on and matches the window in front is used. Anything a Mode leaves on "' + SAME + '" follows your settings.'),
+    pageHead(t('Modes'), t('A Mode is how Vocalis writes in certain apps and websites, or anywhere with its own shortcut. The first Mode that is on and matches the window in front is used. Anything a Mode leaves on “{same}” follows your settings.', { same: t(SAME) })),
     h(
       'div',
       { class: 'card rows' },
       h(
         'div',
         { class: 'set' },
-        h('div', {}, h('div', { class: 'row-title', text: 'Everywhere else' }), h('div', { class: 'row-sub', text: 'Writing style when no Mode matches.' })),
+        h('div', {}, h('div', { class: 'row-title', text: t('Everywhere else') }), h('div', { class: 'row-sub', text: t('Writing style when no Mode matches.') })),
         h(
           'div',
           { class: 'ctl' },
@@ -1211,7 +1214,7 @@ function styles() {
       h(
         'div',
         { class: 'section-head' },
-        h('h2', { text: 'Modes' }),
+        h('h2', { text: t('Modes') }),
         h(
           'button',
           {
@@ -1219,7 +1222,7 @@ function styles() {
             type: 'button',
             disabled: modes.length >= 30,
             onclick: async () => {
-              modes.unshift({ id: 'm' + Date.now().toString(36), name: 'New Mode', on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false, askFirst: false, shortcut: [] });
+              modes.unshift({ id: 'm' + Date.now().toString(36), name: t('New Mode'), on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: '', pressEnter: false, askFirst: false, shortcut: [] });
               await save({ modes: clean() });
               render(true);
               const first = document.querySelector('#view .mode-name');
@@ -1228,28 +1231,28 @@ function styles() {
             },
           },
           ic('plus', 16),
-          h('span', { text: 'Add Mode' })
+          h('span', { text: t('Add Mode') })
         )
       ),
-      modes.length ? h('div', { class: 'modes' }, cards) : h('p', { class: 'lede', text: 'No Modes yet. Vocalis writes the same way everywhere.' })
+      modes.length ? h('div', { class: 'modes' }, cards) : h('p', { class: 'lede', text: t('No Modes yet. Vocalis writes the same way everywhere.') })
     ),
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'What each style does' })),
-      h('dl', { class: 'card style-guide' }, Object.entries(STYLE_NAMES).map(([k, l]) => [h('dt', { text: l }), h('dd', { text: STYLE_DESC[k] })]))
+      h('div', { class: 'section-head' }, h('h2', { text: t('What each style does') })),
+      h('dl', { class: 'card style-guide' }, Object.entries(STYLE_NAMES).map(([k, l]) => [h('dt', { text: t(l) }), h('dd', { text: t(STYLE_DESC[k]) })]))
     ),
   ];
 }
 
 // ---------- Settings ----------
 const ENGINES = [
-  ['hybrid', 'Real-time + cleanup', 'Words appear while you speak, then Gemini tidies them. Fastest with full cleanup. Recommended.'],
-  ['audio', 'Audio to Gemini', 'Sends the whole recording to Gemini after you stop. Slower, sometimes better with heavy accents or mixed languages.'],
-  ['live-raw', 'Real-time only', 'Inserts the live transcript as is. Lowest delay, no cleanup or translation.'],
+  ['hybrid', tl('Real-time + cleanup'), tl('Words appear while you speak, then Gemini tidies them. Fastest with full cleanup. Recommended.')],
+  ['audio', tl('Audio to Gemini'), tl('Sends the whole recording to Gemini after you stop. Slower, sometimes better with heavy accents or mixed languages.')],
+  ['live-raw', tl('Real-time only'), tl('Inserts the live transcript as is. Lowest delay, no cleanup or translation.')],
 ];
 const OUTPUTS = [
-  ['as-spoken', 'As spoken'],
+  ['as-spoken', tl('As spoken')],
   ['en', 'English'],
   ['bn', 'বাংলা'],
   ['banglish', 'Banglish'],
@@ -1291,12 +1294,12 @@ function seg(options, value, onchange) {
 let micLevelSink = null;
 
 const MIC_VERDICTS = {
-  good: 'Sounds good.',
-  quiet: 'Very quiet. Move closer, or raise the microphone level in Windows Sound settings.',
-  loud: 'Too loud, the sound is cut off. Lower the microphone level in Windows Sound settings.',
-  silent: 'No sound came in. Check that this is the right microphone and that it is not muted.',
+  good: tl('Sounds good.'),
+  quiet: tl('Very quiet. Move closer, or raise the microphone level in Windows Sound settings.'),
+  loud: tl('Too loud, the sound is cut off. Lower the microphone level in Windows Sound settings.'),
+  silent: tl('No sound came in. Check that this is the right microphone and that it is not muted.'),
 };
-const BLUETOOTH_NOTE = 'A Bluetooth headset microphone sounds muffled, and it makes your music tinny while it is open. A wired or built-in microphone is usually clearer.';
+const BLUETOOTH_NOTE = tl('A Bluetooth headset microphone sounds muffled, and it makes your music tinny while it is open. A wired or built-in microphone is usually clearer.');
 
 function micRows(s) {
   let list = [...(s.micPriority || [])];
@@ -1318,19 +1321,19 @@ function micRows(s) {
       h(
         'div',
         { class: 'mic-item' },
-        h('span', { class: 'mic-name', text: name + (here.has(name) ? '' : ' (not connected)') }),
-        tool('Move up', '↑', () => change(list.map((_, k) => list[k === i - 1 ? i : k === i ? i - 1 : k])), i === 0),
-        tool('Move down', '↓', () => change(list.map((_, k) => list[k === i + 1 ? i : k === i ? i + 1 : k])), i === list.length - 1),
-        tool('Remove', '✕', () => change(list.filter((_, k) => k !== i)))
+        h('span', { class: 'mic-name', text: here.has(name) ? name : t('{mic} (not connected)', { mic: name }) }),
+        tool(t('Move up'), '↑', () => change(list.map((_, k) => list[k === i - 1 ? i : k === i ? i - 1 : k])), i === 0),
+        tool(t('Move down'), '↓', () => change(list.map((_, k) => list[k === i + 1 ? i : k === i ? i + 1 : k])), i === list.length - 1),
+        tool(t('Remove'), '✕', () => change(list.filter((_, k) => k !== i)))
       )
     );
-    const add = h('select', { class: 'select', 'aria-label': 'Add a microphone' }, h('option', { value: '', text: 'Add a microphone…' }));
+    const add = h('select', { class: 'select', 'aria-label': t('Add a microphone') }, h('option', { value: '', text: t('Add a microphone…') }));
     for (const m of info.mics) if (!list.includes(m.name) && list.length < 8) add.append(h('option', { value: m.name, text: m.name }));
     add.onchange = () => add.value && change([...list, add.value]);
     order.replaceChildren(...items, add);
     const act = info.mics.find((m) => m.name === info.active);
     warn.hidden = !act?.bluetooth;
-    warn.textContent = act?.bluetooth ? `${info.active}: ${BLUETOOTH_NOTE}` : '';
+    warn.textContent = act?.bluetooth ? `${info.active}: ${t(BLUETOOTH_NOTE)}` : '';
   }
   api
     .micInfo()
@@ -1342,10 +1345,10 @@ function micRows(s) {
 
   const bar = h('span', { class: 'meter-bar' });
   const result = h('p', { class: 'hint', role: 'status' });
-  const go = h('button', { class: 'btn', type: 'button', text: 'Test microphone' });
+  const go = h('button', { class: 'btn', type: 'button', text: t('Test microphone') });
   go.onclick = async () => {
     go.disabled = true;
-    result.textContent = 'Listening for a few seconds. Say something.';
+    result.textContent = t('Listening for a few seconds. Say something.');
     micLevelSink = (rms) => {
       bar.style.width = `${Math.min(100, Math.round(Math.sqrt(Math.max(0, rms)) * 140))}%`;
     };
@@ -1353,28 +1356,28 @@ function micRows(s) {
     micLevelSink = null;
     bar.style.width = '0%';
     go.disabled = false;
-    result.textContent = r.ok ? `${r.device || 'Microphone'}: ${MIC_VERDICTS[r.verdict] || ''}${r.bluetooth ? ` ${BLUETOOTH_NOTE}` : ''}` : r.error;
+    result.textContent = r.ok ? `${r.device || t('Microphone')}: ${t(MIC_VERDICTS[r.verdict] || '')}${r.bluetooth ? ` ${t(BLUETOOTH_NOTE)}` : ''}` : r.error;
   };
 
   return [
-    setRow('Microphone order', 'If your first choice is not connected, the next one is used. Leave empty to use the microphone above.', h('div', { class: 'mic-box' }, order, warn), true),
-    setRow('Test microphone', 'Shows the level for a few seconds. Nothing is recorded or sent.', h('div', { class: 'mic-box' }, h('div', { class: 'btn-line' }, go, h('span', { class: 'meter' }, bar)), result), true),
+    setRow(t('Microphone order'), t('If your first choice is not connected, the next one is used. Leave empty to use the microphone above.'), h('div', { class: 'mic-box' }, order, warn), true),
+    setRow(t('Test microphone'), t('Shows the level for a few seconds. Nothing is recorded or sent.'), h('div', { class: 'mic-box' }, h('div', { class: 'btn-line' }, go, h('span', { class: 'meter' }, bar)), result), true),
   ];
 }
 
 function hotkeyButton(name) {
-  const b = h('button', { class: 'hk-btn', type: 'button', title: 'Click, then press the new keys' }, keycaps(S.settings.hotkeys[name]));
+  const b = h('button', { class: 'hk-btn', type: 'button', title: t('Click, then press the new keys') }, keycaps(S.settings.hotkeys[name]));
   b.onclick = async () => {
     b.dataset.rec = 'true';
-    b.replaceChildren(h('span', { text: 'Press the keys, then release' }));
+    b.replaceChildren(h('span', { text: t('Press the keys, then release') }));
     const combo = await api.recordHotkey();
     b.dataset.rec = 'false';
     if (combo && combo.length) {
       const hasMod = combo.some((k) => ['Ctrl', 'Alt', 'Meta'].includes(k)) || combo.some((k) => /^F\d+$/.test(k));
-      if (!hasMod) note('Use Ctrl, Alt or Win in a shortcut so it does not block typing');
+      if (!hasMod) note(t('Use Ctrl, Alt or Win in a shortcut so it does not block typing'));
       else {
         await save({ hotkeys: { [name]: combo } });
-        note('Shortcut saved');
+        note(t('Shortcut saved'));
       }
     }
     b.replaceChildren(keycaps(S.settings.hotkeys[name]));
@@ -1407,9 +1410,9 @@ function modelSelect(kind, key) {
 // Cleanup, formatting, translation and commands can go to another provider.
 // Gemini Live always does the real-time transcript.
 const PROVIDERS = [
-  ['gemini', 'Gemini', 'Gemini does everything, with the key above.'],
-  ['openai', 'OpenAI-compatible', 'Any server with the OpenAI chat API: OpenAI, Groq, OpenRouter, or a model running on this PC.'],
-  ['anthropic', 'Anthropic', 'Claude writes the text. It cannot listen, so recordings still go to Gemini.'],
+  ['gemini', 'Gemini', tl('Gemini does everything, with the key above.')],
+  ['openai', 'OpenAI-compatible', tl('Any server with the OpenAI chat API: OpenAI, Groq, OpenRouter, or a model running on this PC.')],
+  ['anthropic', 'Anthropic', tl('Claude writes the text. It cannot listen, so recordings still go to Gemini.')],
 ];
 const OPENAI_PRESETS = [
   ['OpenAI', 'https://api.openai.com/v1'],
@@ -1418,7 +1421,7 @@ const OPENAI_PRESETS = [
   ['Ollama', 'http://localhost:11434/v1'],
   ['LM Studio', 'http://localhost:1234/v1'],
 ];
-const MODEL_HINT = { openai: 'For example gpt-4o-mini', anthropic: 'For example claude-haiku-5-5' };
+const MODEL_HINT = { openai: tl('For example gpt-4o-mini'), anthropic: tl('For example claude-haiku-5-5') };
 let providerModels = {};
 
 function providerName() {
@@ -1428,23 +1431,23 @@ function providerName() {
     try {
       return new URL(S.settings.openaiBaseUrl).host;
     } catch {
-      return 'your OpenAI-compatible server';
+      return t('your OpenAI-compatible server');
     }
   }
   return null;
 }
 
 function providerKeyForm(p, onDone) {
-  const input = h('input', { class: 'input', type: 'password', placeholder: 'Paste your API key', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'API key' });
+  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('API key') });
   const err = h('p', { class: 'error-text' });
-  const btn = h('button', { class: 'btn primary', type: 'button', text: 'Save key' });
+  const btn = h('button', { class: 'btn primary', type: 'button', text: t('Save key') });
   const submit = async () => {
     err.textContent = '';
     btn.disabled = true;
-    btn.textContent = 'Checking';
+    btn.textContent = t('Checking');
     const r = await api.setProviderKey(p, input.value);
     btn.disabled = false;
-    btn.textContent = 'Save key';
+    btn.textContent = t('Save key');
     if (!r.ok) {
       err.textContent = r.error;
       return;
@@ -1452,7 +1455,7 @@ function providerKeyForm(p, onDone) {
     input.value = '';
     S.providerKeys = r.providerKeys;
     if (r.models && r.models.length) providerModels[p] = r.models;
-    note('Key saved');
+    note(t('Key saved'));
     onDone();
   };
   btn.onclick = submit;
@@ -1462,11 +1465,11 @@ function providerKeyForm(p, onDone) {
 
 function providerKeyRow(p, redraw) {
   const hint = (S.providerKeys || {})[p];
-  const sub = p === 'openai' ? 'A server on this PC may need none. ' : '';
-  if (!hint) return setRow('API key', sub + (S.encryption ? 'Encrypted with your Windows account.' : 'Kept in memory until you quit.'), providerKeyForm(p, redraw), true);
+  const sub = p === 'openai' ? t('A server on this PC may need none.') + ' ' : '';
+  if (!hint) return setRow(t('API key'), sub + (S.encryption ? t('Encrypted with your Windows account.') : t('Kept in memory until you quit.')), providerKeyForm(p, redraw), true);
   return setRow(
-    'API key',
-    S.encryption ? 'Encrypted with your Windows account.' : 'Kept in memory until you quit.',
+    t('API key'),
+    S.encryption ? t('Encrypted with your Windows account.') : t('Kept in memory until you quit.'),
     h(
       'ul',
       { class: 'key-list' },
@@ -1477,7 +1480,7 @@ function providerKeyRow(p, redraw) {
         h('button', {
           class: 'ghost icon-btn',
           type: 'button',
-          'aria-label': `Remove key ${hint}`,
+          'aria-label': t('Remove key {key}', { key: hint }),
           html: window.icon('x', 16),
           onclick: async () => {
             const r = await api.removeProviderKey(p);
@@ -1500,7 +1503,7 @@ function textSetting(key, attrs, refuse, onSaved) {
     const saved = (await save({ [key]: want }))[key];
     input.value = saved;
     if (saved !== want.replace(/\/+$/, '')) note(refuse);
-    else note('Saved');
+    else note(t('Saved'));
     if (onSaved) await onSaved();
   });
   return input;
@@ -1520,7 +1523,7 @@ function providerModelInput(p, key) {
       }
     });
   }
-  return h('div', { class: 'full' }, textSetting(key, { placeholder: MODEL_HINT[p], list: id, 'aria-label': 'Model' }, 'Use the model name the provider gives, without spaces'), list);
+  return h('div', { class: 'full' }, textSetting(key, { placeholder: MODEL_HINT[p] && t(MODEL_HINT[p]), list: id, 'aria-label': t('Model') }, t('Use the model name the provider gives, without spaces')), list);
 }
 
 function providerSection() {
@@ -1530,7 +1533,7 @@ function providerSection() {
     const p = s.provider;
     const rows = [
       setRow(
-        'Writing provider',
+        t('Writing provider'),
         null,
         h(
           'div',
@@ -1543,7 +1546,7 @@ function providerSection() {
               draw();
             }
           ),
-          h('p', { class: 'engine-desc', text: PROVIDERS.find((x) => x[0] === p)[2] })
+          h('p', { class: 'engine-desc', text: t(PROVIDERS.find((x) => x[0] === p)[2]) })
         ),
         true
       ),
@@ -1555,7 +1558,7 @@ function providerSection() {
         S.providerKeys = (await api.state()).providerKeys;
         draw();
       };
-      const url = textSetting('openaiBaseUrl', { placeholder: 'https://api.openai.com/v1', 'aria-label': 'Base URL', type: 'url' }, 'Use an https:// address, or http:// only for a server on this PC', addressChanged);
+      const url = textSetting('openaiBaseUrl', { placeholder: 'https://api.openai.com/v1', 'aria-label': t('Base URL'), type: 'url' }, 'Use an https:// address, or http:// only for a server on this PC', addressChanged);
       const presets = h(
         'div',
         { class: 'field-row gap-top' },
@@ -1572,18 +1575,18 @@ function providerSection() {
         )
       );
       rows.push(
-        setRow('Base URL', 'The address before /chat/completions. Changing it removes the saved key.', h('div', { class: 'full' }, url, presets), true),
-        setRow('Model', 'The model that writes the text.', providerModelInput('openai', 'openaiModel'), true),
+        setRow(t('Base URL'), t('The address before /chat/completions. Changing it removes the saved key.'), h('div', { class: 'full' }, url, presets), true),
+        setRow(t('Model'), t('The model that writes the text.'), providerModelInput('openai', 'openaiModel'), true),
         providerKeyRow('openai', draw),
-        setRow('Send recordings too', 'Only for a model that accepts audio input. Otherwise Gemini listens to recordings.', sw(s.openaiAudio, (v) => save({ openaiAudio: v }), 'Send recordings to this provider'))
+        setRow(t('Send recordings too'), t('Only for a model that accepts audio input. Otherwise Gemini listens to recordings.'), sw(s.openaiAudio, (v) => save({ openaiAudio: v }), t('Send recordings to this provider')))
       );
     } else if (p === 'anthropic') {
-      rows.push(setRow('Model', 'The Claude model that writes the text.', providerModelInput('anthropic', 'anthropicModel'), true), providerKeyRow('anthropic', draw));
+      rows.push(setRow(t('Model'), t('The Claude model that writes the text.'), providerModelInput('anthropic', 'anthropicModel'), true), providerKeyRow('anthropic', draw));
     }
     wrap.replaceChildren(
-      h('div', { class: 'section-head' }, h('h2', { text: 'Writing' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Writing') })),
       h('div', { class: 'card rows' }, rows),
-      h('p', { class: 'hint gap-top', text: 'Real-time transcription always uses Gemini Live, so Vocalis still needs a Gemini key.' })
+      h('p', { class: 'hint gap-top', text: t('Real-time transcription always uses Gemini Live, so Vocalis still needs a Gemini key.') })
     );
   };
   draw();
@@ -1592,7 +1595,7 @@ function providerSection() {
 
 function settings() {
   const s = S.settings;
-  const out = [pageHead('Settings')];
+  const out = [pageHead(t('Settings'))];
 
   // API keys: the one in use first in line; when it runs out of quota or stops
   // working, Vocalis moves on to the next, round robin.
@@ -1609,14 +1612,14 @@ function settings() {
           'li',
           { class: k.active ? 'active' : '' },
           h('span', { class: 'key-state' }, ic(k.active ? 'check' : 'key-round', 16), h('span', { class: 'mono', text: k.hint })),
-          k.active ? h('span', { class: 'tag', text: 'In use' }) : h('span', { class: 'tag muted', text: `Backup ${i + 1}` }),
+          k.active ? h('span', { class: 'tag', text: t('In use') }) : h('span', { class: 'tag muted', text: t('Backup {n}', { n: i + 1 }) }),
           h('button', {
             class: 'ghost icon-btn',
             type: 'button',
-            'aria-label': `Remove key ${k.hint}`,
+            'aria-label': t('Remove key {key}', { key: k.hint }),
             html: window.icon('x', 16),
             onclick: async () => {
-              if (keys.length === 1 && !(await ask({ title: 'Remove your only key?', text: 'Dictation stops until you add one.', ok: 'Remove', danger: true }))) return;
+              if (keys.length === 1 && !(await ask({ title: t('Remove your only key?'), text: t('Dictation stops until you add one.'), ok: t('Remove'), danger: true }))) return;
               const r = await api.removeKey(i);
               Object.assign(S, { hasKey: r.hasKey, keyHint: r.keyHint, keys: r.keys });
               renderChrome();
@@ -1636,7 +1639,7 @@ function settings() {
         : h('button', {
             class: 'btn',
             type: 'button',
-            html: window.icon('plus', 16) + '<span>Add another key</span>',
+            html: window.icon('plus', 16) + '<span>' + t('Add another key') + '</span>',
             disabled: keys.length >= 10,
             onclick: () => {
               adding = true;
@@ -1658,38 +1661,38 @@ function settings() {
         { class: 'card rows' },
         S.hasKey
           ? setRow(
-              keys.length > 1 ? `API keys (${keys.length})` : 'API key',
-              (S.encryption ? 'Encrypted with your Windows account. ' : 'Kept in memory until you quit. ') +
-                'Add more keys and Vocalis switches to the next one by itself when a key runs out of quota or stops working.',
+              keys.length > 1 ? t('API keys ({n})', { n: keys.length }) : t('API key'),
+              (S.encryption ? t('Encrypted with your Windows account.') : t('Kept in memory until you quit.')) + ' ' +
+                t('Add more keys and Vocalis switches to the next one by itself when a key runs out of quota or stops working.'),
               keyBlock,
               true
             )
           : setRow(
-              'API key',
+              t('API key'),
               null,
-              h('div', { class: 'full' }, keyForm(() => refreshState(true)), h('button', { class: 'link hint gap-top', type: 'button', text: 'Get a free key from Google AI Studio', onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
+              h('div', { class: 'full' }, keyForm(() => refreshState(true)), h('button', { class: 'link hint gap-top', type: 'button', text: t('Get a free key from Google AI Studio'), onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
               true
             ),
         setRow(
-          'Engine',
+          t('Engine'),
           null,
           h(
             'div',
             {},
             seg(
-              ENGINES.map(([v, l]) => [v, l]),
+              ENGINES.map(([v, l]) => [v, t(l)]),
               s.engine,
               async (v) => {
                 await save({ engine: v });
-                desc.textContent = ENGINES.find((e) => e[0] === v)[2];
+                desc.textContent = t(ENGINES.find((e) => e[0] === v)[2]);
               }
             ),
-            (desc = h('p', { class: 'engine-desc', text: ENGINES.find((e) => e[0] === s.engine)[2] }))
+            (desc = h('p', { class: 'engine-desc', text: t(ENGINES.find((e) => e[0] === s.engine)[2]) }))
           ),
           true
         ),
-        setRow('Real-time model', 'Streams your voice while you speak.', modelSelect('live', 'liveModel')),
-        setRow('Writing model', s.provider === 'gemini' ? 'Cleans up, formats, translates and runs commands. Lite models answer fastest.' : 'Listens to recordings when the writing provider does not.', modelSelect('text', 'textModel'))
+        setRow(t('Real-time model'), t('Streams your voice while you speak.'), modelSelect('live', 'liveModel')),
+        setRow(t('Writing model'), s.provider === 'gemini' ? t('Cleans up, formats, translates and runs commands. Lite models answer fastest.') : t('Listens to recordings when the writing provider does not.'), modelSelect('text', 'textModel'))
       )
     )
   );
@@ -1703,8 +1706,8 @@ function settings() {
     return l ? l[1] : code;
   };
   const chips = h('div', { class: 'lang-chips' });
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search 100+ languages: Bengali, हिन्दी, Español…', 'aria-label': 'Search languages' });
-  const results = h('div', { class: 'lang-results', role: 'listbox', 'aria-label': 'Languages' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: t('Search 100+ languages: Bengali, हिन्दी, Español…'), 'aria-label': t('Search languages') });
+  const results = h('div', { class: 'lang-results', role: 'listbox', 'aria-label': t('Languages') });
   const setLangs = async (list) => {
     await save({ languages: list });
     drawChips();
@@ -1719,10 +1722,10 @@ function settings() {
               'span',
               { class: 'word' },
               h('span', { text: langName(code) }),
-              h('button', { type: 'button', 'aria-label': `Remove ${langName(code)}`, html: window.icon('x', 14), onclick: () => setLangs(sel.filter((c) => c !== code)) })
+              h('button', { type: 'button', 'aria-label': t('Remove {word}', { word: langName(code) }), html: window.icon('x', 14), onclick: () => setLangs(sel.filter((c) => c !== code)) })
             )
           )
-        : [h('span', { class: 'muted-line', text: 'None chosen: Vocalis detects the language every time.' })])
+        : [h('span', { class: 'muted-line', text: t('None chosen: Vocalis detects the language every time.') })])
     );
   };
   const drawResults = () => {
@@ -1741,7 +1744,7 @@ function settings() {
             'aria-selected': String(on),
             onclick: () => {
               if (on) return setLangs(sel.filter((c) => c !== code));
-              if (sel.length >= MAX_LANGS) return note(`Pick up to ${MAX_LANGS} languages`);
+              if (sel.length >= MAX_LANGS) return note(t('Pick up to {n} languages', { n: MAX_LANGS }));
               setLangs([...sel, code]);
             },
           },
@@ -1750,7 +1753,7 @@ function settings() {
           on ? ic('check', 14) : null
         );
       }),
-      list.length ? null : h('div', { class: 'muted-line', text: 'No language by that name.' })
+      list.length ? null : h('div', { class: 'muted-line', text: t('No language by that name.') })
     );
   };
   search.addEventListener('input', debounce(drawResults, 80));
@@ -1766,12 +1769,12 @@ function settings() {
     ? h(
         'div',
         { class: 'heard' },
-        h('span', { text: 'Heard in your dictations: ' + heard.map(([c, n]) => `${langName(c).replace(/\s*\(.*\)$/, '')} (${n})`).join(', ') }),
+        h('span', { text: t('Heard in your dictations: ') + heard.map(([c, n]) => `${langName(c).replace(/\s*\(.*\)$/, '')} (${n})`).join(', ') }),
         !S.settings.languages.length
           ? h('button', {
               class: 'btn',
               type: 'button',
-              text: 'Use these',
+              text: t('Use these'),
               onclick: async () => {
                 const codes = heard
                   .slice(0, MAX_LANGS)
@@ -1788,7 +1791,7 @@ function settings() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Language' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Language') })),
       h(
         'div',
         { class: 'card rows' },
@@ -1802,13 +1805,13 @@ function settings() {
             render(true);
           })
         ),
-        setRow('Languages you speak', 'Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.', langBoxes, true),
+        setRow(t('Languages you speak'), t('Choose the languages you dictate in, up to eight. Vocalis then catches speech that comes out in the wrong language (Bengali written in Hindi letters, Spanish spelled like English) and rechecks it against your recording. Without a choice it detects any language by itself and learns which ones you use.'), langBoxes, true),
         setRow(
-          'Write the result in',
-          'Speak in one language and get another. Banglish writes Bengali in Latin letters.',
-          seg(OUTPUTS, s.outputLanguage, (v) => save({ outputLanguage: v }))
+          t('Write the result in'),
+          t('Speak in one language and get another. Banglish writes Bengali in Latin letters.'),
+          seg(OUTPUTS.map(([v, l]) => [v, t(l)]), s.outputLanguage, (v) => save({ outputLanguage: v }))
         ),
-        setRow('Clean up my speech', 'Remove filler words, apply corrections like “no wait, 4 PM”, fix punctuation.', sw(s.cleanup, (v) => save({ cleanup: v }), 'Clean up my speech'))
+        setRow(t('Clean up my speech'), t('Remove filler words, apply corrections like “no wait, 4 PM”, fix punctuation.'), sw(s.cleanup, (v) => save({ cleanup: v }), t('Clean up my speech')))
       )
     )
   );
@@ -1818,21 +1821,21 @@ function settings() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Shortcuts' }), h('span', { class: 'hint', text: 'Click a shortcut to change it' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Shortcuts') }), h('span', { class: 'hint', text: t('Click a shortcut to change it') })),
       h(
         'div',
         { class: 'card rows' },
-        setRow('Dictate', 'Hold, speak, release.', hotkeyButton('dictate')),
-        setRow('Hands-free', 'Or double-tap the Dictate shortcut. Press Dictate once to stop.', hotkeyButton('handsFree')),
-        setRow('Command', 'Edit selected text or write something new by voice.', hotkeyButton('command')),
-        setRow('Press once to start, again to stop', 'Instead of holding Dictate. Command is still held while you speak.', sw(s.toggleMode, (v) => save({ toggleMode: v }), 'Press once to start, again to stop')),
-        setRow('Paste last dictation', 'Types your last dictation again wherever the cursor is.', h('span', { class: 'kbd-static', text: 'Alt + Shift + Z' }))
+        setRow(t('Dictate'), t('Hold, speak, release.'), hotkeyButton('dictate')),
+        setRow(t('Hands-free'), t('Or double-tap the Dictate shortcut. Press Dictate once to stop.'), hotkeyButton('handsFree')),
+        setRow(t('Command'), t('Edit selected text or write something new by voice.'), hotkeyButton('command')),
+        setRow(t('Press once to start, again to stop'), t('Instead of holding Dictate. Command is still held while you speak.'), sw(s.toggleMode, (v) => save({ toggleMode: v }), t('Press once to start, again to stop'))),
+        setRow(t('Paste last dictation'), t('Types your last dictation again wherever the cursor is.'), h('span', { class: 'kbd-static', text: 'Alt + Shift + Z' }))
       )
     )
   );
 
   // Microphone & behaviour
-  const mic = h('select', { class: 'select' }, h('option', { value: 'default', text: 'System default' }));
+  const mic = h('select', { class: 'select' }, h('option', { value: 'default', text: t('System default') }));
   mic.value = s.micDeviceId;
   mic.onchange = () => save({ micDeviceId: mic.value });
   api
@@ -1848,29 +1851,29 @@ function settings() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Dictation' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Dictation') })),
       h(
         'div',
         { class: 'card rows' },
-        setRow('Microphone', null, mic),
+        setRow(t('Microphone'), null, mic),
         ...micRows(s),
         setRow(
-          'Voice check',
-          'Read two short paragraphs, one Bangla and one English. Vocalis checks your microphone and language, and remembers words it got wrong.',
-          h('button', { class: 'btn', type: 'button', text: 'Start voice check', onclick: () => api.openSetup() })
+          t('Voice check'),
+          t('Read two short paragraphs, one Bangla and one English. Vocalis checks your microphone and language, and remembers words it got wrong.'),
+          h('button', { class: 'btn', type: 'button', text: t('Start voice check'), onclick: () => api.openSetup() })
         ),
-        setRow('Show words while I speak', 'A small caption above the recording pill.', sw(s.livePreview, (v) => save({ livePreview: v }), 'Show words while I speak')),
+        setRow(t('Show words while I speak'), t('A small caption above the recording pill.'), sw(s.livePreview, (v) => save({ livePreview: v }), t('Show words while I speak'))),
         setRow(
-          'Type while I speak',
-          'Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.',
-          sw(s.streamTyping, (v) => save({ streamTyping: v }), 'Type while I speak')
+          t('Type while I speak'),
+          t('Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.'),
+          sw(s.streamTyping, (v) => save({ streamTyping: v }), t('Type while I speak'))
         ),
         setRow(
-          'Stop hands-free when I go quiet',
-          'Ends a hands-free recording after this long without speech. Hold-to-talk is not affected.',
+          t('Stop hands-free when I go quiet'),
+          t('Ends a hands-free recording after this long without speech. Hold-to-talk is not affected.'),
           seg(
             [
-              [0, 'Off'],
+              [0, t('Off')],
               [3, '3 s'],
               [5, '5 s'],
               [10, '10 s'],
@@ -1880,25 +1883,25 @@ function settings() {
             (v) => save({ silenceStopSeconds: v })
           )
         ),
-        setRow('Sound cues', 'A soft tick when recording starts and stops.', sw(s.sounds, (v) => save({ sounds: v }), 'Sound cues')),
-        setRow('Mute other sound while I dictate', 'Silences music and videos while recording, so they do not end up in your text.', sw(s.muteAudio, (v) => save({ muteAudio: v }), 'Mute other sound while I dictate')),
-        setRow('Add a space after each dictation', 'So the next sentence does not run into this one.', sw(s.trailingSpace, (v) => save({ trailingSpace: v }), 'Trailing space')),
+        setRow(t('Sound cues'), t('A soft tick when recording starts and stops.'), sw(s.sounds, (v) => save({ sounds: v }), t('Sound cues'))),
+        setRow(t('Mute other sound while I dictate'), t('Silences music and videos while recording, so they do not end up in your text.'), sw(s.muteAudio, (v) => save({ muteAudio: v }), t('Mute other sound while I dictate'))),
+        setRow(t('Add a space after each dictation'), t('So the next sentence does not run into this one.'), sw(s.trailingSpace, (v) => save({ trailingSpace: v }), t('Trailing space'))),
         setRow(
-          'Insert text by',
-          'Typing goes straight to the cursor and never touches your clipboard. Pasting is used automatically where typing is blocked, such as apps running as administrator.',
+          t('Insert text by'),
+          t('Typing goes straight to the cursor and never touches your clipboard. Pasting is used automatically where typing is blocked, such as apps running as administrator.'),
           seg(
             [
-              ['type', 'Typing it'],
-              ['paste', 'Pasting it'],
+              ['type', t('Typing it')],
+              ['paste', t('Pasting it')],
             ],
             s.insertMethod,
             (v) => save({ insertMethod: v })
           )
         ),
-        setRow('Restore my clipboard after pasting', 'When Vocalis has to paste, it puts back what you had copied.', sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), 'Restore clipboard')),
-        setRow('Copy when there is nowhere to type', 'If the window in front has no text box, Vocalis copies the text for you to paste instead of typing into nothing. It never types a dictation into a password field.', sw(s.typingGuard, (v) => save({ typingGuard: v }), 'Copy when there is nowhere to type')),
-        setRow('Use the text around the cursor', 'Sends up to 300 characters before the cursor and 100 after it to Gemini with each dictation, so the new text continues your sentence: no capital letter mid-sentence, names spelled the same way. Never from password fields, terminals or password managers. Off by default.', sw(s.fieldContext, (v) => save({ fieldContext: v }), 'Use the text around the cursor')),
-        setRow('Start with Windows', 'Runs quietly in the tray.', sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), 'Start with Windows'))
+        setRow(t('Restore my clipboard after pasting'), t('When Vocalis has to paste, it puts back what you had copied.'), sw(s.restoreClipboard, (v) => save({ restoreClipboard: v }), t('Restore clipboard'))),
+        setRow(t('Copy when there is nowhere to type'), t('If the window in front has no text box, Vocalis copies the text for you to paste instead of typing into nothing. It never types a dictation into a password field.'), sw(s.typingGuard, (v) => save({ typingGuard: v }), t('Copy when there is nowhere to type'))),
+        setRow(t('Use the text around the cursor'), t('Sends up to 300 characters before the cursor and 100 after it to Gemini with each dictation, so the new text continues your sentence: no capital letter mid-sentence, names spelled the same way. Never from password fields, terminals or password managers. Off by default.'), sw(s.fieldContext, (v) => save({ fieldContext: v }), t('Use the text around the cursor'))),
+        setRow(t('Start with Windows'), t('Runs quietly in the tray.'), sw(s.launchAtLogin, (v) => save({ launchAtLogin: v }), t('Start with Windows')))
       )
     )
   );
@@ -1911,14 +1914,14 @@ function settings() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Updates' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Updates') })),
       h(
         'div',
         { class: 'card rows' },
         setRow(
-          'Install updates automatically',
-          'Vocalis checks for a new version every few hours, installs it when you are not dictating and starts again in the tray. Every update is signed, and Vocalis checks the signature before installing it.',
-          sw(s.autoUpdate, (v) => save({ autoUpdate: v }), 'Install updates automatically')
+          t('Install updates automatically'),
+          t('Vocalis checks for a new version every few hours, installs it when you are not dictating and starts again in the tray. Every update is signed, and Vocalis checks the signature before installing it.'),
+          sw(s.autoUpdate, (v) => save({ autoUpdate: v }), t('Install updates automatically'))
         ),
         setRow(`Vocalis ${S.version}`, null, updateCtl)
       )
@@ -1926,10 +1929,10 @@ function settings() {
   );
 
   // Privacy
-  const retention = h('select', { class: 'select' }, [7, 30, 90, 365, 0].map((d) => h('option', { value: String(d), text: d ? `${d} days` : 'Forever' })));
+  const retention = h('select', { class: 'select' }, [7, 30, 90, 365, 0].map((d) => h('option', { value: String(d), text: d ? t('{n} days', { n: d }) : t('Forever') })));
   retention.value = String(s.historyRetentionDays);
   retention.onchange = () => save({ historyRetentionDays: Number(retention.value) });
-  const audioDays = h('select', { class: 'select' }, [1, 3, 7, 14, 30, 90].map((d) => h('option', { value: String(d), text: d === 1 ? '1 day' : `${d} days` })));
+  const audioDays = h('select', { class: 'select' }, [1, 3, 7, 14, 30, 90].map((d) => h('option', { value: String(d), text: d === 1 ? t('1 day') : t('{n} days', { n: d }) })));
   audioDays.value = String(s.audioRetentionDays);
   audioDays.onchange = () => save({ audioRetentionDays: Number(audioDays.value) });
 
@@ -1937,34 +1940,34 @@ function settings() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Privacy' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Privacy') })),
       h(
         'div',
         { class: 'card rows' },
         setRow(
-          'Keep recordings',
-          'So you can retry a dictation. Encrypted with AES-256 on this PC and never uploaded anywhere except to Gemini when you retry.',
+          t('Keep recordings'),
+          t('So you can retry a dictation. Encrypted with AES-256 on this PC and never uploaded anywhere except to Gemini when you retry.'),
           seg(
             [
-              ['all', 'All'],
-              ['failed', 'Failed only'],
-              ['off', 'Off'],
+              ['all', t('All')],
+              ['failed', t('Failed only')],
+              ['off', t('Off')],
             ],
             s.keepAudio,
             (v) => save({ keepAudio: v })
           )
         ),
-        setRow('Delete recordings after', null, audioDays),
-        setRow('Keep history', 'Failed dictations are always kept until you retry or delete them.', sw(s.historyEnabled, (v) => save({ historyEnabled: v }), 'Keep history')),
-        setRow('Delete history after', null, retention),
+        setRow(t('Delete recordings after'), null, audioDays),
+        setRow(t('Keep history'), t('Failed dictations are always kept until you retry or delete them.'), sw(s.historyEnabled, (v) => save({ historyEnabled: v }), t('Keep history'))),
+        setRow(t('Delete history after'), null, retention),
         ...backupRows(),
         setRow(
-          'Erase all data',
-          'API key, history, recordings, dictionary, snippets and settings.',
+          t('Erase all data'),
+          t('API key, history, recordings, dictionary, snippets and settings.'),
           h('button', {
             class: 'btn danger',
             type: 'button',
-            text: 'Erase',
+            text: t('Erase'),
             onclick: async () => {
               if (await api.eraseAll()) {
                 modelLists = null;
@@ -1980,32 +1983,32 @@ function settings() {
   out.push(diagnosticsSection());
   out.push(labSection());
   const other = providerName();
-  out.push(h('p', { class: 'hint footnote', text: `Vocalis ${S.version}. Audio goes straight from this PC to Google’s Gemini API with your own key${other ? `, and text to ${other} with yours` : ''}. Nothing passes through any other server; update checks only ask GitHub for the newest version.` }));
+  out.push(h('p', { class: 'hint footnote', text: other ? t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key, and text to {provider} with yours. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version, provider: other }) : t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version }) }));
   return out;
 }
 
 // ---------- diagnostics ----------
 const DIAG_ROWS = [
-  ['key', 'API key', 'Gemini accepts the key you saved.'],
-  ['model', 'Models', 'The live and text models you chose are available.'],
-  ['mic', 'Microphone', 'A microphone is connected.'],
-  ['hook', 'Shortcut hook', 'Windows delivers your shortcut keys to Vocalis. If it stops, Vocalis installs it again by itself.'],
+  ['key', tl('API key'), tl('Gemini accepts the key you saved.')],
+  ['model', tl('Models'), tl('The live and text models you chose are available.')],
+  ['mic', tl('Microphone'), tl('A microphone is connected.')],
+  ['hook', tl('Shortcut hook'), tl('Windows delivers your shortcut keys to Vocalis. If it stops, Vocalis installs it again by itself.')],
 ];
-const DIAG_STATE = { ok: 'Working', bad: 'Problem', unknown: 'Not tested' };
+const DIAG_STATE = { ok: tl('Working'), bad: tl('Problem'), unknown: tl('Not tested') };
 
 // ---------- quality lab ----------
 let labProgressSink = null;
 
 const LAB_ENGINES = {
-  hybrid: ['Live words, tidied up', 'The default.'],
-  audio: ['Listen to the recording', 'Slower, can catch what the live words missed.'],
-  'live-raw': ['Live words only', 'No tidy-up at all.'],
+  hybrid: [tl('Live words, tidied up'), tl('The default.')],
+  audio: [tl('Listen to the recording'), tl('Slower, can catch what the live words missed.')],
+  'live-raw': [tl('Live words only'), tl('No tidy-up at all.')],
 };
 
 function labSection() {
   const body = h('div', { class: 'lab' });
   const out = h('div', { class: 'lab-out', role: 'status' });
-  const head = h('div', { class: 'section-head' }, h('h2', { text: 'Quality Lab' }));
+  const head = h('div', { class: 'section-head' }, h('h2', { text: t('Quality Lab') }));
   let plan = null;
   let running = false;
 
@@ -2016,16 +2019,16 @@ function labSection() {
     const pct = (v) => `${(v * 100).toFixed(1)}%`;
     const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
     const notes = [];
-    if (r.failure) notes.push(`Stopped early: ${r.failure}`);
-    else if (r.stopped) notes.push('Stopped before the end, so these numbers use fewer dictations.');
-    if (!rows.length) notes.push('Nothing could be measured.');
+    if (r.failure) notes.push(t('Stopped early: {why}', { why: r.failure }));
+    else if (r.stopped) notes.push(t('Stopped before the end, so these numbers use fewer dictations.'));
+    if (!rows.length) notes.push(t('Nothing could be measured.'));
     out.replaceChildren(
       ...(rows.length
         ? [
             h(
               'table',
               { class: 'lab-table' },
-              h('thead', {}, h('tr', {}, ...['Engine', 'Words wrong', 'Typical time', 'Requests', 'Dictations'].map((t) => h('th', { text: t })))),
+              h('thead', {}, h('tr', {}, ...[t('Engine'), t('Words wrong'), t('Typical time'), t('Requests'), t('Dictations')].map((x) => h('th', { text: x })))),
               h(
                 'tbody',
                 {},
@@ -2033,7 +2036,7 @@ function labSection() {
                   h(
                     'tr',
                     { class: x.n > 0 && x.wer === best ? 'best' : '' },
-                    h('td', {}, h('strong', { text: LAB_ENGINES[x.engine][0] }), h('div', { class: 'hint', text: LAB_ENGINES[x.engine][1] })),
+                    h('td', {}, h('strong', { text: t(LAB_ENGINES[x.engine][0]) }), h('div', { class: 'hint', text: t(LAB_ENGINES[x.engine][1]) })),
                     h('td', { text: x.n ? pct(x.wer) : '-' }),
                     h('td', { text: x.n ? secs(x.medianMs) : '-' }),
                     h('td', { text: String(x.calls) }),
@@ -2042,40 +2045,40 @@ function labSection() {
                 )
               )
             ),
-            h('p', { class: 'hint', text: '"Words wrong" is how far each engine is from the text you corrected yourself, so lower is better. Case and punctuation are not counted. Switch engine in Settings > Dictation if another one suits your voice better.' }),
+            h('p', { class: 'hint', text: t('"Words wrong" is how far each engine is from the text you corrected yourself, so lower is better. Case and punctuation are not counted. Switch engine in Settings > Dictation if another one suits your voice better.') }),
           ]
         : []),
-      ...notes.map((t) => h('p', { class: 'hint', text: t }))
+      ...notes.map((x) => h('p', { class: 'hint', text: x }))
     );
   };
 
   const paint = () => {
-    if (!plan || !plan.ok) return body.replaceChildren(h('p', { class: 'hint', text: 'Not available right now.' }));
+    if (!plan || !plan.ok) return body.replaceChildren(h('p', { class: 'hint', text: t('Not available right now.') }));
     if (!plan.enough) {
-      const why = plan.keepAudio !== 'all' ? ' Recordings are only kept for corrected dictations when "Keep recordings" is set to All.' : '';
+      const why = plan.keepAudio !== 'all' ? ' ' + t('Recordings are only kept for corrected dictations when “Keep recordings” is set to All.') : '';
       return body.replaceChildren(
-        h('p', { class: 'hint', text: `Compares the ways Vocalis can write your words, using dictations you corrected in History. You have ${plan.entries} with a recording; the test needs ${plan.min}.${why}` })
+        h('p', { class: 'hint', text: t('Compares the ways Vocalis can write your words, using dictations you corrected in History. You have {n} with a recording; the test needs {min}.', { n: plan.entries, min: plan.min }) + why })
       );
     }
     const agree = h('input', { type: 'checkbox' });
-    const go = h('button', { class: 'btn primary', type: 'button', text: 'Test on my history', disabled: true });
-    const stop = h('button', { class: 'btn', type: 'button', text: 'Stop', hidden: true });
+    const go = h('button', { class: 'btn primary', type: 'button', text: t('Test on my history'), disabled: true });
+    const stop = h('button', { class: 'btn', type: 'button', text: t('Stop'), hidden: true });
     const prog = h('span', { class: 'hint' });
     agree.onchange = () => (go.disabled = !agree.checked || running);
-    const usd = plan.usd < 0.01 ? 'under 1 cent' : `about $${plan.usd.toFixed(2)}`;
+    const usd = plan.usd < 0.01 ? t('under 1 cent') : t('about ${usd}', { usd: plan.usd.toFixed(2) });
     go.onclick = async () => {
       running = true;
       go.disabled = true;
       agree.disabled = true;
       stop.hidden = false;
       out.replaceChildren();
-      prog.textContent = 'Starting...';
-      labProgressSink = (p) => (prog.textContent = `${p.done} of ${p.total} dictations done`);
+      prog.textContent = t('Starting...');
+      labProgressSink = (p) => (prog.textContent = t('{done} of {total} dictations done', { done: p.done, total: p.total }));
       let r;
       try {
         r = await api.labRun(agree.checked);
       } catch {
-        r = { ok: false, error: 'The test could not run.' };
+        r = { ok: false, error: t('The test could not run.') };
       }
       labProgressSink = null;
       running = false;
@@ -2088,15 +2091,15 @@ function labSection() {
     };
     stop.onclick = () => {
       stop.disabled = true;
-      prog.textContent = 'Stopping after the current request...';
+      prog.textContent = t('Stopping after the current request...');
       api.labStop();
     };
     body.replaceChildren(
-      h('p', { class: 'hint', text: `Runs ${plural(plan.entries, 'dictation', 'dictations')} you corrected in History (up to 20, newest first) through each way of writing your words, and shows which one gets closest to your corrections.` }),
-      h('label', { class: 'check' }, agree, `Send ${plural(plan.entries, 'recording', 'recordings')} to Gemini again: about ${plural(plan.calls, 'request', 'requests')}, ${usd} on a paid plan (nothing on a free key).`),
+      h('p', { class: 'hint', text: t('Runs {n} corrected dictations from History (up to 20, newest first) through each way of writing your words, and shows which one gets closest to your corrections.', { n: plan.entries }) }),
+      h('label', { class: 'check' }, agree, t('Send {n} recordings to Gemini again: about {calls} requests, {usd} on a paid plan (nothing on a free key).', { n: plan.entries, calls: plan.calls, usd })),
       h('div', { class: 'btn-line' }, go, stop, prog),
       out,
-      h('p', { class: 'hint gap-top', text: 'The recordings go to your AI provider for this test, like when you dictate. The results stay on this screen: your words are not shown, logged or saved.' })
+      h('p', { class: 'hint gap-top', text: t('The recordings go to your AI provider for this test, like when you dictate. The results stay on this screen: your words are not shown, logged or saved.') })
     );
   };
   paint();
@@ -2113,44 +2116,44 @@ function labSection() {
 function diagnosticsSection() {
   const body = h('div', { class: 'card rows' });
   const times = h('div', { class: 'card rows' });
-  const button = h('button', { class: 'btn', type: 'button', text: 'Run checks' });
+  const button = h('button', { class: 'btn', type: 'button', text: t('Run checks') });
   const paintTimes = (r) => {
     const list = r ? r.timings : [];
     times.replaceChildren(
       ...(list.length
         ? [
-            setRow('Median wait', 'From the end of your speech to the text appearing.', h('span', { class: 'mono', text: `${r.medianWaitMs} ms` })),
-            ...list.map((t) =>
+            setRow(t('Median wait'), t('From the end of your speech to the text appearing.'), h('span', { class: 'mono', text: `${r.medianWaitMs} ms` })),
+            ...list.map((x) =>
               h(
                 'div',
                 { class: 'set diag-time' },
-                h('span', { class: 'mono', text: new Date(t.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
-                h('span', { class: 'hint', text: `spoke ${t.recordedMs} ms · typed after ${t.waitMs} ms · ${t.engine}` })
+                h('span', { class: 'mono', text: new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }),
+                h('span', { class: 'hint', text: t('spoke {rec} ms · typed after {wait} ms · {engine}', { rec: x.recordedMs, wait: x.waitMs, engine: x.engine }) })
               )
             ),
           ]
-        : [h('div', { class: 'empty' }, h('strong', { text: 'No dictations yet' }), 'Timings of your last 20 dictations appear here. They hold numbers only, never your words, and are forgotten when Vocalis closes.')])
+        : [h('div', { class: 'empty' }, h('strong', { text: t('No dictations yet') }), t('Timings of your last 20 dictations appear here. They hold numbers only, never your words, and are forgotten when Vocalis closes.'))])
     );
   };
   const paint = (r) => {
     body.replaceChildren(
       ...DIAG_ROWS.map(([id, title, idle]) => {
         const c = r && r[id];
-        return setRow(title, c ? c.detail : idle, c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] || c.state }) : h('span', { class: 'hint', text: '—' }));
+        return setRow(t(title), c ? c.detail : t(idle), c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] ? t(DIAG_STATE[c.state]) : c.state }) : h('span', { class: 'hint', text: '—' }));
       })
     );
     paintTimes(r);
   };
   const run = async () => {
     button.disabled = true;
-    button.textContent = 'Checking…';
+    button.textContent = t('Checking…');
     try {
       paint(await api.diagnostics(true));
     } catch {
-      note('The checks could not run');
+      note(t('The checks could not run'));
     }
     button.disabled = false;
-    button.textContent = 'Run checks';
+    button.textContent = t('Run checks');
   };
   button.onclick = run;
   paint(null);
@@ -2158,9 +2161,9 @@ function diagnosticsSection() {
   return h(
     'section',
     { class: 'section' },
-    h('div', { class: 'section-head' }, h('h2', { text: 'Diagnostics' }), button),
+    h('div', { class: 'section-head' }, h('h2', { text: t('Diagnostics') }), button),
     body,
-    h('p', { class: 'hint gap-top', text: 'The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.' }),
+    h('p', { class: 'hint gap-top', text: t('The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.') }),
     times
   );
 }
@@ -2183,19 +2186,19 @@ function backupRows() {
   };
 
   const openBackup = () => {
-    const pw = field('Password (8 or more characters)');
-    const again = field('Type it again');
-    const [hist, histLabel] = check('Include my history (the text only, never recordings)', false);
+    const pw = field(t('Password (8 or more characters)'));
+    const again = field(t('Type it again'));
+    const [hist, histLabel] = check(t('Include my history (the text only, never recordings)'), false);
     const msg = h('p', { class: 'hint', role: 'status' });
-    const save = h('button', { class: 'btn primary', type: 'button', text: 'Save backup…' });
+    const save = h('button', { class: 'btn primary', type: 'button', text: t('Save backup…') });
     save.onclick = async () => {
-      if (pw.value.length < 8) return void (msg.textContent = 'Use a password of at least 8 characters.');
-      if (pw.value !== again.value) return void (msg.textContent = 'The two passwords are different.');
+      if (pw.value.length < 8) return void (msg.textContent = t('Use a password of at least 8 characters.'));
+      if (pw.value !== again.value) return void (msg.textContent = t('The two passwords are different.'));
       save.disabled = true;
-      msg.textContent = 'Saving…';
+      msg.textContent = t('Saving…');
       try {
         const r = await api.backupSave(pw.value, hist.checked);
-        msg.textContent = r.ok ? `Saved to ${r.path}` : r.cancelled ? '' : r.error;
+        msg.textContent = r.ok ? t('Saved to {path}', { path: r.path }) : r.cancelled ? '' : r.error;
         if (r.ok) pw.value = again.value = '';
       } catch (e) {
         msg.textContent = String(e);
@@ -2203,11 +2206,11 @@ function backupRows() {
       save.disabled = false;
     };
     panel.replaceChildren(
-      h('p', { class: 'hint', text: 'Saves your settings, dictionary, snippets and corrections in one file protected by this password. Your API key is never in it. If you forget the password, nobody can open the file.' }),
+      h('p', { class: 'hint', text: t('Saves your settings, dictionary, snippets and corrections in one file protected by this password. Your API key is never in it. If you forget the password, nobody can open the file.') }),
       pw,
       again,
       histLabel,
-      h('div', { class: 'btn-line' }, save, h('button', { class: 'btn', type: 'button', text: 'Close', onclick: close })),
+      h('div', { class: 'btn-line' }, save, h('button', { class: 'btn', type: 'button', text: t('Close'), onclick: close })),
       msg
     );
     panel.hidden = false;
@@ -2216,24 +2219,24 @@ function backupRows() {
 
   const openRestore = () => {
     const msg = h('p', { class: 'hint', role: 'status' });
-    const choose = h('button', { class: 'btn primary', type: 'button', text: 'Choose backup file…' });
-    const cancel = h('button', { class: 'btn', type: 'button', text: 'Close', onclick: close });
+    const choose = h('button', { class: 'btn primary', type: 'button', text: t('Choose backup file…') });
+    const cancel = h('button', { class: 'btn', type: 'button', text: t('Close'), onclick: close });
     const body = h('div', { class: 'backup-step' });
     const showPlan = (p) => {
       const rows = [
-        ['settings', plural(p.settings, 'setting would change', 'settings would change'), p.settings > 0],
-        ['dictionary', plural(p.dictionaryNew, 'new word', 'new words'), p.dictionaryNew > 0],
-        ['snippets', plural(p.snippetsNew, 'new snippet', 'new snippets') + (p.snippetsKept ? `; ${plural(p.snippetsKept, 'phrase you already have is', 'phrases you already have are')} kept as it is` : ''), p.snippetsNew > 0],
-        ['corrections', plural(p.correctionsNew, 'new correction', 'new corrections') + (p.correctionsKept ? `; ${p.correctionsKept} you already have kept` : ''), p.correctionsNew > 0],
+        ['settings', plural(p.settings, t('setting would change'), t('settings would change')), p.settings > 0],
+        ['dictionary', plural(p.dictionaryNew, t('new word'), t('new words')), p.dictionaryNew > 0],
+        ['snippets', plural(p.snippetsNew, t('new snippet'), t('new snippets')) + (p.snippetsKept ? '; ' + t('{n} phrases you already have are kept as they are', { n: p.snippetsKept }) : ''), p.snippetsNew > 0],
+        ['corrections', plural(p.correctionsNew, t('new correction'), t('new corrections')) + (p.correctionsKept ? '; ' + t('{n} you already have are kept', { n: p.correctionsKept }) : ''), p.correctionsNew > 0],
       ];
-      if (p.hasHistory) rows.push(['history', p.historyOff ? 'History is off in Settings, so it will not be restored' : plural(p.historyNew, 'dictation you do not have yet', 'dictations you do not have yet'), p.historyNew > 0 && !p.historyOff]);
+      if (p.hasHistory) rows.push(['history', p.historyOff ? t('History is off in Settings, so it will not be restored') : plural(p.historyNew, t('dictation you do not have yet'), t('dictations you do not have yet')), p.historyNew > 0 && !p.historyOff]);
       const boxes = {};
       const lines = rows.map(([key, text, on]) => {
         const [box, label] = check(text, on, !on);
         boxes[key] = box;
         return label;
       });
-      const go = h('button', { class: 'btn primary', type: 'button', text: 'Restore the ticked items' });
+      const go = h('button', { class: 'btn primary', type: 'button', text: t('Restore the ticked items') });
       go.onclick = async () => {
         const choices = Object.fromEntries(Object.keys(boxes).map((k) => [k, boxes[k].checked]));
         go.disabled = true;
@@ -2244,10 +2247,10 @@ function backupRows() {
           return;
         }
         await refreshState(true);
-        note('Backup restored');
+        note(t('Backup restored'));
       };
-      const made = p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '';
-      body.replaceChildren(h('p', { class: 'hint', text: `Made${made ? ` on ${made}` : ''} by Vocalis ${p.app || ''}. Nothing changes until you press the button, and what you already have is never overwritten.` }), ...lines, go);
+      const made = p.createdAt ? new Date(p.createdAt).toLocaleDateString(dateLocale()) : '';
+      body.replaceChildren(h('p', { class: 'hint', text: (made ? t('Made on {date} by Vocalis {v}.', { date: made, v: p.app || '' }) : t('Made by Vocalis {v}.', { v: p.app || '' })) + ' ' + t('Nothing changes until you press the button, and what you already have is never overwritten.') }), ...lines, go);
     };
     choose.onclick = async () => {
       const r = await api.backupChoose();
@@ -2256,11 +2259,11 @@ function backupRows() {
         return;
       }
       msg.textContent = '';
-      const pw = field('Backup password');
-      const open = h('button', { class: 'btn primary', type: 'button', text: 'Open' });
+      const pw = field(t('Backup password'));
+      const open = h('button', { class: 'btn primary', type: 'button', text: t('Open') });
       const submit = async () => {
         open.disabled = true;
-        msg.textContent = 'Opening…';
+        msg.textContent = t('Opening…');
         const x = await api.backupInspect(pw.value);
         open.disabled = false;
         if (!x.ok) return void (msg.textContent = x.error);
@@ -2272,15 +2275,15 @@ function backupRows() {
       body.replaceChildren(h('p', { class: 'hint', text: r.name }), pw, open);
       pw.focus();
     };
-    panel.replaceChildren(h('p', { class: 'hint', text: 'Choose a file made by Back up. You will see what it holds before anything changes.' }), body, h('div', { class: 'btn-line' }, choose, cancel), msg);
+    panel.replaceChildren(h('p', { class: 'hint', text: t('Choose a file made by Back up. You will see what it holds before anything changes.') }), body, h('div', { class: 'btn-line' }, choose, cancel), msg);
     panel.hidden = false;
   };
 
   return [
     setRow(
-      'Back up and restore',
-      'Keep your settings, dictionary, snippets and corrections in a password-protected file, for a new PC or a fresh install.',
-      h('div', { class: 'btn-line' }, h('button', { class: 'btn', type: 'button', text: 'Back up…', onclick: openBackup }), h('button', { class: 'btn', type: 'button', text: 'Restore…', onclick: openRestore }))
+      t('Back up and restore'),
+      t('Keep your settings, dictionary, snippets and corrections in a password-protected file, for a new PC or a fresh install.'),
+      h('div', { class: 'btn-line' }, h('button', { class: 'btn', type: 'button', text: t('Back up…'), onclick: openBackup }), h('button', { class: 'btn', type: 'button', text: t('Restore…'), onclick: openRestore }))
     ),
     panel,
   ];
@@ -2290,23 +2293,23 @@ function backupRows() {
 const REPO = 'https://github.com/vocalis-labs/vocalis';
 // all-contributors types (https://allcontributors.org/docs/en/emoji-key).
 const CONTRIBUTION_NAMES = {
-  a11y: 'Accessibility',
-  bug: 'Bug reports',
-  code: 'Code',
-  content: 'Content',
-  design: 'Design',
-  doc: 'Docs',
-  ideas: 'Ideas',
-  infra: 'Infrastructure',
-  maintenance: 'Maintenance',
-  platform: 'Packaging',
-  projectManagement: 'Project management',
-  question: 'Answering questions',
-  review: 'Reviews',
-  security: 'Security',
-  test: 'Tests',
-  translation: 'Translation',
-  userTesting: 'User testing',
+  a11y: tl('Accessibility'),
+  bug: tl('Bug reports'),
+  code: tl('Code'),
+  content: tl('Content'),
+  design: tl('Design'),
+  doc: tl('Docs'),
+  ideas: tl('Ideas'),
+  infra: tl('Infrastructure'),
+  maintenance: tl('Maintenance'),
+  platform: tl('Packaging'),
+  projectManagement: tl('Project management'),
+  question: tl('Answering questions'),
+  review: tl('Reviews'),
+  security: tl('Security'),
+  test: tl('Tests'),
+  translation: tl('Translation'),
+  userTesting: tl('User testing'),
 };
 
 function initials(name) {
@@ -2323,46 +2326,46 @@ function avatar(p, size) {
 }
 
 const profileUrl = (p) => `https://github.com/${p.login}`;
-const roleText = (p) => (p.contributions || []).map((k) => CONTRIBUTION_NAMES[k] || k).join(', ');
+const roleText = (p) => (p.contributions || []).map((k) => (CONTRIBUTION_NAMES[k] ? t(CONTRIBUTION_NAMES[k]) : k)).join(', ');
 
 /** Creator and contributors, loaded live from GitHub when About opens. */
 function peopleSections() {
-  const creatorBox = h('div', { class: 'card rows' }, h('div', { class: 'set person' }, h('span', { class: 'avatar s56 skeleton' }), h('div', { class: 'hint', text: 'Loading from GitHub…' }), h('div')));
-  const heading = h('h2', { text: 'Contributors' });
+  const creatorBox = h('div', { class: 'card rows' }, h('div', { class: 'set person' }, h('span', { class: 'avatar s56 skeleton' }), h('div', { class: 'hint', text: t('Loading from GitHub…') }), h('div')));
+  const heading = h('h2', { text: t('Contributors') });
   const grid = h('div', { class: 'faces' }, ...Array.from({ length: 3 }, () => h('span', { class: 'avatar s44 skeleton' })));
   const status = h('p', { class: 'hint faces-note' });
 
   api.aboutPeople().then((r) => {
     if (!creatorBox.isConnected) return;
     const c = r.creator;
-    const face = h('button', { class: 'face', type: 'button', title: `${c.name} on GitHub`, 'aria-label': `${c.name} on GitHub`, onclick: () => api.openExternal(profileUrl(c)) }, avatar(c, 56));
+    const face = h('button', { class: 'face', type: 'button', title: t('{name} on GitHub', { name: c.name }), 'aria-label': t('{name} on GitHub', { name: c.name }), onclick: () => api.openExternal(profileUrl(c)) }, avatar(c, 56));
     creatorBox.replaceChildren(
       h(
         'div',
         { class: 'set person' },
         face,
-        h('div', {}, h('div', { class: 'row-title', text: c.name }), h('div', { class: 'row-sub', text: `@${c.login} · Created Vocalis` })),
-        h('div', { class: 'ctl' }, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(profileUrl(c)) }, 'GitHub profile', ic('arrow-up-right', 14)))
+        h('div', {}, h('div', { class: 'row-title', text: c.name }), h('div', { class: 'row-sub', text: `@${c.login} · ${t('Created Vocalis')}` })),
+        h('div', { class: 'ctl' }, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(profileUrl(c)) }, t('GitHub profile'), ic('arrow-up-right', 14)))
       )
     );
     const people = r.contributors || [];
-    heading.textContent = `Contributors (${people.length})`;
+    heading.textContent = t('Contributors ({n})', { n: people.length });
     grid.replaceChildren(
       ...people.map((p) => {
         const roles = roleText(p);
         const label = `${p.name} (@${p.login})${roles ? ` · ${roles}` : ''}`;
-        return h('button', { class: 'face', type: 'button', title: label, 'aria-label': `${p.name} on GitHub`, onclick: () => api.openExternal(profileUrl(p)) }, avatar(p, 44));
+        return h('button', { class: 'face', type: 'button', title: label, 'aria-label': t('{name} on GitHub', { name: p.name }), onclick: () => api.openExternal(profileUrl(p)) }, avatar(p, 44));
       })
     );
-    status.textContent = r.live ? 'Live from GitHub. Select a picture to open that profile.' : 'GitHub could not be reached, so this is the list built into this version.';
+    status.textContent = r.live ? t('Live from GitHub. Select a picture to open that profile.') : t('GitHub could not be reached, so this is the list built into this version.');
   }).catch(() => {
     if (!creatorBox.isConnected) return;
-    creatorBox.replaceChildren(h('div', { class: 'set' }, h('div', { class: 'hint', text: 'The creator and contributors could not be loaded. Open About again to retry.' })));
+    creatorBox.replaceChildren(h('div', { class: 'set' }, h('div', { class: 'hint', text: t('The creator and contributors could not be loaded. Open About again to retry.') })));
     grid.replaceChildren();
   });
 
   return [
-    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: 'Creator' })), creatorBox),
+    h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: t('Creator') })), creatorBox),
     h(
       'section',
       { class: 'section' },
@@ -2372,9 +2375,9 @@ function peopleSections() {
         { class: 'card rows' },
         h('div', { class: 'faces-wrap' }, grid, status),
         setRow(
-          'Help build Vocalis',
-          'Code, translations, bug reports and ideas all count. Everyone who helps appears here.',
-          h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(`${REPO}/blob/main/CONTRIBUTING.md`) }, 'How to contribute', ic('arrow-up-right', 14))
+          t('Help build Vocalis'),
+          t('Code, translations, bug reports and ideas all count. Everyone who helps appears here.'),
+          h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(`${REPO}/blob/main/CONTRIBUTING.md`) }, t('How to contribute'), ic('arrow-up-right', 14))
         )
       )
     ),
@@ -2382,12 +2385,12 @@ function peopleSections() {
 }
 
 function about() {
-  const out = [pageHead('About', 'Real-time voice typing for Windows, powered by your own Gemini API key.')];
+  const out = [pageHead(t('About'), t('Real-time voice typing for Windows, powered by your own Gemini API key.'))];
 
   const logo = document.querySelector('.brand .logo').cloneNode(true);
   logo.setAttribute('width', '48');
   logo.setAttribute('height', '48');
-  out.push(h('div', { class: 'card about-hero' }, logo, h('div', { class: 'about-name' }, h('h2', { text: 'Vocalis' }), h('p', { class: 'hint', text: `Version ${S.version}` }))));
+  out.push(h('div', { class: 'card about-hero' }, logo, h('div', { class: 'about-name' }, h('h2', { text: 'Vocalis' }), h('p', { class: 'hint', text: t('Version {v}', { v: S.version }) }))));
 
   // Check for a new version any time, without waiting for the next automatic check.
   const updateCtl = h('div', { class: 'update-ctl' });
@@ -2397,13 +2400,13 @@ function about() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Updates' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Updates') })),
       h(
         'div',
         { class: 'card rows' },
         setRow(
-          'Check for updates',
-          S.settings.autoUpdate ? 'Vocalis also checks by itself every few hours and installs new versions when you are not dictating.' : 'Automatic updates are off in Settings, so new versions install only when you choose.',
+          t('Check for updates'),
+          S.settings.autoUpdate ? t('Vocalis also checks by itself every few hours and installs new versions when you are not dictating.') : t('Automatic updates are off in Settings, so new versions install only when you choose.'),
           updateCtl,
           true
         )
@@ -2414,19 +2417,19 @@ function about() {
   out.push(...peopleSections());
 
   const link = (title, sub, url) =>
-    setRow(title, sub, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(url) }, 'Open', ic('arrow-up-right', 14)));
+    setRow(title, sub, h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal(url) }, t('Open'), ic('arrow-up-right', 14)));
   out.push(
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Links' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Links') })),
       h(
         'div',
         { class: 'card rows' },
-        link("What's new", `Release notes for version ${S.version}.`, `${REPO}/releases/tag/v${S.version}`),
-        link('Report a problem or suggest an idea', 'Opens the issue forms on GitHub.', `${REPO}/issues/new/choose`),
-        link('Source code', 'Vocalis is open source. Read the code, follow changes or help out.', REPO),
-        link('Security', 'How to report a security problem privately.', `${REPO}/security/policy`)
+        link(t('What’s new'), t('Release notes for version {v}.', { v: S.version }), `${REPO}/releases/tag/v${S.version}`),
+        link(t('Report a problem or suggest an idea'), t('Opens the issue forms on GitHub.'), `${REPO}/issues/new/choose`),
+        link(t('Source code'), t('Vocalis is open source. Read the code, follow changes or help out.'), REPO),
+        link(t('Security'), t('How to report a security problem privately.'), `${REPO}/security/policy`)
       )
     )
   );
@@ -2435,13 +2438,13 @@ function about() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'Privacy' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Privacy') })),
       h(
         'div',
         { class: 'card rows' },
-        setRow('Where your words go', `Audio and text go straight from this PC to Google’s Gemini API with your API key${providerName() ? `, and text to ${providerName()} with your key for it` : ''}, and nowhere else. Vocalis has no server, no account and no analytics.`, null),
-        setRow('Where your data is kept', 'Keys, settings, history and recordings stay on this PC, encrypted for your Windows account.', h('button', { class: 'btn', type: 'button', text: 'Open folder', title: S.dataDir || '', onclick: () => api.openDataFolder() })),
-        setRow('GitHub', 'Vocalis asks GitHub for the newest version every few hours, and for the contributor list when you open About. Nothing about you is sent.', null)
+        setRow(t('Where your words go'), providerName() ? t('Audio and text go straight from this PC to Google’s Gemini API with your API key, and text to {provider} with your key for it, and nowhere else. Vocalis has no server, no account and no analytics.', { provider: providerName() }) : t('Audio and text go straight from this PC to Google’s Gemini API with your API key, and nowhere else. Vocalis has no server, no account and no analytics.'), null),
+        setRow(t('Where your data is kept'), t('Keys, settings, history and recordings stay on this PC, encrypted for your Windows account.'), h('button', { class: 'btn', type: 'button', text: t('Open folder'), title: S.dataDir || '', onclick: () => api.openDataFolder() })),
+        setRow('GitHub', t('Vocalis asks GitHub for the newest version every few hours, and for the contributor list when you open About. Nothing about you is sent.'), null)
       )
     )
   );
@@ -2450,16 +2453,16 @@ function about() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: 'License and credits' })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('License and credits') })),
       h(
         'div',
         { class: 'card rows' },
-        link('MIT License', 'Free to use, change and share.', `${REPO}/blob/main/LICENSE`),
-        setRow('Built with', 'Google Gemini for speech and cleanup, Tauri and Rust for the app, Lucide icons (ISC), Instrument Sans, Noto Sans Bengali and Geist Mono fonts (SIL Open Font License).', null)
+        link(t('MIT License'), t('Free to use, change and share.'), `${REPO}/blob/main/LICENSE`),
+        setRow(t('Built with'), t('Google Gemini for speech and cleanup, Tauri and Rust for the app, Lucide icons (ISC), Instrument Sans, Noto Sans Bengali and Geist Mono fonts (SIL Open Font License).'), null)
       )
     )
   );
-  out.push(h('p', { class: 'hint footnote', text: '© 2026 Vocalis Labs and contributors.' }));
+  out.push(h('p', { class: 'hint footnote', text: t('© 2026 Vocalis Labs and contributors.') }));
   return out;
 }
 
@@ -2473,21 +2476,21 @@ function paintUpdate() {
   const v = u.version;
   const text =
     {
-      idle: 'Checks for updates a minute after Vocalis starts.',
-      checking: 'Checking for updates…',
-      upToDate: 'You have the newest version.',
-      available: u.portable ? `Version ${v} is out. The portable version cannot update itself.` : `Version ${v} is ready to install.`,
-      downloading: `Downloading version ${v}…`,
-      ready: `Version ${v} installs as soon as you stop dictating.`,
-      failed: `Could not check for updates: ${u.message || 'unknown error'}`,
-      off: 'Development builds do not update.',
+      idle: t('Checks for updates a minute after Vocalis starts.'),
+      checking: t('Checking for updates…'),
+      upToDate: t('You have the newest version.'),
+      available: u.portable ? t('Version {v} is out. The portable version cannot update itself.', { v }) : t('Version {v} is ready to install.', { v }),
+      downloading: t('Downloading version {v}…', { v }),
+      ready: t('Version {v} installs as soon as you stop dictating.', { v }),
+      failed: t('Could not check for updates: {why}', { why: u.message || t('unknown error') }),
+      off: t('Development builds do not update.'),
     }[u.state] || '';
   let btn = null;
   if (u.state === 'available') {
-    btn = h('button', { class: 'btn primary', type: 'button', text: u.portable ? 'Download' : 'Install now', onclick: () => api.installUpdate() });
+    btn = h('button', { class: 'btn primary', type: 'button', text: u.portable ? t('Download') : t('Install now'), onclick: () => api.installUpdate() });
   } else if (u.state !== 'off') {
     const working = u.state === 'checking' || u.state === 'downloading' || u.state === 'ready';
-    btn = h('button', { class: 'btn', type: 'button', text: 'Check for updates', disabled: working, onclick: () => api.checkUpdate() });
+    btn = h('button', { class: 'btn', type: 'button', text: t('Check for updates'), disabled: working, onclick: () => api.checkUpdate() });
   }
   updateBox.replaceChildren(h('span', { class: 'hint', role: 'status', text }), btn);
 }

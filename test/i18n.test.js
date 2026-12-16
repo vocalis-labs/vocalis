@@ -21,13 +21,13 @@ function files(dir, exts) {
 
 const unquote = (s, q) => s.replace(new RegExp('\\\\' + q, 'g'), q).replace(/\\\\/g, '\\');
 
-// Texts the code asks for: t('…') in pages, tr(lang, "…") and t("…") in Rust,
+// Texts the code asks for: t('…') and tl('…') in pages, tr(lang, "…") and t("…") in Rust,
 // and the title, tooltips and labels written in the pages' HTML.
 function usedTexts() {
   const used = new Set();
   for (const f of files(path.join(root, 'src'), ['.js'])) {
     const src = fs.readFileSync(f, 'utf8');
-    for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) used.add(unquote(m[1], "'"));
+    for (const m of src.matchAll(/\b(?:t|tl)\(\s*'((?:[^'\\]|\\.)*)'/g)) used.add(unquote(m[1], "'"));
   }
   for (const f of files(path.join(root, 'src'), ['.html'])) {
     const src = fs.readFileSync(f, 'utf8');
