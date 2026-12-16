@@ -526,6 +526,17 @@ fn hide_overlay_after(ms: u64) {
     });
 }
 
+/// The app language chosen in Settings.
+fn ui_language(app: &AppHandle) -> String {
+    state(app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .ui_language
+        .clone()
+}
+
 /// A window's title in the app language.
 fn window_title(app: &AppHandle, label: &str) -> String {
     let lang = state(app)
@@ -823,7 +834,7 @@ async fn set_key(
             if extra == Some(true) && s.key_count() > 0 {
                 if s.key_count() >= store::MAX_KEYS {
                     return Ok(
-                        json!({ "ok": false, "error": format!("Vocalis keeps up to {} keys", store::MAX_KEYS) }),
+                        json!({ "ok": false, "error": format!("Vocalis keeps up to {n} keys", n = store::MAX_KEYS) }),
                     );
                 }
                 if !s.add_api_key(k) {
@@ -1019,10 +1030,11 @@ async fn export_history(app: AppHandle, window: WebviewWindow) -> CmdResult<Stri
         .replace("-UTC", "");
     let name = format!("Vocalis history {stamp}.md");
     let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Export history");
     let picked = tokio::task::spawn_blocking(move || {
         win::save_as(
             owner as _,
-            "Export history",
+            &title,
             &dir,
             &name,
             &[("Markdown (*.md)", "*.md"), ("Text (*.txt)", "*.txt")],
@@ -1184,10 +1196,14 @@ async fn open_external(window: WebviewWindow, url: String) -> CmdResult<()> {
 #[tauri::command]
 async fn erase_all(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
     guard(&window, &["app"])?;
+    let lang = ui_language(&app);
     let ok = win::confirm(
         win::hwnd_of(&window),
-        "Erase all data",
-        "Erase your API key, history, recordings, dictionary, snippets and settings?\n\nThis cannot be undone.",
+        &i18n::tr(&lang, "Erase all data"),
+        &i18n::tr(
+            &lang,
+            "Erase your API key, history, recordings, dictionary, snippets and settings?\n\nThis cannot be undone.",
+        ),
     );
     if !ok {
         return Ok(false);
@@ -1393,8 +1409,9 @@ async fn backup_save(
         .replace("-UTC", "");
     let name = format!("Vocalis backup {stamp}.vocalis-backup");
     let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Save backup");
     let picked = tokio::task::spawn_blocking(move || {
-        win::save_as(owner as _, "Save backup", &dir, &name, &BACKUP_FILTER)
+        win::save_as(owner as _, &title, &dir, &name, &BACKUP_FILTER)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2046,7 +2063,7 @@ fn main() {
             if let Some(m) = updated {
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    TauriUi.flash("info", &format!("Vocalis updated to {}", m.version));
+                    TauriUi.flash("info", &format!("Vocalis updated to {v}", v = m.version));
                 });
             }
 

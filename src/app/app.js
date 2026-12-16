@@ -258,7 +258,7 @@ function keyForm(onDone, extra = false) {
     btn.disabled = false;
     btn.textContent = label;
     if (!r.ok) {
-      err.textContent = r.error;
+      err.textContent = tm(r.error);
       return;
     }
     input.value = '';
@@ -484,7 +484,7 @@ function entryRow(e) {
     e.words ? h('span', { class: 'mono', text: t('{n} words', { n: e.words }) }) : null,
     e.durationMs ? h('span', { class: 'mono', text: fmtSecs(e.durationMs) }) : null
   );
-  const err = (failed || partial) && e.error ? h('div', { class: 'meta err', text: e.error }) : null;
+  const err = (failed || partial) && e.error ? h('div', { class: 'meta err', text: tm(e.error) }) : null;
 
   const actions = h('div', { class: 'actions' });
   if ((failed || partial) && e.hasAudio) {
@@ -495,7 +495,7 @@ function entryRow(e) {
       const r = await api.retryHistory(e.id);
       if (r.ok) note(t('Inserted at your cursor'));
       else {
-        note(r.error || t('Retry failed'));
+        note(tm(r.error) || t('Retry failed'));
         rb.disabled = false;
         rb.lastChild.textContent = t('Retry');
       }
@@ -589,7 +589,7 @@ function startFix(e, textEl) {
     saveBtn.disabled = true;
     const r = await api.editHistory(e.id, ta.value);
     if (!r.ok) {
-      note(r.error || t('Could not save'));
+      note(tm(r.error) || t('Could not save'));
       saveBtn.disabled = false;
       return;
     }
@@ -1356,7 +1356,7 @@ function micRows(s) {
     micLevelSink = null;
     bar.style.width = '0%';
     go.disabled = false;
-    result.textContent = r.ok ? `${r.device || t('Microphone')}: ${t(MIC_VERDICTS[r.verdict] || '')}${r.bluetooth ? ` ${t(BLUETOOTH_NOTE)}` : ''}` : r.error;
+    result.textContent = r.ok ? `${r.device || t('Microphone')}: ${t(MIC_VERDICTS[r.verdict] || '')}${r.bluetooth ? ` ${t(BLUETOOTH_NOTE)}` : ''}` : tm(r.error);
   };
 
   return [
@@ -1449,7 +1449,7 @@ function providerKeyForm(p, onDone) {
     btn.disabled = false;
     btn.textContent = t('Save key');
     if (!r.ok) {
-      err.textContent = r.error;
+      err.textContent = tm(r.error);
       return;
     }
     input.value = '';
@@ -2013,13 +2013,13 @@ function labSection() {
   let running = false;
 
   const paintResults = (r) => {
-    if (!r.ok) return out.replaceChildren(h('p', { class: 'hint', text: r.error }));
+    if (!r.ok) return out.replaceChildren(h('p', { class: 'hint', text: tm(r.error) }));
     const rows = r.results.filter((x) => x.n > 0);
     const best = rows.reduce((m, x) => (m === null || x.wer < m ? x.wer : m), null);
     const pct = (v) => `${(v * 100).toFixed(1)}%`;
     const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
     const notes = [];
-    if (r.failure) notes.push(t('Stopped early: {why}', { why: r.failure }));
+    if (r.failure) notes.push(t('Stopped early: {why}', { why: tm(r.failure) }));
     else if (r.stopped) notes.push(t('Stopped before the end, so these numbers use fewer dictations.'));
     if (!rows.length) notes.push(t('Nothing could be measured.'));
     out.replaceChildren(
@@ -2139,7 +2139,7 @@ function diagnosticsSection() {
     body.replaceChildren(
       ...DIAG_ROWS.map(([id, title, idle]) => {
         const c = r && r[id];
-        return setRow(t(title), c ? c.detail : t(idle), c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] ? t(DIAG_STATE[c.state]) : c.state }) : h('span', { class: 'hint', text: '—' }));
+        return setRow(t(title), c ? tm(c.detail) : t(idle), c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] ? t(DIAG_STATE[c.state]) : c.state }) : h('span', { class: 'hint', text: '—' }));
       })
     );
     paintTimes(r);
@@ -2198,7 +2198,7 @@ function backupRows() {
       msg.textContent = t('Saving…');
       try {
         const r = await api.backupSave(pw.value, hist.checked);
-        msg.textContent = r.ok ? t('Saved to {path}', { path: r.path }) : r.cancelled ? '' : r.error;
+        msg.textContent = r.ok ? t('Saved to {path}', { path: r.path }) : r.cancelled ? '' : tm(r.error);
         if (r.ok) pw.value = again.value = '';
       } catch (e) {
         msg.textContent = String(e);
@@ -2242,7 +2242,7 @@ function backupRows() {
         go.disabled = true;
         const r = await api.backupRestore(choices);
         if (!r.ok) {
-          msg.textContent = r.error;
+          msg.textContent = tm(r.error);
           go.disabled = false;
           return;
         }
@@ -2255,7 +2255,7 @@ function backupRows() {
     choose.onclick = async () => {
       const r = await api.backupChoose();
       if (!r.ok) {
-        msg.textContent = r.cancelled ? '' : r.error;
+        msg.textContent = r.cancelled ? '' : tm(r.error);
         return;
       }
       msg.textContent = '';
@@ -2266,7 +2266,7 @@ function backupRows() {
         msg.textContent = t('Opening…');
         const x = await api.backupInspect(pw.value);
         open.disabled = false;
-        if (!x.ok) return void (msg.textContent = x.error);
+        if (!x.ok) return void (msg.textContent = tm(x.error));
         msg.textContent = '';
         showPlan(x.plan);
       };
@@ -2482,7 +2482,7 @@ function paintUpdate() {
       available: u.portable ? t('Version {v} is out. The portable version cannot update itself.', { v }) : t('Version {v} is ready to install.', { v }),
       downloading: t('Downloading version {v}…', { v }),
       ready: t('Version {v} installs as soon as you stop dictating.', { v }),
-      failed: t('Could not check for updates: {why}', { why: u.message || t('unknown error') }),
+      failed: t('Could not check for updates: {why}', { why: tm(u.message) || t('unknown error') }),
       off: t('Development builds do not update.'),
     }[u.state] || '';
   let btn = null;

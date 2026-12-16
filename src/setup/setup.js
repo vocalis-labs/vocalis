@@ -9,21 +9,21 @@ const root = document.getElementById('root');
 const PASSAGES = [
   {
     id: 'bn',
-    title: 'Read this in Bangla',
+    title: tl('Read this in Bangla'),
     titleBn: 'বাংলায় পড়ুন',
     lang: 'bn',
     text: 'আজ আকাশ নীল, রোদ খুব ভালো। আমি সকালে চা খাই, তারপর কাজে যাই। বিকালে আমি একটু বই পড়ি। রাতে আমরা সবাই একসাথে ভাত খাই। কাল আমি বাজারে যাব।',
   },
   {
     id: 'en',
-    title: 'Read this in English',
+    title: tl('Read this in English'),
     titleBn: 'ইংরেজিতে পড়ুন',
     lang: 'en',
     text: 'Today the sky is blue and the sun is warm. I drink tea in the morning, then I go to work. In the evening I read a book. At night we all eat dinner together. Tomorrow I will go to the market.',
   },
   {
     id: 'mix',
-    title: 'Now mix them, as you talk every day',
+    title: tl('Now mix them, as you talk every day'),
     titleBn: 'এবার মিশিয়ে বলুন, যেভাবে রোজ কথা বলেন',
     lang: 'bn',
     text: 'আমি আজ office এ যাব। Meeting টা দশটায়, তাই আমি একটু আগে বের হব। ফিরে এসে তোমাকে message দেব।',
@@ -236,19 +236,19 @@ function next() {
 }
 
 function welcome() {
-  const keyInput = h('input', { class: 'input', type: 'password', placeholder: 'Paste your Gemini API key', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Gemini API key' });
+  const keyInput = h('input', { class: 'input', type: 'password', placeholder: t('Paste your Gemini API key'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('Gemini API key') });
   const note = h('p', { class: 'note' });
-  const go = h('button', { class: 'btn primary', type: 'button' }, h('span', { text: S.hasKey ? 'Start' : 'Save key and start' }), icon('arrow-right'));
+  const go = h('button', { class: 'btn primary', type: 'button' }, h('span', { text: S.hasKey ? t('Start') : t('Save key and start') }), icon('arrow-right'));
   go.onclick = async () => {
     if (!S.hasKey) {
       go.disabled = true;
       note.className = 'note';
-      note.textContent = 'Checking the key…';
+      note.textContent = t('Checking the key…');
       const r = await api.setKey(keyInput.value);
       go.disabled = false;
       if (!r.ok) {
         note.className = 'note err';
-        note.textContent = r.error || 'That key did not work';
+        note.textContent = tm(r.error) || t('That key did not work');
         return;
       }
       S.hasKey = true;
@@ -257,18 +257,18 @@ function welcome() {
   };
   keyInput.onkeydown = (e) => e.key === 'Enter' && go.click();
   frame(
-    h('div', {}, h('h1', { text: 'Welcome to Vocalis' }), h('p', { class: 'lead', text: 'Speak in any app and Vocalis types it for you. This takes about two minutes: pick your languages, then read three short paragraphs aloud so Vocalis can check how it hears you.' }), h('p', { class: 'lead bn', text: 'যেকোনো অ্যাপে কথা বলুন, Vocalis লিখে দেবে। দুই মিনিট লাগবে: ভাষা বেছে নিন, তারপর তিনটি ছোট অনুচ্ছেদ জোরে পড়ুন।' })),
+    h('div', {}, h('h1', { text: t('Welcome to Vocalis') }), h('p', { class: 'lead', text: t('Speak in any app and Vocalis types it for you. This takes about two minutes: pick your languages, then read three short paragraphs aloud so Vocalis can check how it hears you.') }), I18N.lang === 'bn' ? null : h('p', { class: 'lead bn', text: 'যেকোনো অ্যাপে কথা বলুন, Vocalis লিখে দেবে। দুই মিনিট লাগবে: ভাষা বেছে নিন, তারপর তিনটি ছোট অনুচ্ছেদ জোরে পড়ুন।' })),
     S.hasKey
       ? null
       : h(
           'div',
           { class: 'card' },
-          h('p', { class: 'note', text: 'Vocalis uses your own Gemini API key. It is free to create and stays encrypted on this PC.' }),
+          h('p', { class: 'note', text: t('Vocalis uses your own Gemini API key. It is free to create and stays encrypted on this PC.') }),
           h('div', { class: 'row', style: 'margin-top:12px' }, keyInput),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'link', type: 'button', text: 'Get a free key in Google AI Studio', onclick: () => api.openExternal('https://aistudio.google.com/apikey') }), h('span', { class: 'spacer' })),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'link', type: 'button', text: t('Get a free key in Google AI Studio'), onclick: () => api.openExternal('https://aistudio.google.com/apikey') }), h('span', { class: 'spacer' })),
           note
         ),
-    h('div', { class: 'foot' }, h('button', { class: 'link', type: 'button', text: 'Skip setup', onclick: () => api.finish() }), h('span', { class: 'spacer' }), go)
+    h('div', { class: 'foot' }, h('button', { class: 'link', type: 'button', text: t('Skip setup'), onclick: () => api.finish() }), h('span', { class: 'spacer' }), go)
   );
   if (!S.hasKey) keyInput.focus();
 }
@@ -285,12 +285,12 @@ function languages() {
     })
   );
   frame(
-    h('div', {}, h('h1', { text: 'Which languages do you speak?' }), h('p', { class: 'lead', text: 'Vocalis still understands every language, but knowing yours stops it from mixing up languages that sound alike, such as Bangla and Hindi. You can add more in Settings.' }), h('p', { class: 'lead bn', text: 'আপনি কোন ভাষায় কথা বলেন? এতে বাংলা আর হিন্দি গুলিয়ে যাবে না।' })),
+    h('div', {}, h('h1', { text: t('Which languages do you speak?') }), h('p', { class: 'lead', text: t('Vocalis still understands every language, but knowing yours stops it from mixing up languages that sound alike, such as Bangla and Hindi. You can add more in Settings.') }), h('p', { class: 'lead bn', text: 'আপনি কোন ভাষায় কথা বলেন? এতে বাংলা আর হিন্দি গুলিয়ে যাবে না।' })),
     list,
     h(
       'div',
       { class: 'foot' },
-      h('button', { class: 'link', type: 'button', text: 'Back', onclick: () => ((step = 0), render()) }),
+      h('button', { class: 'link', type: 'button', text: t('Back'), onclick: () => ((step = 0), render()) }),
       h('span', { class: 'spacer' }),
       h(
         'button',
@@ -303,7 +303,7 @@ function languages() {
             next();
           },
         },
-        h('span', { text: 'Continue' }),
+        h('span', { text: t('Continue') }),
         icon('arrow-right')
       )
     )
@@ -347,8 +347,8 @@ function reading(p) {
   const meter = h('div', { class: 'meter', hidden: true }, h('i'));
   const note = h('p', { class: 'note' });
   const main = h('button', { class: 'btn primary', type: 'button' });
-  const again = h('button', { class: 'btn', type: 'button', hidden: true }, icon('rotate-ccw'), h('span', { text: 'Start over' }));
-  const nextBtn = h('button', { class: 'btn' + (results[p.id] ? ' primary' : ''), type: 'button' }, h('span', { text: step - 1 === PASSAGES.length ? 'See results' : 'Next' }), icon('arrow-right'));
+  const again = h('button', { class: 'btn', type: 'button', hidden: true }, icon('rotate-ccw'), h('span', { text: t('Start over') }));
+  const nextBtn = h('button', { class: 'btn' + (results[p.id] ? ' primary' : ''), type: 'button' }, h('span', { text: step - 1 === PASSAGES.length ? t('See results') : t('Next') }), icon('arrow-right'));
   let recording = false;
 
   const idle = () => {
@@ -359,7 +359,7 @@ function reading(p) {
     again.hidden = true;
     main.className = 'btn' + (results[p.id] ? '' : ' primary');
     main.disabled = false;
-    main.replaceChildren(icon('mic'), h('span', { text: results[p.id] ? 'Read again' : 'Start reading' }));
+    main.replaceChildren(icon('mic'), h('span', { text: results[p.id] ? t('Read again') : t('Start reading') }));
   };
   const start = async () => {
     note.className = 'note';
@@ -367,7 +367,7 @@ function reading(p) {
     const r = await api.startReading();
     if (!r.ok) {
       note.className = 'note err';
-      note.textContent = r.error;
+      note.textContent = tm(r.error);
       return;
     }
     recording = true;
@@ -376,8 +376,8 @@ function reading(p) {
     meter.hidden = false;
     again.hidden = false;
     main.className = 'btn rec';
-    main.replaceChildren(icon('check'), h('span', { text: 'I finished reading' }));
-    note.textContent = 'Read at your normal speed. Pauses are fine.';
+    main.replaceChildren(icon('check'), h('span', { text: t('I finished reading') }));
+    note.textContent = t('Read at your normal speed. Pauses are fine.');
   };
   const stop = async () => {
     recording = false;
@@ -386,13 +386,13 @@ function reading(p) {
     main.disabled = true;
     again.hidden = true;
     meter.hidden = true;
-    main.replaceChildren(h('span', { text: 'Checking…' }));
+    main.replaceChildren(h('span', { text: t('Checking…') }));
     const r = await api.stopReading(p.text);
     idle();
     if (!r.ok) {
       showText(results[p.id]?.cmp);
       note.className = 'note err';
-      note.textContent = r.error;
+      note.textContent = tm(r.error);
       return;
     }
     const cmp = compare(p.text, r.heard);
@@ -401,8 +401,8 @@ function reading(p) {
     const right = cmp.ok.filter(Boolean).length;
     note.className = 'note ' + (cmp.score >= 0.9 ? 'ok' : '');
     note.replaceChildren(
-      h('span', { class: 'score', text: `${right} of ${cmp.words.length} words right. ` }),
-      cmp.score >= 0.9 ? 'Vocalis hears you well.' : cmp.score >= 0.6 ? 'Underlined words were heard differently; you can teach Vocalis the fix at the end.' : 'Much was missed. Check the microphone in Settings, move closer and read again.'
+      h('span', { class: 'score', text: t('{right} of {total} words right.', { right, total: cmp.words.length }) + ' ' }),
+      cmp.score >= 0.9 ? t('Vocalis hears you well.') : cmp.score >= 0.6 ? t('Underlined words were heard differently; you can teach Vocalis the fix at the end.') : t('Much was missed. Check the microphone in Settings, move closer and read again.')
     );
     nextBtn.className = 'btn primary';
     main.className = 'btn';
@@ -421,14 +421,14 @@ function reading(p) {
   currentMeter = meter;
   idle();
   frame(
-    h('div', {}, h('h1', { text: p.title }), h('p', { class: 'lead bn', text: p.titleBn })),
+    h('div', {}, h('h1', { text: t(p.title) }), I18N.lang === 'bn' ? null : h('p', { class: 'lead bn', text: p.titleBn })),
     h('div', { class: 'card' }, para),
     h('div', { class: 'row' }, main, again, meter),
     note,
     h(
       'div',
       { class: 'foot' },
-      h('button', { class: 'link', type: 'button', text: 'Back', onclick: async () => (recording && (await api.cancelReading()), (step -= 1), render()) }),
+      h('button', { class: 'link', type: 'button', text: t('Back'), onclick: async () => (recording && (await api.cancelReading()), (step -= 1), render()) }),
       h('span', { class: 'spacer' }),
       nextBtn
     )
@@ -458,14 +458,14 @@ function finish() {
           return h(
             'li',
             {},
-            h('label', {}, box, h('span', { class: 'from', text: f.from }), icon('arrow-right', 14), h('span', { text: f.to }), f.script ? h('span', { class: 'hint', text: 'always write it this way' }) : null)
+            h('label', {}, box, h('span', { class: 'from', text: f.from }), icon('arrow-right', 14), h('span', { text: f.to }), f.script ? h('span', { class: 'hint', text: t('always write it this way') }) : null)
           );
         })
       )
     : null;
   const keys = (S.hotkey || 'Ctrl + Win').split(' + ').map((k) => h('kbd', { text: k }));
   const keysWithPlus = keys.flatMap((k, i) => (i ? [' + ', k] : [k]));
-  const finishBtn = h('button', { class: 'btn primary', type: 'button' }, h('span', { text: 'Start using Vocalis' }), icon('check'));
+  const finishBtn = h('button', { class: 'btn primary', type: 'button' }, h('span', { text: t('Start using Vocalis') }), icon('check'));
   finishBtn.onclick = async () => {
     finishBtn.disabled = true;
     const keep = fixes.filter((f) => f.keep).map(({ from, to }) => ({ from, to }));
@@ -476,16 +476,18 @@ function finish() {
     h(
       'div',
       {},
-      h('h1', { text: done.length ? `Vocalis heard ${Math.round(avg * 100)}% of your words right` : 'You are ready' }),
-      h('p', { class: 'lead', text: fixes.length ? 'Ticked fixes are remembered: Vocalis writes them the right way from now on. Words it heard right but wrote in the other script are listed unticked; tick them if you want that spelling every time.' : done.length ? 'Nothing to fix. Vocalis hears you well.' : 'You can run the voice check any time from Settings.' })
+      h('h1', { text: done.length ? t('Vocalis heard {pct}% of your words right', { pct: Math.round(avg * 100) }) : t('You are ready') }),
+      h('p', { class: 'lead', text: fixes.length ? t('Ticked fixes are remembered: Vocalis writes them the right way from now on. Words it heard right but wrote in the other script are listed unticked; tick them if you want that spelling every time.') : done.length ? t('Nothing to fix. Vocalis hears you well.') : t('You can run the voice check any time from Settings.') })
     ),
     list ? h('div', { class: 'card' }, list) : null,
-    h('div', { class: 'card keys' }, h('p', { class: 'note', style: 'color:var(--text)' }, 'Put your cursor anywhere, hold ', ...keysWithPlus, ' and speak. Let go and the text appears. Double-tap to keep talking hands-free; press Esc or the ✕ on the pill to cancel.')),
-    h('div', { class: 'foot' }, h('button', { class: 'link', type: 'button', text: 'Back', onclick: () => ((step -= 1), render()) }), h('span', { class: 'spacer' }), finishBtn)
+    h('div', { class: 'card keys' }, h('p', { class: 'note', style: 'color:var(--text)' }, t('Put your cursor anywhere, hold'), ' ', ...keysWithPlus, ' ', t('and speak. Let go and the text appears. Double-tap to keep talking hands-free; press Esc or the ✕ on the pill to cancel.'))),
+    h('div', { class: 'foot' }, h('button', { class: 'link', type: 'button', text: t('Back'), onclick: () => ((step -= 1), render()) }), h('span', { class: 'spacer' }), finishBtn)
   );
 }
 
-api.state().then((s) => {
-  S = s;
-  render();
-});
+I18N.load()
+  .then(() => api.state())
+  .then((s) => {
+    S = s;
+    render();
+  });

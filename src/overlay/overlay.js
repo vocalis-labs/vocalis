@@ -219,6 +219,6 @@ api.onState((s) => {
   } else if (s.state === 'recording' || s.state === 'processing') {
     setState(s.state, s);
   } else {
-    showMessage(s.state, s.message, s.detail, s.retryId);
+    showMessage(s.state, tm(s.message), tm(s.detail), s.retryId);
   }
 });

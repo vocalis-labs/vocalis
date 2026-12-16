@@ -9,11 +9,11 @@ release.
 ## [Unreleased]
 
 ### Added
-- Vocalis is starting to speak Bangla. Choose **App language** in Settings >
-  Language. The main window, the tray menu, Fix last, the window of a Mode
-  that asks first, and the recording pill are translated; first-run setup
-  and the app's own messages follow. Dates show in Bangla too. A Bangla
-  font comes with the app, so the letters look right on every PC.
+- Vocalis speaks Bangla. Choose **App language** in Settings > Language.
+  Everything is translated: the main window, first-run setup, the tray menu,
+  Fix last, the window of a Mode that asks first, the recording pill, and
+  the app's own messages and errors. Dates show in Bangla too. A Bangla font
+  comes with the app, so the letters look right on every PC.
 - Vocalis checks where the cursor is before it types. If the window in front
   has no text box (the desktop, a file list, a page you can only read), it
   copies the text and says so, instead of typing into nothing or setting off

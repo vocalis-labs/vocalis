@@ -71,6 +71,11 @@ leaves out shows in English.
 - **Add text to the interface:** write it in English inside `t('…')` in a
   page (`i18n::tr` in Rust), and add it to every language file.
   `npm run test:js` lists text that is missing from a file or no longer used.
+- **Messages from the app** (errors, the pill's notices) stay plain English
+  strings in Rust. Pages show them through `tm()`, which looks the message up
+  in the language file. A value inside a message needs a name there:
+  `format!("Could not reach {name}", name = …)` matches the entry
+  `"Could not reach {name}"`.
 
 ## Project layout
 
