@@ -135,6 +135,7 @@ pub fn defaults() -> Settings {
         ],
         modes: vec![],
         dictionary: vec![],
+        term_packs: vec![],
         snippets: vec![],
         bangla_dates: false,
         bn_numbers: crate::bn_itn::SETTINGS[0].into(),
@@ -558,6 +559,15 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
         }
         out.truncate(500);
         s.dictionary = out;
+    }
+    if let Some(arr) = i.get("termPacks").and_then(Value::as_array) {
+        let mut out: Vec<String> = Vec::new();
+        for id in arr.iter().filter_map(Value::as_str) {
+            if crate::terms::is_pack(id) && !out.iter().any(|o| o == id) {
+                out.push(id.to_string());
+            }
+        }
+        s.term_packs = out;
     }
     if let Some(arr) = i.get("snippets").and_then(Value::as_array) {
         s.snippets = arr
@@ -1776,6 +1786,21 @@ impl Drop for Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_known_term_packs_are_kept_once() {
+        let d = defaults();
+        assert!(d.term_packs.is_empty());
+        let s = sanitize(
+            &json!({ "termPacks": ["bd-money", "nope", "bd-money", 5, "bd-places"] }),
+            &d,
+        );
+        assert_eq!(s.term_packs, ["bd-money", "bd-places"]);
+        let mut old = serde_json::to_value(&d).unwrap();
+        old.as_object_mut().unwrap().remove("termPacks");
+        let back: Settings = serde_json::from_value(old).unwrap();
+        assert!(back.term_packs.is_empty());
+    }
+
     #[test]
     fn bangla_writing_choices_are_checked_and_a_mode_falls_back_on_a_bad_one() {
         let d = defaults();

@@ -124,6 +124,9 @@ pub struct Settings {
     /// The first Mode that is on and matches the window in front is used.
     pub modes: Vec<AppMode>,
     pub dictionary: Vec<String>,
+    /// Term packs that are on (`terms::packs`).
+    #[serde(default)]
+    pub term_packs: Vec<String>,
     pub snippets: Vec<Snippet>,
     /// Write `{date}` and `{time}` in snippets in Bangla.
     pub bangla_dates: bool,

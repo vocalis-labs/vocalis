@@ -27,6 +27,7 @@ mod providers;
 mod speaker;
 mod startup;
 mod store;
+mod terms;
 mod types;
 mod update;
 mod variables;
@@ -1603,6 +1604,74 @@ async fn overlay_look(window: WebviewWindow) -> CmdResult<pill::PillLook> {
     Ok(shared().pill.lock().unwrap().clone())
 }
 
+/// The term packs, for the Dictionary page.
+#[tauri::command]
+async fn term_packs(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(terms::packs_json(&ui_language(&app)))
+}
+
+const WORDS_FILTER: [(&str, &str); 1] = [("Text (*.txt; *.csv)", "*.txt;*.csv")];
+
+/// Reads words from a text file the person picks. The page adds them.
+#[tauri::command]
+async fn dictionary_import(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Import words");
+    let picked = tokio::task::spawn_blocking(move || {
+        filedialog::open(owner as _, &title, &dir, &WORDS_FILTER)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    let text = match std::fs::metadata(&path) {
+        Ok(m) if m.len() <= 1_000_000 => std::fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| format!("Could not read the file: {e}"))?,
+        Ok(_) => return Ok(json!({ "ok": false, "error": "The file is larger than 1 MB." })),
+        Err(e) => return Err(format!("Could not read the file: {e}")),
+    };
+    Ok(json!({ "ok": true, "words": terms::words_from_file(&text) }))
+}
+
+/// Saves the dictionary as a text file, one word per line.
+#[tauri::command]
+async fn dictionary_export(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let words = state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .dictionary
+        .clone();
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Save words");
+    let picked = tokio::task::spawn_blocking(move || {
+        win::save_as(
+            owner as _,
+            &title,
+            &dir,
+            "Vocalis dictionary.txt",
+            &WORDS_FILTER,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    let mut text = words.join("\r\n");
+    text.push_str("\r\n");
+    std::fs::write(&path, text).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(json!({ "ok": true, "count": words.len() }))
+}
+
 /// The ready-made looks of the pill, for Settings.
 #[tauri::command]
 async fn pill_presets(window: WebviewWindow) -> CmdResult<Value> {
@@ -2037,7 +2106,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,

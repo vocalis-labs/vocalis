@@ -232,12 +232,19 @@ fn speaker_language_rule(
 }
 
 fn vocabulary_rule(dictionary: &[String]) -> String {
-    if dictionary.is_empty() {
+    vocabulary_with_packs(dictionary, &[])
+}
+
+/// The person's own words (up to 200), then the words of the term packs
+/// that are on ([`crate::terms::pack_words`] keeps them within its limit).
+fn vocabulary_with_packs(dictionary: &[String], pack_words: &[String]) -> String {
+    if dictionary.is_empty() && pack_words.is_empty() {
         return String::new();
     }
     let list: Vec<String> = dictionary
         .iter()
         .take(200)
+        .chain(pack_words)
         .map(|w| json_string(w))
         .collect();
     format!(
@@ -301,6 +308,8 @@ pub struct DictationOpts {
     /// Bangla writing choices, "" for as said ([`bengali_rule`]).
     pub bn_address: String,
     pub bn_form: String,
+    /// Words of the term packs that are on, not already in the dictionary.
+    pub pack_words: Vec<String>,
     /// How English words inside other languages are written ([`english_words_rule`]).
     pub english_words: String,
 }
@@ -322,6 +331,7 @@ impl Default for DictationOpts {
             instructions: String::new(),
             bn_address: String::new(),
             bn_form: String::new(),
+            pack_words: Vec::new(),
             english_words: String::new(),
         }
     }
@@ -349,7 +359,7 @@ pub fn dictation_system(o: &DictationOpts) -> String {
         english_words_rule(&o.english_words, &o.output_language),
         style_rule(&o.style),
         speaker_language_rule(&o.languages, &o.usual, o.from_audio, o.with_hint),
-        vocabulary_rule(&o.dictionary),
+        vocabulary_with_packs(&o.dictionary, &o.pack_words),
         corrections_rule(&o.corrections),
         bengali_rule(&o.bn_address, &o.bn_form, &o.output_language),
         if o.near_cursor { NEAR_CURSOR_RULE } else { "" },
