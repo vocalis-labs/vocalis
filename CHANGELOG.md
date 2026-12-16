@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-16
+
 ### Fixed
 - Rarely, text typed while you still held the shortcut turned into Windows
   shortcuts (for example Win+A opening Quick Settings) when the PC was busy.
@@ -228,7 +230,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/vocalis-labs/vocalis/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/vocalis-labs/vocalis/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/vocalis-labs/vocalis/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/vocalis-labs/vocalis/compare/v1.5.2...v1.6.0
