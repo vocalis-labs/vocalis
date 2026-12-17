@@ -4,3 +4,4 @@
 *.icns binary
 *.woff2 binary
 *.wav binary
+*.cmd text eol=crlf
