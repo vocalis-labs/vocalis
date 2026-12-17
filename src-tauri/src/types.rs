@@ -164,6 +164,13 @@ pub struct Settings {
     /// 127.0.0.1 (off by default, see `local_api`).
     #[serde(default)]
     pub local_api: bool,
+    /// Who turns speech into text: "gemini" (default) or "local", whisper.cpp
+    /// on this PC, where the recording never leaves it (see `local`).
+    #[serde(default = "default_speech_engine")]
+    pub speech_engine: String,
+    /// The local model ("whisper-base"), or "" for the one suggested for this PC.
+    #[serde(default)]
+    pub local_model: String,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,
@@ -269,6 +276,10 @@ pub fn now_ms() -> i64 {
 /// The keyboard hook ignores events carrying it, so our own typing can never
 /// trigger or end a dictation.
 pub const INJECTED_TAG: usize = 0x564F_4341; // "VOCA"
+
+fn default_speech_engine() -> String {
+    "gemini".into()
+}
 
 fn default_ui_language() -> String {
     "en".into()

@@ -99,6 +99,10 @@ colours, size, shape and place at the top or bottom of the screen.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
 - Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in.
+- Speech to text on this PC (optional; Gemini is the default): Whisper writes your voice on
+  your computer, so the recording never leaves it and dictation works offline and without a
+  key. Small downloads (from 31 MB), chosen for your PC, checked before every use. See
+  [docs/LOCAL-ENGINE.md](docs/LOCAL-ENGINE.md).
 - Command line and MCP server (off by default): scripts and AI agents such as Claude Code ask
   Vocalis for one dictation or a file's transcript. See [docs/COMMAND-LINE.md](docs/COMMAND-LINE.md).
 - Agent brief style: thinking out loud to an AI assistant becomes a clear prompt, goal first, then the details and requirements, with every fact kept and nothing added.
@@ -166,7 +170,12 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 
 ## Privacy
 
-- Audio and text go only to Google's Gemini API, using your API key, under
+- With Speech to text set to On this PC, the recording is written on your PC and never
+  sent anywhere; only the written text goes to the writing model, and only when you have a
+  key and clean-up or translation is on. The engine and models are downloaded once from
+  GitHub (vocalis-labs/vocalis) and Hugging Face, pinned to fixed versions and checked
+  against SHA-256 hashes built into Vocalis.
+- Otherwise, audio and text go only to Google's Gemini API, using your API key, under
   [Google's terms](https://ai.google.dev/gemini-api/terms). With a free key Google may use
   the data to improve its products; use a paid key if that matters to you.
 - If you choose another writing provider in Settings (an OpenAI-compatible server or

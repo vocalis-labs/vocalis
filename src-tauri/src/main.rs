@@ -19,6 +19,7 @@ mod i18n;
 mod input;
 mod lang;
 mod live;
+mod local;
 mod local_api;
 mod memory;
 mod mics;
@@ -37,6 +38,7 @@ mod update;
 mod variables;
 mod voice;
 mod wav;
+mod whisper;
 mod win;
 
 #[cfg(debug_assertions)]
@@ -2038,6 +2040,127 @@ async fn file_transcribe(
     }
 }
 
+/// The local engine's download in progress: its cancel switch and where it is.
+struct LocalDownload {
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    progress: Value,
+}
+
+static LOCAL_DL: std::sync::LazyLock<Mutex<LocalDownload>> = std::sync::LazyLock::new(|| {
+    Mutex::new(LocalDownload {
+        cancel: None,
+        progress: Value::Null,
+    })
+});
+
+/// This PC, the local files and the suggestion, for Settings.
+#[tauri::command]
+async fn local_state(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let chosen = state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .local_model
+        .clone();
+    let mut v = tauri::async_runtime::spawn_blocking(move || local::status(&chosen))
+        .await
+        .map_err(|e| e.to_string())?;
+    v["progress"] = LOCAL_DL.lock().unwrap().progress.clone();
+    Ok(v)
+}
+
+/// Downloads the runtime for this CPU and one model, each checked against
+/// its pinned SHA-256. Progress goes to the page as "localprogress" events.
+#[tauri::command]
+async fn local_download(app: AppHandle, window: WebviewWindow, model: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let Some(m) = local::model(&model) else {
+        return Ok(json!({ "ok": false, "error": "Unknown model" }));
+    };
+    let Some(rt) = local::runtime() else {
+        return Ok(
+            json!({ "ok": false, "error": "This computer's processor is too old for the local engine" }),
+        );
+    };
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut dl = LOCAL_DL.lock().unwrap();
+        if dl.cancel.is_some() {
+            return Ok(json!({ "ok": false, "error": "A download is running already." }));
+        }
+        dl.cancel = Some(cancel.clone());
+    }
+    let total = rt.size + m.size;
+    let mut r = Ok(());
+    let mut before = 0;
+    for a in [rt, m] {
+        let app2 = app.clone();
+        let id = m.id;
+        let progress = move |done: u64, _: u64| {
+            let p = json!({ "model": id, "done": before + done, "total": total });
+            LOCAL_DL.lock().unwrap().progress = p.clone();
+            send_app(&app2, "localprogress", p);
+        };
+        r = local::download(a, &progress, &cancel).await;
+        if r.is_err() {
+            break;
+        }
+        before += a.size;
+    }
+    let mut dl = LOCAL_DL.lock().unwrap();
+    dl.cancel = None;
+    dl.progress = Value::Null;
+    Ok(match r {
+        Ok(()) => json!({ "ok": true }),
+        Err(_) if cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+            json!({ "ok": false, "cancelled": true })
+        }
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
+#[tauri::command]
+async fn local_cancel(window: WebviewWindow) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    if let Some(c) = LOCAL_DL.lock().unwrap().cancel.as_ref() {
+        c.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(true)
+}
+
+/// Deletes one model, or every local file when `model` is empty.
+#[tauri::command]
+async fn local_delete(window: WebviewWindow, model: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    if LOCAL_DL.lock().unwrap().cancel.is_some() {
+        return Ok(json!({ "ok": false, "error": "Wait for the download to finish." }));
+    }
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        local::delete((!model.is_empty()).then_some(model.as_str()))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match r {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
+/// Seconds this PC takes to write 10 seconds of speech with `model`.
+#[tauri::command]
+async fn local_speed(window: WebviewWindow, model: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let r = tauri::async_runtime::spawn_blocking(move || local::speed_test(&model))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(match r {
+        Ok(secs) => json!({ "ok": true, "seconds": (secs * 100.0).round() / 100.0 }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
 #[tauri::command]
 async fn file_cancel(window: WebviewWindow) -> CmdResult<bool> {
     guard(&window, &["app"])?;
@@ -2558,7 +2681,8 @@ fn main() {
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
-            set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun
+            set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
+            local_state, local_download, local_cancel, local_delete, local_speed
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

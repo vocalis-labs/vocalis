@@ -50,6 +50,17 @@ must remain.
 keystrokes (currently Windows 11 Notepad) get a paste instead; the clipboard
 is restored afterwards and the pasted text is kept out of clipboard history.
 
+## Speech to text on this PC
+
+With `speechEngine` set to `local`, the controller opens no Live stream and
+streams nothing while you talk. When the recording stops, `local.rs` hands it
+to `whisper.rs` on a blocking thread; the text then takes the same path as a
+live transcript, except that the recording is never sent: clean-up gets the
+text only, and only when a writing model has a key. `whisper.rs` loads
+whisper.cpp with `libloading` and mirrors its C structures (checked by a
+layout test); `local.rs` pins, downloads, verifies and caches the files. See
+[LOCAL-ENGINE.md](LOCAL-ENGINE.md).
+
 ## Storage and security
 
 - `store.rs` keeps settings, API keys, history and recordings in the user's
