@@ -3282,3 +3282,117 @@ async fn an_ask_mode_never_types_while_talking() {
             .any(|v| v["kind"] == "ask")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_inline_commands_off_the_name_is_typed_like_any_word() {
+    let r = rig(json!({ "streamTyping": false }));
+    *r.n.selection.lock().unwrap() = "hi sam".into();
+    r.live("vocalis make this more formal");
+    r.queue(text("Vocalis, make this more formal."));
+    r.dictate("dictate").await;
+    assert!(!r.calls()[0].0.contains("command engine"));
+    assert_eq!(
+        r.inserted(),
+        vec!["Vocalis, make this more formal. ".to_string()]
+    );
+    assert_eq!(r.n.selection_reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dictation_that_starts_with_the_name_runs_as_a_command() {
+    let r = rig(json!({ "streamTyping": false, "inlineCommands": true }));
+    *r.n.selection.lock().unwrap() = "hi sam".into();
+    r.live("Vocalis, make this more formal");
+    r.queue(text("Dear Sam,"));
+    r.dictate("dictate").await;
+    let calls = r.calls();
+    assert_eq!(calls.len(), 1, "one request: the command");
+    assert!(calls[0].0.contains("command engine"));
+    let user = calls[0].1[0]["text"].as_str().unwrap();
+    assert!(
+        user.contains("hi sam") && user.contains("make this more formal"),
+        "{user}"
+    );
+    assert!(!user.to_lowercase().contains("vocalis"), "{user}");
+    assert_eq!(r.inserted(), vec!["Dear Sam,".to_string()]);
+    assert_eq!(r.history()[0].mode, "command");
+    assert!(
+        r.ui.log
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|l| l != "review:closed")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_a_live_transcript_the_written_name_still_makes_a_command() {
+    let r = rig(json!({ "streamTyping": false, "inlineCommands": true }));
+    r.live("");
+    r.queue(text("Vocalis, write a two-word greeting."));
+    r.queue(text("Hi there"));
+    r.dictate("dictate").await;
+    let calls = r.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(!calls[0].0.contains("command engine"));
+    assert!(calls[1].0.contains("command engine"));
+    let user = calls[1].1[0]["text"].as_str().unwrap();
+    assert!(user.contains("write a two-word greeting."), "{user}");
+    assert_eq!(r.inserted(), vec!["Hi there".to_string()]);
+    assert_eq!(r.history()[0].mode, "command");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_name_in_the_first_sentence_is_never_typed_while_talking() {
+    let r = rig(json!({ "inlineCommands": true }));
+    r.arm_speech(two_sentences());
+    // The first sentence is written by the live typer; the rest is the command.
+    r.queue(text("Vocalis, make it short."));
+    r.queue(text("Short."));
+    r.c.start("dictate", true);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(r.screen(), "", "typed while talking");
+    assert_eq!(r.c.status(), "recording");
+    r.c.stop().await;
+    // Only the command's result went in.
+    assert_eq!(r.screen(), "Short.");
+    assert_eq!(r.inserted(), vec!["Short.".to_string()]);
+    let calls = r.calls();
+    assert!(
+        calls.last().unwrap().0.contains("command engine"),
+        "{calls:?}"
+    );
+    assert_eq!(r.history()[0].mode, "command");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ask_modes_question_is_never_a_command() {
+    let r = rig(json!({ "modes": [ask_mode()], "streamTyping": false, "inlineCommands": true }));
+    r.live("Vocalis, what is the capital of France");
+    r.queue(text("Vocalis, what is the capital of France?"));
+    answer_ask_when_ready(&r, "discard");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(r.ai.questions.lock().unwrap().len(), 1);
+    assert!(r.calls().iter().all(|c| !c.0.contains("command engine")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_inline_commands_on_the_name_is_in_the_vocabulary() {
+    let r = rig(json!({ "streamTyping": false, "inlineCommands": true }));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert!(r.ai.lives.lock().unwrap()[0].contains(&"Vocalis".to_string()));
+    assert!(r.calls()[0].0.contains("Vocalis"));
+    assert_eq!(r.inserted(), vec!["Hello there. ".to_string()]);
+    // Not saved into the person's own dictionary.
+    assert!(r.store.lock().unwrap().settings().dictionary.is_empty());
+
+    let off = rig(json!({ "streamTyping": false }));
+    off.live("hello there");
+    off.queue(text("Hello there."));
+    off.dictate("dictate").await;
+    assert!(!off.ai.lives.lock().unwrap()[0].contains(&"Vocalis".to_string()));
+}

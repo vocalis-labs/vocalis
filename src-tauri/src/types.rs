@@ -154,6 +154,9 @@ pub struct Settings {
     pub typing_guard: bool,
     /// Send the text around the cursor with a dictation (off by default).
     pub field_context: bool,
+    /// A dictation that starts with "Vocalis," is a command (off by default).
+    #[serde(default)]
+    pub inline_commands: bool,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,

@@ -153,6 +153,7 @@ pub fn defaults() -> Settings {
         restore_clipboard: true,
         typing_guard: true,
         field_context: false,
+        inline_commands: false,
         trailing_space: true,
         sounds: true,
         live_preview: true,
@@ -472,12 +473,13 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 16] = [
+    let bools: [(&str, &mut bool); 17] = [
         ("cleanup", &mut s.cleanup),
         ("openaiAudio", &mut s.openai_audio),
         ("restoreClipboard", &mut s.restore_clipboard),
         ("typingGuard", &mut s.typing_guard),
         ("fieldContext", &mut s.field_context),
+        ("inlineCommands", &mut s.inline_commands),
         ("trailingSpace", &mut s.trailing_space),
         ("sounds", &mut s.sounds),
         ("livePreview", &mut s.live_preview),

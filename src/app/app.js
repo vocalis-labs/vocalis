@@ -2304,6 +2304,7 @@ function settings() {
         setRow(t('Dictate'), t('Hold, speak, release.'), hotkeyButton('dictate')),
         setRow(t('Hands-free'), t('Or double-tap the Dictate shortcut. Press Dictate once to stop.'), hotkeyButton('handsFree')),
         setRow(t('Command'), t('Edit selected text or write something new by voice.'), hotkeyButton('command')),
+        setRow(t('Commands inside dictation'), t('Start a dictation with “Vocalis,” and the rest is a command, as with the Command shortcut: “Vocalis, make this more formal.” Only at the very start. Off: “Vocalis” is typed like any word.'), sw(!!s.inlineCommands, (v) => save({ inlineCommands: v }), t('Commands inside dictation'))),
         setRow(t('Press once to start, again to stop'), t('Instead of holding Dictate. Command is still held while you speak.'), sw(s.toggleMode, (v) => save({ toggleMode: v }), t('Press once to start, again to stop'))),
         setRow(t('Paste last dictation'), t('Types your last dictation again wherever the cursor is.'), h('span', { class: 'kbd-static', text: 'Alt + Shift + Z' }))
       )

@@ -8,6 +8,16 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Commands inside dictation** (Settings > Shortcuts, off by default): start
+  a dictation with "Vocalis," and the rest is a command, as with the Command
+  shortcut: "Vocalis, make this more formal" rewrites the selected text,
+  "Vocalis, write a thank-you note" writes one at the cursor. Only the very
+  start counts, the match is plain text (no model decides), and a first
+  sentence that starts with the name is never typed while you talk. While it
+  is on, "Vocalis" is added to the words Gemini listens for, and a near miss
+  such as "Vocallus," still counts; real words like "vocals" never do.
+
 ## [1.16.0] - 2026-12-17
 
 ### Added

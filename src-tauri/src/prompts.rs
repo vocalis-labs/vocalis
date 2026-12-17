@@ -486,6 +486,103 @@ pub fn resolve_style(app: Option<&AppInfo>, rules: &[AppStyleRule], default_styl
 }
 
 /// JS `[\p{L}\p{N}]` under the `iu` flags (case-closed, see memory.rs).
+/// The app's name as transcribers write it.
+const WAKE_NAMES: &[&str] = &[
+    "vocalis",
+    "vokalis",
+    "vocales",
+    "ভোকালিস",
+    "ভোকালিশ",
+    "ভোকালিজ",
+];
+/// Real words close to the name, which never count as it.
+const NOT_THE_NAME: &[&str] = &[
+    "vocal",
+    "vocals",
+    "vocally",
+    "vocalic",
+    "vocalise",
+    "vocalize",
+    "vocalised",
+    "vocalized",
+    "vocalist",
+    "vocalists",
+    "focal",
+    "focals",
+    "focally",
+];
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != b[j]))
+                .min(row[j] + 1)
+                .min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// `s` without the spaces and punctuation it starts with.
+fn skip_gap(s: &str) -> &str {
+    s.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_punctuation() || "“”‘’«»—–…।".contains(c)
+    })
+}
+
+/// When `text` starts with the app's name (optionally after "hey" or "ok"),
+/// the words after it, possibly none. A plain-text rule, never a model:
+/// - a known spelling ("Vocalis", "ভোকালিস") followed by a space,
+///   punctuation or nothing;
+/// - a near miss of "vocalis" (at most two letters off, such as "Vocallus")
+///   only when punctuation follows it, and never a real word like "vocals".
+fn after_wake_word(text: &str) -> Option<&str> {
+    let word_end = |s: &str| {
+        s.find(|c: char| !(c.is_alphabetic() || ('\u{0980}'..='\u{09FF}').contains(&c)))
+            .unwrap_or(s.len())
+    };
+    let mut s = skip_gap(text);
+    let first = &s[..word_end(s)];
+    if ["hey", "hi", "ok", "okay", "হে", "ওকে"].contains(&first.to_lowercase().as_str())
+        && first.len() < s.len()
+    {
+        s = skip_gap(&s[first.len()..]);
+    }
+    let end = word_end(s);
+    let (word, after) = (s[..end].to_lowercase(), &s[end..]);
+    let rest = skip_gap(after);
+    let sep = &after[..after.len() - rest.len()];
+    let punct = sep.chars().any(|c| !c.is_whitespace());
+    let known = WAKE_NAMES.contains(&word.as_str()) && (after.is_empty() || !sep.is_empty());
+    let near = word.is_ascii()
+        && (6..=9).contains(&word.len())
+        && word.starts_with(['v', 'f', 'b'])
+        && !NOT_THE_NAME.contains(&word.as_str())
+        && edit_distance(&word, "vocalis") <= 2
+        && punct;
+    (known || near).then_some(rest)
+}
+
+/// Whether `text` starts with the app's name, with or without words after it.
+pub fn starts_with_wake_word(text: &str) -> bool {
+    after_wake_word(text).is_some()
+}
+
+/// The command in a dictation that starts with "Vocalis,": the words after
+/// the name, or `None` when it does not start with it or nothing follows.
+pub fn inline_command(text: &str) -> Option<String> {
+    let rest = after_wake_word(text)?.trim();
+    rest.chars()
+        .any(char::is_alphanumeric)
+        .then(|| rest.to_string())
+}
+
 static WORD_CHAR_LN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\A[\p{L}\p{N}]\z").unwrap());
 
@@ -521,6 +618,61 @@ pub fn count_words(text: &str) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_dictation_that_starts_with_the_name_is_a_command() {
+        use super::{inline_command, starts_with_wake_word};
+        let cmd = |t: &str| inline_command(t);
+        assert_eq!(
+            cmd("Vocalis, make this more formal."),
+            Some("make this more formal.".into())
+        );
+        assert_eq!(
+            cmd("vocalis make this shorter"),
+            Some("make this shorter".into())
+        );
+        assert_eq!(
+            cmd("Hey Vocalis. Translate this to Bangla"),
+            Some("Translate this to Bangla".into())
+        );
+        assert_eq!(
+            cmd("OK, Vocalis: write a thank-you note"),
+            Some("write a thank-you note".into())
+        );
+        assert_eq!(
+            cmd("  “Vocalis, fix the grammar”"),
+            Some("fix the grammar”".into())
+        );
+        assert_eq!(
+            cmd("ভোকালিস, এটা ইংরেজিতে অনুবাদ করো।"),
+            Some("এটা ইংরেজিতে অনুবাদ করো।".into())
+        );
+        assert_eq!(
+            cmd("Vocales, shorten it\nplease"),
+            Some("shorten it\nplease".into())
+        );
+        // Not at the start, not the name, or nothing after it.
+        assert_eq!(cmd("I told Vocalis, make this formal"), None);
+        assert_eq!(cmd("Vocalisation is hard"), None);
+        assert_eq!(cmd("The vocalist sang"), None);
+        assert_eq!(cmd("Vocalis"), None);
+        assert_eq!(cmd("Vocalis, ..."), None);
+        assert!(starts_with_wake_word("Vocalis."));
+        assert!(starts_with_wake_word("Hey Vocalis, make"));
+        assert!(!starts_with_wake_word("Vocalistic"));
+        assert!(!starts_with_wake_word("Hello Vocalis"));
+        // Near misses a transcriber writes, only with punctuation after them.
+        assert_eq!(
+            cmd("Vocallus, translate this into French."),
+            Some("translate this into French.".into())
+        );
+        assert_eq!(cmd("Bocalis. Make it short"), Some("Make it short".into()));
+        assert_eq!(cmd("Vocallus translate this"), None);
+        assert_eq!(cmd("Vocally, she was great."), None);
+        assert_eq!(cmd("Vocals, too loud."), None);
+        assert_eq!(cmd("Focus, people."), None);
+        assert_eq!(cmd("Vocalist: Sam"), None);
+    }
+
     use super::*;
     use crate::memory::tests::Rng;
 
