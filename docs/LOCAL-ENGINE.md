@@ -46,10 +46,25 @@ For one language, faster and more accurate:
 
 The first of these adds their engine, sherpa-onnx with onnxruntime, about 18 MB.
 
+Most accurate, for strong PCs, and more languages:
+
+| Model | Download | Good for |
+|---|---|---|
+| Parakeet v3 | 641 MB | English and 24 European languages. The most accurate for English, and the best at question marks. |
+| Whisper turbo | 547 MB | Whisper's most accurate model, for languages other than English. Slow on a processor. |
+| Omnilingual | 349 MB | 1,600 languages, for those Whisper does not know. Slower, and weak for Bangla. |
+
+A model that needs more memory than the PC has is not offered for download,
+and none is loaded when free memory is short (a model needs about half its
+size again on top of its files), so a weak PC is never pushed into swapping.
+
 **Automatic** (the default choice) picks among the downloaded models by the
 languages you chose under Language: Bangla among them goes to the Bangla
-model; English alone goes to Moonshine, or to Whisper small on a PC that runs
-it and has it; anything else goes to Whisper. Settings shows, for each of your
+model (or Omnilingual without it); English alone goes to Parakeet, else to
+Moonshine, or to Whisper small on a PC that runs it and has it; only Parakeet's
+European languages go to Parakeet; a language Whisper does not know goes to
+Omnilingual; anything else goes to Whisper (turbo, when downloaded, for
+languages other than English). Settings shows, for each of your
 languages, how the model in use writes it: good or poor (measured), not
 measured (try it with your voice), not written here, or, for a one-language
 model, in that model's own letters. With Bangla and English both chosen,
@@ -75,8 +90,13 @@ release, with their licences: sherpa-onnx 2.0.4 (Apache-2.0) built with the
 static C runtime, onnxruntime 1.28.2 (MIT), Moonshine tiny English (MIT,
 Useful Sensors), and alphacep's small streaming Bangla model (Apache-2.0)
 with its encoder's matrix weights quantized to 8 bits (91 MB to 26 MB, same
-accuracy and speed). `scripts/local-models/prepare.py` rebuilds every file bit
-for bit from its pinned source.
+accuracy and speed). The larger ones are on
+[`local-models-2`](https://github.com/vocalis-labs/vocalis/releases/tag/local-models-2):
+Parakeet TDT 0.6B v3 (CC-BY-4.0, NVIDIA) and Omnilingual ASR 300M CTC v2
+(Apache-2.0, Meta), as sherpa-onnx exported them in 8 bits; Whisper turbo
+(q5_0) comes from the same pinned Hugging Face commit as the other Whisper
+models. `scripts/local-models/prepare.py` rebuilds every file of both releases
+bit for bit from its pinned source.
 
 ## Safety
 
@@ -155,6 +175,45 @@ punctuation removed before scoring:
 Through Vocalis, the Bangla model took 0.3 to 0.6 s per recording on 2
 threads and 3.7 s to load, so it loads when you start talking. It writes
 English words said within Bangla in Bangla letters.
+
+The larger models, on the same recordings:
+
+| Model | English word error | Questions marked | Bangla word / character error | Speed |
+|---|---|---|---|---|
+| Parakeet v3 | 0.0% | 30 of 40 | (not a Bangla model) | 0.35 s per English recording, 2 threads |
+| Whisper turbo | 0.0% | 15 of 40 | 110% / 88% (Devanagari) | 9.6 s per English recording, 4 threads |
+| Omnilingual | | | 36% / 10% (clean recordings) | about 0.4 times real time, 2 threads |
+| Whisper small, for comparison | 0.0% | 8 of 40 | 110% / 108% | 5.4 s (full window), 4 threads |
+
+Through speakers and a microphone, Omnilingual got most words of a Bangla
+sentence wrong that the Bangla model wrote correctly, so Settings calls its
+Bangla poor; Automatic uses it for Bangla only when the Bangla model is not
+downloaded, since Whisper does worse.
+
+Turbo's large encoder makes it slower than small on a processor with the same
+English accuracy, so Automatic uses it only for other languages, where the
+large model is known to be stronger.
+
+### Offline clean-up: measured, not added
+
+The roadmap planned an optional offline clean-up with a small language model.
+Qwen3.5 0.8B and 2B (Q4_K_M, llama.cpp) were asked to punctuate the Bangla
+model's 30 raw outputs and 10 English lines with fillers and self-corrections,
+and each answer was checked: only punctuation, letter case and filler words
+may change.
+
+| Model | Bangla kept every word | What it added | English kept every word | Time per sentence |
+|---|---|---|---|---|
+| Qwen3.5 0.8B | 20 of 30 | only a final "।", no commas | 9 of 10 | about 5 s (Bangla), 2.7 s (English) |
+| Qwen3.5 2B | 17 of 30 | a few commas | 9 of 10 | about 11 s (Bangla), 5.5 s (English) |
+
+Without the check, the 0.8B model changed words in 23 of 30 Bangla sentences
+and once dropped "I think". The local English models already punctuate, so
+the clean-up would add a 0.5 to 1.3 GB download and seconds per dictation for
+a full stop. Instead, Bangla text from the models that write no punctuation
+(the Bangla model and Omnilingual) gets its sentence end by a plain rule: a
+question mark after কি, কী or নাকি, else "।". With a key, the writing model
+still tidies the text.
 
 ## Rebuilding the engines
 

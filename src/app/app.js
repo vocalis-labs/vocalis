@@ -1636,6 +1636,15 @@ const LOCAL_MODELS = {
   'whisper-small': [tl('Whisper small'), tl('The most accurate. Needs a recent PC.')],
   'moonshine-tiny-en': [tl('Moonshine tiny (English)'), tl('English only. As accurate as Whisper base and several times faster, on any PC.')],
   'vosk-bn': [tl('Vosk small (Bangla)'), tl('Bangla only, in Bangla letters. Whisper cannot write Bangla well.')],
+  'whisper-turbo': [tl('Whisper turbo'), tl('Whisper at its most accurate, 99 languages. Needs a strong PC and 1 GB of memory.')],
+  'parakeet-v3': [tl('Parakeet v3'), tl('English and 24 European languages. The most accurate for English, and best at question marks.')],
+  'omnilingual-300m': [tl('Omnilingual'), tl('1,600 languages, for languages Whisper does not know. Slower, and weak for Bangla.')],
+};
+const LOCAL_GROUPS = {
+  every: tl('Every language'),
+  one: tl('One language, faster and more accurate'),
+  strong: tl('Most accurate, for strong PCs'),
+  more: tl('More languages'),
 };
 const LOCAL_QUALITY = {
   good: tl('good with {model}, measured'),
@@ -1754,6 +1763,8 @@ function speechSection() {
         set(info.progress);
         localProgressSink = set;
         ctl.append(h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() }));
+      } else if (!m.installed && !m.fits) {
+        status.textContent = t('Needs more memory than this PC has.');
       } else if (!m.installed) {
         ctl.append(
           h('button', {
@@ -1802,8 +1813,10 @@ function speechSection() {
       return setRow(`${t(title)} · ${mb(m.size)}`, t(about), h('div', { class: 'local-cell' }, ctl, status), false);
     };
     const group = (title) => h('div', { class: 'local-group', text: title });
-    rows.push(group(t('Every language')), ...info.models.filter((m) => !m.languages.length).map(modelRow));
-    rows.push(group(t('One language, faster and more accurate')), ...info.models.filter((m) => m.languages.length).map(modelRow));
+    for (const [g, title] of Object.entries(LOCAL_GROUPS)) {
+      const list = info.models.filter((m) => m.group === g);
+      if (list.length) rows.push(group(t(title)), ...list.map(modelRow));
+    }
     rows.push(
       h(
         'p',

@@ -1,4 +1,5 @@
-"""Rebuilds the files of Vocalis's `local-models-1` release from their sources.
+"""Rebuilds the files of Vocalis's `local-models-1` and `local-models-2` releases
+from their sources.
 
     pip install onnxruntime==1.31.1 onnx==1.23.2
     python scripts/local-models/prepare.py <empty output folder>
@@ -15,6 +16,10 @@ What it does:
   WER 19.1% against 19.3% for the original, at the same speed. Quantizing
   every operator was 3.7 times slower, so only MatMul is;
 - the licences of all of them.
+
+local-models-2 (in a subfolder of that name): Parakeet TDT 0.6B v3 (NVIDIA,
+CC-BY-4.0) and Omnilingual ASR 300M CTC v2 (Meta, Apache-2.0), as sherpa-onnx
+exported and quantized them, renamed, with their model cards and licence.
 """
 
 import hashlib
@@ -41,6 +46,16 @@ SOURCES = {
         ASR + "sherpa-onnx-streaming-zipformer-bn-vosk-2026-02-09.tar.bz2",
         87_289_525,
         "1bc89d81ee33ba7ddef8454736aeeb55e3cc1593274272485c6da342202b4b18",
+    ),
+    "parakeet": (
+        ASR + "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        488_251_891,
+        "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+    ),
+    "omnilingual": (
+        ASR + "sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-v2-int8-2026-02-05.tar.bz2",
+        292_313_120,
+        "951b32409aade32bd525310bb39e9666773ba3fc611a39e817f620936d76c631",
     ),
 }
 LICENCES = {
@@ -73,6 +88,14 @@ EXPECTED = {
     "bn-vosk-decoder.onnx": "fc03e8ca154593b95748198a56de115d4e6048d97c41692f93dfefb05f3693b4",
     "bn-vosk-joiner.onnx": "1df7319f4f9c36d7130cacaf629e1d52e904070e7a14bca9d4f209edeb162da6",
     "bn-vosk-tokens.txt": "6f3a4d64d7da07e7dd7f3fd679e07607be3ec149d1b807726dbb8bbcc80a9fe1",
+}
+EXPECTED_2 = {
+    "parakeet-v3-encoder.int8.onnx": "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
+    "parakeet-v3-decoder.int8.onnx": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+    "parakeet-v3-joiner.int8.onnx": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+    "parakeet-v3-tokens.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+    "omnilingual-300m.int8.onnx": "e3042b2f3b3ef0af2211bf99d2b4bf94a21f5ac0e9898827e7dd6d003a860e91",
+    "omnilingual-300m-tokens.txt": "7d99997ef207ff14c2cfe825f2aa037528ea250113cc3c6392bfe49326884ba6",
 }
 
 
@@ -127,6 +150,24 @@ def main():
     for name, src in copies.items():
         shutil.copyfile(src, out / name)
 
+    out2 = out / "local-models-2"
+    out2.mkdir(exist_ok=True)
+    para = folders["parakeet"]
+    omni = folders["omnilingual"]
+    copies2 = {
+        "parakeet-v3-encoder.int8.onnx": para / "encoder.int8.onnx",
+        "parakeet-v3-decoder.int8.onnx": para / "decoder.int8.onnx",
+        "parakeet-v3-joiner.int8.onnx": para / "joiner.int8.onnx",
+        "parakeet-v3-tokens.txt": para / "tokens.txt",
+        "parakeet-v3-README.md": para / "README.md",
+        "omnilingual-300m.int8.onnx": omni / "model.int8.onnx",
+        "omnilingual-300m-tokens.txt": omni / "tokens.txt",
+        "omnilingual-LICENSE.txt": omni / "LICENSE",
+        "omnilingual-README.md": omni / "README.md",
+    }
+    for name, src in copies2.items():
+        shutil.copyfile(src, out2 / name)
+
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
     quantize_dynamic(
@@ -140,9 +181,11 @@ def main():
         fetch(url, out / name, None, digest)
 
     shutil.rmtree(work)
-    bad = [n for n, d in EXPECTED.items() if sha256(out / n) != d]
-    for n in EXPECTED:
-        print(sha256(out / n), (out / n).stat().st_size, n)
+    files = [(out / n, d) for n, d in EXPECTED.items()]
+    files += [(out2 / n, d) for n, d in EXPECTED_2.items()]
+    bad = [f.name for f, d in files if sha256(f) != d]
+    for f, _ in files:
+        print(sha256(f), f.stat().st_size, f.relative_to(out))
     if bad:
         sys.exit("Different from local.rs: " + ", ".join(bad))
     print("All files match local.rs.")
