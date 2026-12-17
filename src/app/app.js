@@ -157,6 +157,7 @@ function fmtSecs(ms) {
 const VIEWS = [
   ['home', tl('Overview'), 'house'],
   ['history', tl('History'), 'history'],
+  ['files', tl('Transcribe a file'), 'file-audio'],
   ['dictionary', tl('Dictionary'), 'book-open'],
   ['memory', tl('Memory'), 'notebook-pen'],
   ['snippets', tl('Snippets'), 'quote'],
@@ -207,7 +208,7 @@ function go(id) {
 /** Draws the current page. `quiet` keeps the scroll position and skips the
  *  entrance animation: for updates of the page already on screen. */
 function render(quiet = false) {
-  const fn = { home, history, dictionary, memory, snippets, styles, settings, about, lab }[current];
+  const fn = { home, history, files, dictionary, memory, snippets, styles, settings, about, lab }[current];
   const scroller = document.getElementById('scroll');
   const top = scroller.scrollTop;
   // replaceChildren turns null into the text "null": leave empty parts out.
@@ -860,6 +861,169 @@ function insightsCard() {
     body.replaceChildren(bars, facts, apps);
   };
   return { el, reload };
+}
+
+// ---------- Transcribe a file ----------
+let fileReload = null;
+let fileProgressSink = null;
+let fileDragSink = null;
+let fileNote = '';
+let fileTimes = false;
+let fileSpeakers = false;
+
+function fmtBytes(n) {
+  const nf = new Intl.NumberFormat(dateLocale(), { maximumFractionDigits: 1 });
+  if (n >= 1e9) return `${nf.format(n / 1e9)} GB`;
+  if (n >= 1e6) return `${nf.format(n / 1e6)} MB`;
+  return `${nf.format(Math.max(1, Math.round(n / 1e3)))} KB`;
+}
+
+function fileStepText(p) {
+  if (!p || !p.step) return t('Starting');
+  if (p.step === 'upload') return t('Uploading the file: {pct}%', { pct: p.total ? Math.floor((p.done / p.total) * 100) : 0 });
+  if (p.step === 'prepare') return t('Gemini is getting the file ready');
+  return p.part > 1 ? t('Gemini is writing the transcript, part {n}', { n: p.part }) : t('Gemini is writing the transcript');
+}
+
+function files() {
+  const body = h('div', { class: 'files' });
+  const draw = async () => {
+    const v = await api.fileState();
+    const parts = [];
+    if (!S.hasKey) {
+      parts.push(h('div', { class: 'card nudge' }, ic('key-round', 18), h('div', {}, h('strong', { text: t('Add your Gemini API key first') }), h('p', { text: t('Files are transcribed by Gemini with your own key.') })), h('button', { class: 'btn', type: 'button', text: t('Settings'), onclick: () => go('settings') })));
+    }
+    // The drop area, or the chosen file.
+    const choose = h('button', {
+      class: 'btn' + (v.file ? '' : ' primary'),
+      type: 'button',
+      text: v.file ? t('Choose another file') : t('Choose a file'),
+      disabled: v.running,
+      onclick: async () => {
+        const r = await api.fileChoose().catch((e) => ({ ok: false, error: String(e) }));
+        if (r.cancelled) return;
+        fileNote = r.ok ? '' : tm(r.error);
+        draw();
+      },
+    });
+    const zone = h(
+      'div',
+      { class: 'card dropzone' },
+      ic('file-up', 24),
+      h('strong', { text: t('Drop an audio or video file on this window') }),
+      h('p', { class: 'hint', text: t('MP3, M4A, WAV, OGG, FLAC, MP4, MOV, WebM and more, up to 2 GB.') }),
+      v.file ? null : choose
+    );
+    fileDragSink = (on) => zone.classList.toggle('over', on);
+    parts.push(zone);
+    if (v.file) {
+      const go_ = h('button', {
+        class: 'btn primary',
+        type: 'button',
+        text: v.result ? t('Transcribe again') : t('Transcribe'),
+        disabled: v.running || !S.hasKey,
+        onclick: () => {
+          fileNote = '';
+          const job = api.fileTranscribe(fileSpeakers).catch((e) => ({ ok: false, error: String(e) }));
+          setTimeout(draw, 150);
+          job.then((r) => {
+            fileNote = r.ok ? '' : r.cancelled ? t('Stopped. The file was deleted from Gemini.') : tm(r.error);
+            if (r.ok && current !== 'files') note(t('The transcript is ready'));
+            if (current === 'files') draw();
+          });
+        },
+      });
+      parts.push(
+        h(
+          'div',
+          { class: 'card rows' },
+          h(
+            'div',
+            { class: 'row file-row' },
+            ic('file-audio', 20),
+            h('div', { class: 'row-body' }, h('div', { class: 'row-title file-name', text: v.file.name }), h('div', { class: 'row-sub mono', text: fmtBytes(v.file.size) + (v.file.video ? ` · ${t('Video')}` : '') })),
+            choose
+          ),
+          setRow(t('Mark who is speaking'), t('Adds Speaker 1, Speaker 2 or a name when someone else talks.'), sw(fileSpeakers, (on) => (fileSpeakers = on), t('Mark who is speaking'))),
+          h('div', { class: 'row file-go' }, h('p', { class: 'hint row-body', text: t('The file goes to Gemini with your key and is deleted there when the transcript is done. Long recordings take a few minutes.') }), go_)
+        )
+      );
+    }
+    if (v.running) {
+      const label = h('span', { text: fileStepText(v.progress) });
+      const bar = h('span', { class: 'meter-bar' });
+      const setBar = (p) => {
+        label.textContent = fileStepText(p);
+        bar.style.width = p && p.step === 'upload' && p.total ? `${Math.floor((p.done / p.total) * 100)}%` : '100%';
+        bar.parentElement?.classList.toggle('busy', !(p && p.step === 'upload'));
+      };
+      const meter = h('span', { class: 'meter wide' }, bar);
+      const cancel = h('button', {
+        class: 'btn',
+        type: 'button',
+        text: t('Cancel'),
+        onclick: () => {
+          cancel.disabled = true;
+          api.fileCancel();
+        },
+      });
+      parts.push(h('div', { class: 'card file-progress', role: 'status' }, h('div', { class: 'file-step' }, label, meter), cancel));
+      setBar(v.progress);
+      fileProgressSink = setBar;
+    } else fileProgressSink = null;
+    if (fileNote) parts.push(h('p', { class: 'file-note', role: 'alert', text: fileNote }));
+    if (v.result && !v.running) {
+      const r = v.result;
+      if (r.empty) {
+        parts.push(h('div', { class: 'card empty' }, h('strong', { text: t('No speech was found in this file.') })));
+      } else {
+        const textBox = h('div', { class: 'transcript', tabindex: '0', text: fileTimes ? r.timed : r.text });
+        const saved = (res) => {
+          if (res.ok) note(t('Saved'));
+          else if (!res.cancelled) note(t('The file could not be saved.'));
+        };
+        parts.push(
+          h(
+            'section',
+            { class: 'section' },
+            h('div', { class: 'section-head' }, h('h2', { text: r.name }), h('span', { class: 'hint mono', text: t('{n} words', { n: new Intl.NumberFormat(dateLocale()).format(r.words) }) })),
+            h(
+              'div',
+              { class: 'card' },
+              h(
+                'div',
+                { class: 'transcript-bar' },
+                seg(
+                  [
+                    ['text', t('Text')],
+                    ['timed', t('With times')],
+                  ],
+                  fileTimes ? 'timed' : 'text',
+                  (v2) => {
+                    fileTimes = v2 === 'timed';
+                    textBox.textContent = fileTimes ? r.timed : r.text;
+                  }
+                ),
+                h(
+                  'div',
+                  { class: 'head-actions' },
+                  h('button', { class: 'btn', type: 'button', text: t('Copy'), onclick: () => api.copy(fileTimes ? r.timed : r.text).then(() => note(t('Copied'))) }),
+                  h('button', { class: 'btn', type: 'button', text: t('Save as text'), onclick: () => api.fileSave('txt', fileTimes).then(saved, () => saved({ ok: false })) }),
+                  h('button', { class: 'btn', type: 'button', text: t('Save as subtitles'), title: t('An SRT file for video players and editors'), onclick: () => api.fileSave('srt', false).then(saved, () => saved({ ok: false })) })
+                )
+              ),
+              textBox
+            ),
+            h('div', { class: 'field-row end gap-top' }, h('button', { class: 'btn ghost', type: 'button', text: t('Clear'), onclick: () => api.fileClear().then(() => ((fileNote = ''), draw())) }))
+          )
+        );
+      }
+    }
+    body.replaceChildren(...parts);
+  };
+  fileReload = draw;
+  draw();
+  return [pageHead(t('Transcribe a file'), t('Turn a recording into text: an interview, a lecture, a voice note or a video. It uses your languages and dictionary words.')), body];
 }
 
 // ---------- Dictionary ----------
@@ -2997,6 +3161,14 @@ api.onEvent(async (ev) => {
     labProgressSink?.(ev.data);
   } else if (ev.type === 'navigate') {
     go(ev.data);
+  } else if (ev.type === 'fileprogress') {
+    fileProgressSink?.(ev.data);
+  } else if (ev.type === 'filedrag') {
+    fileDragSink?.(ev.data && current === 'files');
+  } else if (ev.type === 'filepicked') {
+    fileNote = ev.data.ok ? '' : tm(ev.data.error);
+    if (current !== 'files') go('files');
+    else fileReload?.();
   } else if (ev.type === 'update') {
     S.update = ev.data;
     paintUpdate();

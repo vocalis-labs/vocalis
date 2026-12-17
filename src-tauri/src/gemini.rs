@@ -471,6 +471,187 @@ pub async fn list_models(api_key: &str) -> Result<(Vec<String>, Vec<String>), Ge
     Ok((text, live))
 }
 
+// ---------- Files API (Transcribe a file) ----------
+
+const UPLOAD: &str = "https://generativelanguage.googleapis.com/upload/v1beta/files";
+
+fn transport_error(e: reqwest::Error) -> GeminiError {
+    if e.is_timeout() {
+        GeminiError::new("Gemini took too long to respond", Kind::Timeout)
+    } else {
+        GeminiError::new("No internet connection", Kind::Network)
+    }
+}
+
+/// Sends `req` (cancellable) and returns the response headers and JSON body.
+async fn send_files(
+    req: reqwest::RequestBuilder,
+    cancel: &Cancel,
+) -> Result<(reqwest::header::HeaderMap, Value), GeminiError> {
+    let send = async {
+        let res = req.send().await.map_err(transport_error)?;
+        let status = res.status().as_u16();
+        let headers = res.headers().clone();
+        let text = res.text().await.map_err(transport_error)?;
+        let json: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if !(200..300).contains(&status) {
+            return Err(map_error(status, &json, ""));
+        }
+        Ok((headers, json))
+    };
+    if cancel.is_cancelled() {
+        return Err(GeminiError::cancelled());
+    }
+    tokio::select! {
+        r = send => r,
+        _ = cancel.cancelled() => Err(GeminiError::cancelled()),
+    }
+}
+
+/// Starts a resumable upload of `size` bytes. Returns the upload address and
+/// the chunk size the server wants (a multiple of its granularity).
+pub async fn upload_start(
+    api_key: &str,
+    size: u64,
+    mime: &str,
+    display_name: &str,
+    cancel: &Cancel,
+) -> Result<(String, usize), GeminiError> {
+    if api_key.is_empty() {
+        return Err(GeminiError::new(
+            "Add your Gemini API key in Settings",
+            Kind::Auth,
+        ));
+    }
+    let req = CLIENT
+        .post(UPLOAD)
+        .header("x-goog-api-key", api_key)
+        .header("X-Goog-Upload-Protocol", "resumable")
+        .header("X-Goog-Upload-Command", "start")
+        .header("X-Goog-Upload-Header-Content-Length", size.to_string())
+        .header("X-Goog-Upload-Header-Content-Type", mime)
+        .timeout(Duration::from_secs(60))
+        .json(&json!({ "file": { "display_name": display_name } }));
+    let (headers, _) = send_files(req, cancel).await?;
+    let url = headers
+        .get("x-goog-upload-url")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .ok_or_else(|| GeminiError::new("Gemini did not accept the upload", Kind::Api))?;
+    let granularity = headers
+        .get("x-goog-upload-chunk-granularity")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&g| g > 0)
+        .unwrap_or(256 * 1024);
+    Ok((url, chunk_size(granularity)))
+}
+
+/// About 8 MB, rounded down to a multiple of the server's granularity.
+pub fn chunk_size(granularity: usize) -> usize {
+    let want = 8 * 1024 * 1024;
+    (want / granularity).max(1) * granularity
+}
+
+/// Sends one piece of the file at `offset`; the last one finalizes the
+/// upload and returns the file ({name, uri, mimeType, state}).
+pub async fn upload_chunk(
+    api_key: &str,
+    url: &str,
+    bytes: Vec<u8>,
+    offset: u64,
+    last: bool,
+    cancel: &Cancel,
+) -> Result<Option<Value>, GeminiError> {
+    let req = CLIENT
+        .post(url)
+        .header("x-goog-api-key", api_key)
+        .header("X-Goog-Upload-Offset", offset.to_string())
+        .header(
+            "X-Goog-Upload-Command",
+            if last { "upload, finalize" } else { "upload" },
+        )
+        .timeout(Duration::from_secs(180))
+        .body(bytes);
+    let (_, json) = send_files(req, cancel).await?;
+    Ok(if last {
+        Some(json.get("file").cloned().unwrap_or(json))
+    } else {
+        None
+    })
+}
+
+/// The file's current record ({name, uri, state, ...}).
+pub async fn file_info(api_key: &str, name: &str, cancel: &Cancel) -> Result<Value, GeminiError> {
+    let req = CLIENT
+        .get(format!("{BASE}/{name}"))
+        .header("x-goog-api-key", api_key)
+        .timeout(Duration::from_secs(30));
+    send_files(req, cancel).await.map(|(_, j)| j)
+}
+
+/// Removes an uploaded file. Errors are ignored: Gemini deletes files after
+/// 48 hours anyway.
+pub async fn delete_file(api_key: &str, name: &str) {
+    let _ = CLIENT
+        .delete(format!("{BASE}/{name}"))
+        .header("x-goog-api-key", api_key)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await;
+}
+
+/// generateContent with whole conversation turns and plain-text output.
+/// Returns the text and the finish reason ("STOP", "MAX_TOKENS", ...).
+pub async fn generate_turns(
+    api_key: &str,
+    model: &str,
+    system: &str,
+    contents: &[Value],
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<(String, String), GeminiError> {
+    let url = format!("{BASE}/models/{}:generateContent", urlencode(model));
+    let mut attempt = 0;
+    loop {
+        let mut gc = json!({ "temperature": 0.0 });
+        if let Some(tc) = thinking_config(model, "minimal") {
+            gc["thinkingConfig"] = tc;
+        }
+        let body = json!({
+            "systemInstruction": { "parts": [{ "text": system }] },
+            "contents": contents,
+            "generationConfig": gc
+        });
+        let r = request(api_key, &url, Some(&body), timeout, Some(cancel), model).await;
+        let r = r.and_then(|j| {
+            let finish = j
+                .pointer("/candidates/0/finishReason")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            extract_text(&j).map(|t| (t, finish))
+        });
+        match r {
+            Ok(t) => return Ok(t),
+            Err(e) => {
+                attempt += 1;
+                if e.status == 400
+                    && e.message.to_lowercase().contains("think")
+                    && NO_THINKING.lock().unwrap().insert(model.to_string())
+                {
+                    continue;
+                }
+                if (e.kind == Kind::Network || e.status >= 500) && attempt < 3 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                return Err(e);
+            }
+        }
+    }
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -485,6 +666,13 @@ fn urlencode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_chunks_are_whole_multiples_of_the_granularity() {
+        assert_eq!(chunk_size(256 * 1024), 8 * 1024 * 1024);
+        assert_eq!(chunk_size(3_000_000), 6_000_000);
+        assert_eq!(chunk_size(20 * 1024 * 1024), 20 * 1024 * 1024);
+    }
 
     #[test]
     fn parses_detail_and_fences() {

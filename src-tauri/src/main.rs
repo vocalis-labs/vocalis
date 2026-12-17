@@ -28,6 +28,7 @@ mod speaker;
 mod startup;
 mod store;
 mod terms;
+mod transcribe;
 mod types;
 mod update;
 mod variables;
@@ -44,7 +45,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use store::Store;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -1717,6 +1718,268 @@ async fn dictionary_export(app: AppHandle, window: WebviewWindow) -> CmdResult<V
     Ok(json!({ "ok": true, "count": words.len() }))
 }
 
+// ---------- Transcribe a file ----------
+
+/// The file on the Transcribe a file page, the job running on it and its
+/// last result. Kept in memory only, until Vocalis is closed.
+#[derive(Default)]
+struct FileJob {
+    picked: Option<transcribe::Picked>,
+    cancel: Option<gemini::Cancel>,
+    progress: Value,
+    result: Option<FileResult>,
+}
+
+struct FileResult {
+    name: String,
+    segments: Vec<transcribe::Segment>,
+}
+
+static FILE_JOB: LazyLock<Mutex<FileJob>> = LazyLock::new(Mutex::default);
+/// The folder of the last file chosen; the next Open dialog starts there.
+static LAST_MEDIA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn file_view() -> Value {
+    let job = FILE_JOB.lock().unwrap();
+    let result = job.result.as_ref().map(|r| {
+        let plain = transcribe::text(&r.segments, false);
+        json!({
+            "name": r.name,
+            "text": plain,
+            "timed": transcribe::text(&r.segments, true),
+            "words": plain.split_whitespace().count(),
+            "empty": r.segments.is_empty(),
+        })
+    });
+    json!({
+        "file": job.picked.as_ref().map(transcribe::Picked::view),
+        "running": job.cancel.is_some(),
+        "progress": job.progress,
+        "result": result,
+    })
+}
+
+/// Takes a file that was dropped on the window or chosen.
+fn pick_file(path: &std::path::Path) -> Result<Value, String> {
+    let picked = transcribe::check(path)?;
+    let mut job = FILE_JOB.lock().unwrap();
+    if job.cancel.is_some() {
+        return Err("Wait until the file being transcribed is done.".into());
+    }
+    if let Some(dir) = path.parent() {
+        *LAST_MEDIA_DIR.lock().unwrap() = Some(dir.to_path_buf());
+    }
+    let view = picked.view();
+    job.picked = Some(picked);
+    Ok(view)
+}
+
+/// A file dropped on the app window: shown on the Transcribe a file page.
+fn on_file_drop(app: &AppHandle, event: &tauri::DragDropEvent) {
+    match event {
+        tauri::DragDropEvent::Enter { .. } => send_app(app, "filedrag", json!(true)),
+        tauri::DragDropEvent::Leave => send_app(app, "filedrag", json!(false)),
+        tauri::DragDropEvent::Drop { paths, .. } => {
+            send_app(app, "filedrag", json!(false));
+            let Some(path) = paths.first() else { return };
+            let r = match pick_file(path) {
+                Ok(_) => json!({ "ok": true }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            };
+            send_app(app, "filepicked", r);
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+async fn file_state(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(file_view())
+}
+
+/// Asks for an audio or video file.
+#[tauri::command]
+async fn file_choose(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let last = LAST_MEDIA_DIR.lock().unwrap().clone();
+    let dir = match last {
+        Some(d) if d.is_dir() => d,
+        _ => app
+            .path()
+            .download_dir()
+            .unwrap_or_else(|_| documents(&app)),
+    };
+    let owner = win::hwnd_of(&window) as isize;
+    let lang = ui_language(&app);
+    let title = i18n::tr(&lang, "Choose a recording");
+    let label = i18n::tr(&lang, "Audio and video");
+    let picked = tokio::task::spawn_blocking(move || {
+        filedialog::open(
+            owner as _,
+            &title,
+            &dir,
+            &[(&label, transcribe::FILTER[0].1)],
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    Ok(match pick_file(&path) {
+        Ok(_) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
+/// Transcribes the chosen file. Progress goes to the page as "fileprogress"
+/// events; the result stays until the next one or until Vocalis closes.
+#[tauri::command]
+async fn file_transcribe(
+    app: AppHandle,
+    window: WebviewWindow,
+    speakers: bool,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let app_state = state(&app);
+    let (key, model, system) = {
+        let st = app_state.store.lock().unwrap();
+        let s = st.settings();
+        let words: Vec<String> = s
+            .dictionary
+            .iter()
+            .take(200)
+            .cloned()
+            .chain(terms::pack_words(&s.dictionary, &s.term_packs))
+            .collect();
+        let names = lang::language_names(&s.languages);
+        (
+            st.api_key().to_string(),
+            s.text_model.clone(),
+            transcribe::system_prompt(&names, &words, speakers),
+        )
+    };
+    if key.is_empty() {
+        return Ok(json!({ "ok": false, "error": "Add your Gemini API key in Settings" }));
+    }
+    let cancel = gemini::Cancel::default();
+    let file = {
+        let mut job = FILE_JOB.lock().unwrap();
+        if job.cancel.is_some() {
+            return Ok(json!({ "ok": false, "error": "A file is being transcribed already." }));
+        }
+        let Some(file) = job.picked.clone() else {
+            return Ok(json!({ "ok": false, "error": "Choose a file first." }));
+        };
+        job.cancel = Some(cancel.clone());
+        job.progress = json!({ "step": "upload", "done": 0, "total": file.size });
+        file
+    };
+    let app2 = app.clone();
+    let progress = move |step: transcribe::Step| {
+        let p = match step {
+            transcribe::Step::Upload { done, total } => {
+                json!({ "step": "upload", "done": done, "total": total })
+            }
+            transcribe::Step::Prepare => json!({ "step": "prepare" }),
+            transcribe::Step::Write { part } => json!({ "step": "write", "part": part }),
+        };
+        FILE_JOB.lock().unwrap().progress = p.clone();
+        send_app(&app2, "fileprogress", p);
+    };
+    let r = transcribe::run(&key, &model, &file, &system, &cancel, progress).await;
+    let mut job = FILE_JOB.lock().unwrap();
+    job.cancel = None;
+    job.progress = Value::Null;
+    match r {
+        Ok(raw) => {
+            job.result = Some(FileResult {
+                name: file.name.clone(),
+                segments: transcribe::parse(&raw),
+            });
+            Ok(json!({ "ok": true }))
+        }
+        Err(e) if e.kind == gemini::Kind::Cancelled => {
+            Ok(json!({ "ok": false, "cancelled": true }))
+        }
+        Err(e) => Ok(json!({ "ok": false, "error": e.message })),
+    }
+}
+
+#[tauri::command]
+async fn file_cancel(window: WebviewWindow) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    if let Some(c) = FILE_JOB.lock().unwrap().cancel.as_ref() {
+        c.cancel();
+    }
+    Ok(true)
+}
+
+/// Clears the chosen file and the transcript from the page.
+#[tauri::command]
+async fn file_clear(window: WebviewWindow) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    let mut job = FILE_JOB.lock().unwrap();
+    if job.cancel.is_none() {
+        job.picked = None;
+        job.result = None;
+    }
+    Ok(true)
+}
+
+/// Saves the transcript as text (with or without times) or SRT subtitles,
+/// next to the recording when that folder still exists.
+#[tauri::command]
+async fn file_save(
+    app: AppHandle,
+    window: WebviewWindow,
+    format: String,
+    times: bool,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let (content, name) = {
+        let job = FILE_JOB.lock().unwrap();
+        let Some(r) = job.result.as_ref() else {
+            return Ok(json!({ "ok": false }));
+        };
+        let stem = std::path::Path::new(&r.name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Transcript".into());
+        if format == "srt" {
+            (transcribe::srt(&r.segments), format!("{stem}.srt"))
+        } else {
+            let mut t = transcribe::text(&r.segments, times).replace('\n', "\r\n");
+            t.push_str("\r\n");
+            (t, format!("{stem}.txt"))
+        }
+    };
+    let last = LAST_MEDIA_DIR.lock().unwrap().clone();
+    let dir = match last {
+        Some(d) if d.is_dir() => d,
+        _ => documents(&app),
+    };
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Save the transcript");
+    let srt = format == "srt";
+    let picked = tokio::task::spawn_blocking(move || {
+        let filters: &[(&str, &str)] = if srt {
+            &[("Subtitles (*.srt)", "*.srt")]
+        } else {
+            &[("Text (*.txt)", "*.txt")]
+        };
+        win::save_as(owner as _, &title, &dir, &name, filters)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    std::fs::write(&path, content).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(json!({ "ok": true, "path": path.display().to_string() }))
+}
+
 /// The ready-made looks of the pill, for Settings.
 #[tauri::command]
 async fn pill_presets(window: WebviewWindow) -> CmdResult<Value> {
@@ -2151,7 +2414,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, history_pin, history_insights, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, history_pin, history_insights, file_state, file_choose, file_transcribe, file_cancel, file_clear, file_save, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
@@ -2299,6 +2562,11 @@ fn main() {
             {
                 api.prevent_close();
                 let _ = window.hide();
+            }
+            if let tauri::WindowEvent::DragDrop(drop) = event
+                && window.label() == "app"
+            {
+                on_file_drop(window.app_handle(), drop);
             }
         })
         .build(tauri::generate_context!())

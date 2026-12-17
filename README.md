@@ -136,6 +136,9 @@ colours, size, shape and place at the top or bottom of the screen.
 - Encrypted history with search, edit, retry, pins and export to Markdown, JSON or SRT
   subtitles; automatic deletion after a period you choose (pinned dictations stay), or no
   history at all.
+- Transcribe a file: drop an audio or video file (MP3, M4A, WAV, MP4, MOV and more, up to
+  2 GB) and get the text, with times, speaker labels if you like, and SRT subtitles. The file
+  goes to Gemini with your key and is deleted there when the transcript is done.
 - History > Last 30 days: words per day, the busiest day and the apps you dictate into most.
 
 ## How it works
@@ -164,6 +167,9 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
   default), up to 300 characters before the cursor and 100 after it go to Gemini with
   each dictation. It is never read from a password field, a terminal or a password
   manager.
+- A file you transcribe (Transcribe a file) is uploaded whole to Gemini's file storage
+  with your key and deleted from it as soon as the transcript is done; Google removes such
+  files after 48 hours in any case. The transcript itself stays on your PC.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never

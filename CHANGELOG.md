@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Transcribe a file**: drop an audio or video file on the window, or choose
+  one (MP3, M4A, WAV, AAC, OGG, Opus, FLAC, AIFF, MP4, MOV, WebM, MPEG, AVI,
+  WMV, 3GP; up to 2 GB). Vocalis uploads it to Gemini with your key, gets the
+  transcript with times, and deletes the file from Gemini when it is done. It
+  uses your languages and dictionary words, can mark who is speaking, and goes
+  on by itself when a long recording needs more than one answer. Copy the
+  text, or save it as text (with or without times) or as SRT subtitles. The
+  transcript stays on the page until Vocalis closes; it is not added to
+  History.
+
 ## [1.14.1] - 2026-12-17
 
 ### Fixed
