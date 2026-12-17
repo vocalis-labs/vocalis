@@ -744,6 +744,14 @@ struct Session {
     /// Asked for by a script or agent: the text goes back to it, not to the
     /// cursor ([`Controller::listen`]).
     capture: Mutex<Option<oneshot::Sender<Result<String, String>>>>,
+    /// Automatic: this dictation is written on this PC, because there is no
+    /// key or because Gemini failed ([`Controller::fall_back`]).
+    local: AtomicBool,
+    /// Gemini could not be reached: the text is typed as heard, without
+    /// waiting for a writing model.
+    offline: AtomicBool,
+    /// Why Gemini failed when the raw transcript went in instead.
+    fault: Mutex<Option<GeminiError>>,
 }
 
 #[derive(Default)]
@@ -819,6 +827,9 @@ impl Session {
             lead_taken: AtomicBool::new(false),
             app_mode: Mutex::new(None),
             capture: Mutex::new(None),
+            local: AtomicBool::new(false),
+            offline: AtomicBool::new(false),
+            fault: Mutex::new(None),
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
@@ -1014,6 +1025,22 @@ fn sleep(ms: u64) -> tokio::time::Sleep {
     tokio::time::sleep(Duration::from_millis(ms))
 }
 
+/// Automatic: how long Gemini has, after the recording stops, before the
+/// local model writes it instead.
+#[cfg(not(test))]
+const AUTO_PATIENCE: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const AUTO_PATIENCE: Duration = Duration::from_millis(400);
+
+/// Automatic: Gemini failures the local model can stand in for. Not a
+/// blocked or empty answer: the local model would only repeat the attempt.
+fn falls_back(e: &GeminiError) -> bool {
+    matches!(
+        e.kind,
+        Kind::Network | Kind::Timeout | Kind::Quota | Kind::Auth
+    ) || (e.kind == Kind::Api && e.status >= 500)
+}
+
 /// Audio for the text model, with quiet or distant speech brought up.
 /// True when speech is written on this PC: the recording is never sent.
 fn is_local(settings: &Settings) -> bool {
@@ -1061,7 +1088,26 @@ impl Controller {
         if let Some(m) = s.app_mode.lock().unwrap().as_ref() {
             apply_mode(&mut st, m);
         }
+        if s.local.load(Ordering::SeqCst) {
+            st.speech_engine = "local".into();
+        }
+        if s.offline.load(Ordering::SeqCst) {
+            st.cleanup = false;
+            st.output_language = "as-spoken".into();
+        }
         with_wake_word(st)
+    }
+
+    /// Automatic: written on this PC from the start, when there is no key
+    /// and a local model is downloaded.
+    fn starts_local(&self, settings: &Settings, key: &str) -> bool {
+        is_local(settings)
+            || (settings.speech_engine == "auto"
+                && key.is_empty()
+                && self.ai.local_ready(crate::local::chosen(
+                    &settings.local_model,
+                    &settings.languages,
+                )))
     }
 
     /// A Mode's "Press Enter after", once the text went into the app.
@@ -1325,7 +1371,7 @@ impl Controller {
         if settings.paused {
             return Err("Vocalis is paused".into());
         }
-        if self.api_key().is_empty() && !is_local(&settings) {
+        if !self.starts_local(&settings, &self.api_key()) && self.api_key().is_empty() {
             return Err("Add your Gemini API key in Vocalis first".into());
         }
         if !l.style.is_empty() && !crate::store::STYLES.contains(&l.style.as_str()) {
@@ -1373,7 +1419,7 @@ impl Controller {
             return;
         }
         let key = self.api_key();
-        let local = is_local(&settings);
+        let local = self.starts_local(&settings, &key);
         if key.is_empty() && !local {
             self.native.reset_hotkeys();
             self.ui
@@ -1420,6 +1466,10 @@ impl Controller {
             self.native.active_app()
         };
         let session = Session::new(id, mode, app, None, live, 0.0);
+        if local && !is_local(&settings) {
+            // Automatic without a Gemini key: written on this PC.
+            session.local.store(true, Ordering::SeqCst);
+        }
         *session.app_mode.lock().unwrap() = match (&capture, forced) {
             (Some(c), _) => (!c.style.is_empty()).then(|| style_only(&c.style)),
             (None, Some(id)) => find_mode(&settings, id),
@@ -2027,7 +2077,12 @@ impl Controller {
             }
             None => live_text,
         };
-        let mut result = self.transform(s, pcm, &live_text, force_audio).await?;
+        let Some(mut result) = self
+            .transform_or_fall_back(s, pcm, &live_text, force_audio)
+            .await?
+        else {
+            return Ok(());
+        };
         if s.cancelled() {
             return Ok(());
         }
@@ -2694,6 +2749,66 @@ impl Controller {
     }
 
     /// Speech -> final text (no side effects besides reading the selection in command mode).
+    /// Automatic: Gemini first; when it cannot be reached, is out of quota,
+    /// refuses the key, fails on its side or has not answered within
+    /// [`AUTO_PATIENCE`], the same recording is written on this PC instead.
+    /// Nothing is sent anywhere else. None: the local model heard nothing.
+    async fn transform_or_fall_back(
+        &self,
+        s: &Arc<Session>,
+        pcm: &[u8],
+        live_text: &str,
+        force_audio: bool,
+    ) -> Result<Option<Outcome>, GeminiError> {
+        let settings = self.settings_in(s);
+        let model = crate::local::chosen(&settings.local_model, &settings.languages);
+        let auto =
+            settings.speech_engine == "auto" && s.mode() == "dictate" && self.ai.local_ready(model);
+        if !auto {
+            return self
+                .transform(s, pcm, live_text, force_audio)
+                .await
+                .map(Some);
+        }
+        let gemini = self.transform(s, pcm, live_text, force_audio);
+        let why = match tokio::time::timeout(AUTO_PATIENCE, gemini).await {
+            // Only the clean-up failed and the raw live text came back: the
+            // local model writes it as well, without the live stream's slips.
+            Ok(Ok(r)) => match s.fault.lock().unwrap().take() {
+                Some(e) if falls_back(&e) && !s.cancelled() => e.kind,
+                _ => return Ok(Some(r)),
+            },
+            Ok(Err(e)) if s.cancelled() || !falls_back(&e) => return Err(e),
+            Ok(Err(e)) => e.kind,
+            // Dropping the request stops it.
+            Err(_) => Kind::Timeout,
+        };
+        // Without Gemini there is no point waiting for it to tidy the text.
+        if matches!(why, Kind::Network | Kind::Timeout) {
+            s.offline.store(true, Ordering::SeqCst);
+        }
+        s.local.store(true, Ordering::SeqCst);
+        let job = LocalJob {
+            model: model.to_string(),
+            pcm: Arc::new(pcm.to_vec()),
+            languages: settings.languages.clone(),
+            words: settings.dictionary.clone(),
+        };
+        let heard = match self.ai.local_transcribe(job, s.cancel.clone()).await {
+            Ok(t) => t,
+            Err(_) if s.cancelled() => return Ok(None),
+            Err(e) => return Err(GeminiError::new(&e, Kind::Api)),
+        };
+        *s.live_text.lock().unwrap() = heard.clone();
+        if heard.trim().is_empty() {
+            self.show_result("info", "No speech detected");
+            return Ok(None);
+        }
+        let mut r = self.transform(s, pcm, &heard, false).await?;
+        r.engine = "local-fallback";
+        Ok(Some(r))
+    }
+
     async fn transform(
         &self,
         s: &Arc<Session>,
@@ -2849,12 +2964,15 @@ impl Controller {
             warning: None,
             style: String::new(),
         };
-        let raw_with_warning = |e: &GeminiError| Outcome {
-            text: live_text.to_string(),
-            language: String::new(),
-            engine: "live",
-            warning: Some(format!("{}. Inserted the raw transcript", e.message)),
-            style: String::new(),
+        let raw_with_warning = |e: &GeminiError| {
+            *s.fault.lock().unwrap() = Some(e.clone());
+            Outcome {
+                text: live_text.to_string(),
+                language: String::new(),
+                engine: "live",
+                warning: Some(format!("{}. Inserted the raw transcript", e.message)),
+                style: String::new(),
+            }
         };
         let rethrow = |e: GeminiError| -> Result<GeminiError, GeminiError> {
             if e.kind == Kind::Cancelled || s.cancelled() {

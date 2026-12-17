@@ -1628,7 +1628,8 @@ const ENGINES = [
 ];
 const SPEECH_ENGINES = [
   ['gemini', tl('Gemini'), tl('Your voice goes to Gemini, which writes it as you speak. Needs an API key and the internet. Recommended.')],
-  ['local', tl('On this PC'), tl('Whisper writes your voice on this computer after you stop: the recording never leaves it, and it works without the internet or a key. With a key, only the text goes to the writing model for clean-up and translation.')],
+  ['local', tl('On this PC'), tl('A model on this computer writes your voice after you stop: the recording never leaves it, and it works without the internet or a key. With a key, only the text goes to the writing model for clean-up and translation.')],
+  ['auto', tl('Automatic'), tl('Gemini first. When Gemini is offline, out of quota, refuses the key or takes over 10 seconds, the same recording is written on this PC instead, and History marks it. Without a key, everything is written on this PC. Needs a downloaded model.')],
 ];
 const LOCAL_MODELS = {
   'whisper-tiny': [tl('Whisper tiny'), tl('The fastest, for very old PCs. Makes more mistakes.')],
@@ -1668,8 +1669,8 @@ const ENGLISH_WORDS = [['native', tl('In Bangla or Hindi letters')], ['translate
 // Where speech becomes text: Gemini, or Whisper on this PC with its files.
 function speechSection() {
   const s = S.settings;
-  const local = s.speechEngine === 'local';
-  const desc = h('p', { class: 'engine-desc', text: t(SPEECH_ENGINES.find((e) => e[0] === (local ? 'local' : 'gemini'))[2]) });
+  const current = SPEECH_ENGINES.some((e) => e[0] === s.speechEngine) ? s.speechEngine : 'gemini';
+  const desc = h('p', { class: 'engine-desc', text: t(SPEECH_ENGINES.find((e) => e[0] === current)[2]) });
   const body = h('div', { class: 'local-body' });
   const section = h(
     'section',
@@ -1686,7 +1687,7 @@ function speechSection() {
           {},
           seg(
             SPEECH_ENGINES.map(([v, l]) => [v, t(l)]),
-            local ? 'local' : 'gemini',
+            current,
             async (v) => {
               await save({ speechEngine: v });
               desc.textContent = t(SPEECH_ENGINES.find((e) => e[0] === v)[2]);
@@ -1704,14 +1705,44 @@ function speechSection() {
   const mb = (n) => `${Math.round(n / 1048576)} MB`;
   const drawLocal = async () => {
     localProgressSink = null;
-    if (S.settings.speechEngine !== 'local') {
-      body.replaceChildren();
-      return;
-    }
+    const gemini = !['local', 'auto'].includes(S.settings.speechEngine);
     try {
       info = await api.localState();
     } catch (e) {
-      body.replaceChildren(h('p', { class: 'error-text', text: String(e) }));
+      body.replaceChildren(gemini ? null : h('p', { class: 'error-text', text: String(e) }));
+      return;
+    }
+    if (gemini) {
+      // Back on Gemini: the downloaded files can go.
+      const kept = info.models.filter((m) => m.installed);
+      const size = kept.reduce((n, m) => n + m.size, 0);
+      body.replaceChildren(
+        ...(kept.length
+          ? [
+              setRow(
+                t('Files on this PC'),
+                t('{n} local models, {size}. Not used while Gemini writes your voice.', { n: kept.length, size: mb(size) }),
+                h('button', {
+                  class: 'btn',
+                  type: 'button',
+                  text: t('Delete them'),
+                  onclick: async () => {
+                    const yes = await ask({
+                      title: t('Delete the local models?'),
+                      text: t('{size} of downloaded models go. On this PC and Automatic need a model again before they can write.', { size: mb(size) }),
+                      ok: t('Delete them'),
+                      danger: true,
+                    });
+                    if (!yes) return;
+                    const r = await api.localDelete('');
+                    if (!r.ok) note(tm(r.error));
+                    drawLocal();
+                  },
+                })
+              ),
+            ]
+          : [])
+      );
       return;
     }
     if (!info.supported) {
