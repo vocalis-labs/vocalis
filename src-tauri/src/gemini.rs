@@ -652,6 +652,249 @@ pub async fn generate_turns(
     }
 }
 
+// ---------- Ask (answers with Google Search, read aloud) ----------
+
+/// An answer to a spoken question and the pages it was based on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    /// (title, address), at most five.
+    pub sources: Vec<(String, String)>,
+}
+
+pub const ANSWER_SYSTEM: &str = "You answer a question someone asked out loud. Answer in the \
+language and script of the question. Be brief: one to four sentences, unless the question asks \
+for a list or steps. Plain text only: no Markdown, no headings, no links. Search Google when the \
+answer depends on facts, news, prices, times or anything else that changes.";
+
+/// "Thursday, 17 December 2026, 10:42 (UTC+06:00)" for the answer prompt.
+pub fn now_line(t: (u16, u16, u16, u16, u16, u16), offset_minutes: i64) -> String {
+    const DAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let (y, mo, d, dow, h, mi) = t;
+    let sign = if offset_minutes < 0 { '-' } else { '+' };
+    let off = offset_minutes.abs();
+    format!(
+        "{}, {d} {} {y}, {h:02}:{mi:02} (UTC{sign}{:02}:{:02})",
+        DAYS[dow as usize % 7],
+        MONTHS[(mo.clamp(1, 12) - 1) as usize],
+        off / 60,
+        off % 60
+    )
+}
+
+/// The answer text and its sources from a generateContent reply.
+pub fn read_answer(json: &Value) -> Result<Answer, GeminiError> {
+    let text = extract_text(json)?
+        .replace("**", "")
+        .lines()
+        .map(|l| {
+            l.strip_prefix("* ")
+                .map(|r| format!("• {r}"))
+                .unwrap_or_else(|| l.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return Err(GeminiError::new("Gemini returned no result", Kind::Empty));
+    }
+    let mut sources: Vec<(String, String)> = Vec::new();
+    for c in json
+        .pointer("/candidates/0/groundingMetadata/groundingChunks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let uri = c.pointer("/web/uri").and_then(Value::as_str).unwrap_or("");
+        let title = c
+            .pointer("/web/title")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if uri.starts_with("https://")
+            && !sources
+                .iter()
+                .any(|(t, u)| u == uri || (!title.is_empty() && t == title))
+        {
+            sources.push((
+                if title.is_empty() { uri } else { title }.to_string(),
+                uri.to_string(),
+            ));
+        }
+        if sources.len() == 5 {
+            break;
+        }
+    }
+    Ok(Answer { text, sources })
+}
+
+/// Answers `question`, with Google Search on when `search` is true.
+pub async fn answer_question(
+    api_key: &str,
+    model: &str,
+    question: &str,
+    search: bool,
+    cancel: &Cancel,
+) -> Result<Answer, GeminiError> {
+    let url = format!("{BASE}/models/{}:generateContent", urlencode(model));
+    let mut attempt = 0;
+    loop {
+        let mut gc = json!({ "temperature": 0.3 });
+        if let Some(tc) = thinking_config(model, "minimal") {
+            gc["thinkingConfig"] = tc;
+        }
+        let (t, offset) = crate::win::local_now();
+        let system = format!(
+            "{ANSWER_SYSTEM}\nNow on the person's PC: {}.",
+            now_line(t, offset)
+        );
+        let mut body = json!({
+            "systemInstruction": { "parts": [{ "text": system }] },
+            "contents": [{ "role": "user", "parts": [{ "text": question }] }],
+            "generationConfig": gc
+        });
+        if search {
+            body["tools"] = json!([{ "google_search": {} }]);
+        }
+        let r = request(
+            api_key,
+            &url,
+            Some(&body),
+            Duration::from_secs(60),
+            Some(cancel),
+            model,
+        )
+        .await
+        .and_then(|j| read_answer(&j));
+        match r {
+            Err(e)
+                if e.status == 400
+                    && e.message.to_lowercase().contains("think")
+                    && NO_THINKING.lock().unwrap().insert(model.to_string()) => {}
+            Err(e) if (e.kind == Kind::Network || e.status >= 500) && attempt < 1 => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            r => return r,
+        }
+    }
+}
+
+static TTS_MODEL: Mutex<Option<String>> = Mutex::new(None);
+
+/// The speech model this key can use: a "tts" model, Flash first.
+async fn tts_model(api_key: &str) -> Result<String, GeminiError> {
+    if let Some(m) = TTS_MODEL.lock().unwrap().clone() {
+        return Ok(m);
+    }
+    let json = request(
+        api_key,
+        &format!("{BASE}/models?pageSize=1000"),
+        None,
+        Duration::from_secs(15),
+        None,
+        "",
+    )
+    .await?;
+    let ids: Vec<String> = json
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("name").and_then(Value::as_str))
+        .map(|n| n.strip_prefix("models/").unwrap_or(n).to_string())
+        .collect();
+    let m = pick_tts(&ids).ok_or_else(|| {
+        GeminiError::new("Reading aloud is not available with this key.", Kind::Model)
+    })?;
+    *TTS_MODEL.lock().unwrap() = Some(m.clone());
+    Ok(m)
+}
+
+/// A Gemini speech model from a model list: Flash before Pro, a released one
+/// before a preview, then the highest version.
+pub fn pick_tts(ids: &[String]) -> Option<String> {
+    let mut tts: Vec<&String> = ids
+        .iter()
+        .filter(|i| i.contains("gemini") && i.contains("tts"))
+        .collect();
+    tts.sort_by_key(|i| {
+        (
+            !i.contains("flash"),
+            i.contains("preview"),
+            std::cmp::Reverse((*i).clone()),
+        )
+    });
+    tts.first().map(|s| s.to_string())
+}
+
+/// Speaks `text` with Gemini. Returns base64 16-bit mono PCM and its rate.
+pub async fn speak(
+    api_key: &str,
+    text: &str,
+    cancel: &Cancel,
+) -> Result<(String, u32), GeminiError> {
+    let model = tts_model(api_key).await?;
+    let url = format!("{BASE}/models/{}:generateContent", urlencode(&model));
+    let body = json!({
+        "contents": [{ "role": "user", "parts": [{ "text": text }] }],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": { "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": "Kore" } } }
+        }
+    });
+    let j = request(
+        api_key,
+        &url,
+        Some(&body),
+        Duration::from_secs(90),
+        Some(cancel),
+        &model,
+    )
+    .await?;
+    let part = j
+        .pointer("/candidates/0/content/parts/0/inlineData")
+        .ok_or_else(|| GeminiError::new("Gemini returned no result", Kind::Empty))?;
+    let data = part
+        .get("data")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let rate = part
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .and_then(|m| m.split("rate=").nth(1))
+        .and_then(|r| r.split(';').next())
+        .and_then(|r| r.trim().parse().ok())
+        .unwrap_or(24_000);
+    if data.is_empty() {
+        return Err(GeminiError::new("Gemini returned no result", Kind::Empty));
+    }
+    Ok((data, rate))
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -666,6 +909,71 @@ fn urlencode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_keep_text_and_up_to_five_distinct_sources() {
+        let chunk = |t: &str, u: &str| json!({ "web": { "title": t, "uri": u } });
+        let j = json!({ "candidates": [{
+            "content": { "parts": [{ "text": "**Dhaka** is the capital.\n* One\n* Two" }] },
+            "groundingMetadata": { "groundingChunks": [
+                chunk("a.com", "https://x/1"), chunk("a.com", "https://x/2"), chunk("", "https://x/3"),
+                chunk("b.org", "http://not-https"), chunk("c.net", "https://x/4"), chunk("d.io", "https://x/5"),
+                chunk("e.dev", "https://x/6"), chunk("f.app", "https://x/7")
+            ] }
+        }] });
+        let a = read_answer(&j).unwrap();
+        assert_eq!(a.text, "Dhaka is the capital.\n• One\n• Two");
+        let titles: Vec<&str> = a.sources.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["a.com", "https://x/3", "c.net", "d.io", "e.dev"]
+        );
+        let empty = json!({ "candidates": [{ "content": { "parts": [{ "text": " " }] } }] });
+        assert_eq!(read_answer(&empty).unwrap_err().kind, Kind::Empty);
+    }
+
+    #[test]
+    fn the_answer_prompt_names_the_local_time_and_its_offset() {
+        assert_eq!(
+            now_line((2026, 12, 17, 4, 10, 5), 360),
+            "Thursday, 17 December 2026, 10:05 (UTC+06:00)"
+        );
+        assert_eq!(
+            now_line((2026, 1, 3, 6, 23, 59), -210),
+            "Saturday, 3 January 2026, 23:59 (UTC-03:30)"
+        );
+        let ((y, mo, d, dow, h, mi), off) = crate::win::local_now();
+        assert!(
+            y >= 2024
+                && (1..=12).contains(&mo)
+                && (1..=31).contains(&d)
+                && dow < 7
+                && h < 24
+                && mi < 60
+        );
+        assert!((-14 * 60..=14 * 60).contains(&off), "{off}");
+    }
+
+    #[test]
+    fn the_speech_model_is_a_gemini_tts_model_flash_first() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            pick_tts(&ids(&[
+                "gemini-2.5-pro-preview-tts",
+                "gemini-2.5-flash-preview-tts",
+                "gemini-2.5-flash"
+            ])),
+            Some("gemini-2.5-flash-preview-tts".into())
+        );
+        assert_eq!(
+            pick_tts(&ids(&[
+                "gemini-2.5-flash-preview-tts",
+                "gemini-3-flash-tts"
+            ])),
+            Some("gemini-3-flash-tts".into())
+        );
+        assert_eq!(pick_tts(&ids(&["gemini-2.5-flash", "imagen-tts-x"])), None);
+    }
 
     #[test]
     fn upload_chunks_are_whole_multiples_of_the_granularity() {

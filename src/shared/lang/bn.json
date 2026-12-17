@@ -782,5 +782,16 @@
   "A file is being transcribed already.": "একটি ফাইল এখন লেখা হচ্ছে।",
   "Choose a file first.": "আগে একটি ফাইল বেছে নিন।",
   "Gemini did not accept the upload": "Gemini আপলোডটি নেয়নি",
-  "Gemini could not read this file.": "Gemini এই ফাইলটি পড়তে পারেনি।"
+  "Gemini could not read this file.": "Gemini এই ফাইলটি পড়তে পারেনি।",
+  "What you say is a question. Gemini answers it with Google Search in a card near the cursor; nothing is typed unless you choose Type it. Only this Mode’s shortcut starts it: apps and websites above are not used.": "আপনি যা বলবেন তা প্রশ্ন হিসেবে ধরা হবে। Gemini Google Search দিয়ে কার্সরের কাছে একটি কার্ডে উত্তর দেবে; Type it না বাছলে কিছু টাইপ হবে না। শুধু এই Mode-এর নিজের shortcut দিয়েই এটি চালু হয়: ওপরের অ্যাপ ও ওয়েবসাইট ব্যবহার হয় না।",
+  "Answer it in a card (Ask)": "কার্ডে উত্তর দিন (Ask)",
+  "A Mode that answers a spoken question with Google Search, in a card. Give it a shortcut.": "একটি Mode যা মুখে বলা প্রশ্নের উত্তর Google Search দিয়ে একটি কার্ডে দেয়। এটিকে একটি shortcut দিন।",
+  "Ask": "জিজ্ঞাসা",
+  "Add Ask Mode": "Ask Mode যোগ করুন",
+  "Read aloud": "পড়ে শোনান",
+  "Getting the voice": "কণ্ঠ আনা হচ্ছে",
+  "Looking it up": "খোঁজা হচ্ছে",
+  "Sources": "সূত্র",
+  "Reading aloud is not available with this key.": "এই key দিয়ে পড়ে শোনানো যায় না।",
+  "Answered without Google Search, which your keys can’t use right now, so it may be out of date.": "Google Search ছাড়া উত্তর দেওয়া হয়েছে, কারণ আপনার key দিয়ে এখন Search করা যাচ্ছে না; তাই উত্তরটি পুরনো হতে পারে।"
 }

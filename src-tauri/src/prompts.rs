@@ -449,16 +449,20 @@ pub fn command_user_text(instruction: Option<&str>, selection: &str) -> String {
 /// The first Mode that is on and is for the window in front.
 pub fn mode_for<'a>(app: Option<&AppInfo>, modes: &'a [AppMode]) -> Option<&'a AppMode> {
     let app = app?;
-    modes.iter().filter(|m| m.on).find(|m| {
-        m.apps.iter().any(|r| {
-            let hay = if r.field == "title" {
-                &app.title
-            } else {
-                &app.process
-            };
-            !r.match_.is_empty() && js_lower(hay).contains(&js_lower(&r.match_))
+    // Ask Modes answer questions: only their own shortcut starts one.
+    modes
+        .iter()
+        .filter(|m| m.on && m.insert_method != "ask")
+        .find(|m| {
+            m.apps.iter().any(|r| {
+                let hay = if r.field == "title" {
+                    &app.title
+                } else {
+                    &app.process
+                };
+                !r.match_.is_empty() && js_lower(hay).contains(&js_lower(&r.match_))
+            })
         })
-    })
 }
 
 pub fn resolve_style(app: Option<&AppInfo>, rules: &[AppStyleRule], default_style: &str) -> String {

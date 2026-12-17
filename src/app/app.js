@@ -1531,18 +1531,22 @@ function styles() {
         m.textModel = v;
         persist();
       })),
-      setRow(t('How text goes in'), null, modeSelect([['type', t('Type it')], ['paste', t('Paste it')]], m.insertMethod, (v) => {
+      setRow(t('How text goes in'), m.insertMethod === 'ask' ? t('What you say is a question. Gemini answers it with Google Search in a card near the cursor; nothing is typed unless you choose Type it. Only this Mode’s shortcut starts it: apps and websites above are not used.') : null, modeSelect([['type', t('Type it')], ['paste', t('Paste it')], ['ask', t('Answer it in a card (Ask)')]], m.insertMethod, (v) => {
+        const was = m.insertMethod;
         m.insertMethod = v;
         persist();
+        if ((was === 'ask') !== (v === 'ask')) setTimeout(() => render(true), 0);
       }, t('How text goes in'))),
       setRow(t('Press Enter after'), t('For chat apps: sends the message. A sent message cannot be taken back with Fix last.'), sw(m.pressEnter, (v) => {
         m.pressEnter = v;
         persist();
       }, t('Press Enter after'))),
-      setRow(t('Ask first'), t('Shows the text in a small window before it goes in, to change, copy or drop it. Text is then not typed while you talk.'), sw(!!m.askFirst, (v) => {
-        m.askFirst = v;
-        persist();
-      }, t('Ask first')))
+      m.insertMethod === 'ask'
+        ? null
+        : setRow(t('Ask first'), t('Shows the text in a small window before it goes in, to change, copy or drop it. Text is then not typed while you talk.'), sw(!!m.askFirst, (v) => {
+            m.askFirst = v;
+            persist();
+          }, t('Ask first')))
     );
   });
   return [
@@ -1585,6 +1589,22 @@ function styles() {
           },
           ic('plus', 16),
           h('span', { text: t('Add Mode') })
+        ),
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            title: t('A Mode that answers a spoken question with Google Search, in a card. Give it a shortcut.'),
+            disabled: modes.length >= 30,
+            onclick: async () => {
+              modes.unshift({ id: 'm' + Date.now().toString(36), name: t('Ask'), on: true, apps: [], style: '', instructions: '', outputLanguage: '', textModel: '', insertMethod: 'ask', pressEnter: false, askFirst: false, shortcut: [] });
+              await save({ modes: clean() });
+              render(true);
+            },
+          },
+          ic('plus', 16),
+          h('span', { text: t('Add Ask Mode') })
         )
       ),
       modes.length ? h('div', { class: 'modes' }, cards) : h('p', { class: 'lede', text: t('No Modes yet. Vocalis writes the same way everywhere.') })

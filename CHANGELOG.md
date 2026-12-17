@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Ask Mode**: a Mode whose shortcut answers a spoken question instead of
+  typing it. Gemini answers with Google Search in a small card near the
+  cursor, with up to five sources; **Read aloud** speaks the answer, and
+  **Copy** or **Type it** puts it where you need it. Nothing is typed unless
+  you choose Type it. Set one up with **Add Ask Mode** on the Modes page; an
+  Ask Mode is started only by its own shortcut, never by the window in front.
+  Each saved key is tried for Search; when none can search, the answer comes
+  without it and the card says so. The question carries the PC's date and
+  time, so "what time is it in Tokyo" is right either way.
+
 ## [1.15.0] - 2026-12-17
 
 ### Added

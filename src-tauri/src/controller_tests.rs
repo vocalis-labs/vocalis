@@ -43,6 +43,12 @@ struct FakeAi {
     /// Requests that went to another provider instead of Gemini.
     providers: Mutex<Vec<Provider>>,
     handles: Mutex<Vec<LiveTranscriber>>,
+    /// Questions an Ask Mode sent.
+    questions: Mutex<Vec<String>>,
+    /// (key, with Search) of each question.
+    asks: Mutex<Vec<(String, bool)>>,
+    /// Keys whose Google Search limit is used up.
+    search_spent: Mutex<Vec<String>>,
 }
 
 impl FakeAi {
@@ -110,6 +116,27 @@ impl Ai for FakeAi {
         }
         self.handles.lock().unwrap().push(t.handle());
         t
+    }
+    fn answer(
+        &self,
+        key: String,
+        _model: String,
+        question: String,
+        search: bool,
+        _cancel: Cancel,
+    ) -> BoxFut<Result<gemini::Answer, GeminiError>> {
+        self.questions.lock().unwrap().push(question.clone());
+        self.asks.lock().unwrap().push((key.clone(), search));
+        let out_of_search = self.search_spent.lock().unwrap().contains(&key);
+        Box::pin(async move {
+            if search && out_of_search {
+                return Err(GeminiError::new("Free-tier limit reached", Kind::Quota));
+            }
+            Ok(gemini::Answer {
+                text: format!("Answer: {question}"),
+                sources: vec![("a.com".into(), "https://a.com/x".into())],
+            })
+        })
     }
 }
 
@@ -301,6 +328,8 @@ impl Native for FakeNative {
 struct FakeUi {
     log: Mutex<Vec<String>>,
     review: Mutex<Option<Value>>,
+    /// Every view the ask-first / Ask window showed.
+    review_seen: Mutex<Vec<Value>>,
     failed: Mutex<Vec<(bool, bool, String)>>, // partial, can_retry, message
 }
 
@@ -338,6 +367,9 @@ impl Ui for FakeUi {
             None => "review:closed".to_string(),
         };
         self.log.lock().unwrap().push(line);
+        if let Some(v) = &view {
+            self.review_seen.lock().unwrap().push(v.clone());
+        }
         *self.review.lock().unwrap() = view;
     }
     fn event(&self, e: UiEvent) {
@@ -3073,4 +3105,180 @@ async fn fix_last_takes_back_exactly_a_dictation_typed_entirely_while_talking() 
         "nothing before it is removed"
     );
     assert_eq!(*r.n.erased.lock().unwrap(), vec![18]);
+}
+
+/// Answers the Ask card once Gemini's answer is in it.
+fn answer_ask_when_ready(r: &Rig, action: &'static str) {
+    let (c, ui) = (r.c.clone(), r.ui.clone());
+    tokio::spawn(async move {
+        for _ in 0..400 {
+            // The card sends back the answer it shows, as the window does.
+            let ready = ui
+                .review
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|v| v["answer"].is_string())
+                .map(|v| {
+                    (
+                        v["id"].as_u64().unwrap(),
+                        v["answer"].as_str().unwrap().to_string(),
+                    )
+                });
+            if let Some((id, answer)) = ready {
+                assert!(c.answer_review(id, Review::from_action(action, &answer).unwrap()));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the Ask card never got its answer");
+    });
+}
+
+fn ask_mode() -> Value {
+    json!({ "id": "ask", "name": "Ask", "on": true, "apps": [{ "match": "notepad", "field": "process" }],
+        "insertMethod": "ask", "shortcut": ["Ctrl", "Alt", "Q"] })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ask_mode_answers_in_the_card_and_types_nothing_on_close() {
+    let r = rig(json!({ "modes": [ask_mode()], "streamTyping": true }));
+    r.live("what is the capital of france");
+    r.queue(text("What is the capital of France?"));
+    answer_ask_when_ready(&r, "discard");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(
+        *r.ai.questions.lock().unwrap(),
+        vec!["What is the capital of France?".to_string()]
+    );
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+    assert!(r.ui.has("review:closed"));
+    // What was asked stays in History.
+    assert_eq!(r.history()[0].text, "What is the capital of France?");
+    // Never typed while talking: the question is not text to type.
+    assert_ne!(r.history()[0].engine, "stream");
+    assert!(
+        r.ui.review_seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "ask")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ask_mode_types_the_answer_or_copies_it_when_chosen() {
+    let r = rig(json!({ "modes": [ask_mode()], "streamTyping": false }));
+    r.live("how tall is everest");
+    r.queue(text("How tall is Everest?"));
+    answer_ask_when_ready(&r, "insert");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(
+        r.inserted(),
+        vec!["Answer: How tall is Everest? ".to_string()]
+    );
+
+    r.live("how old is the sun");
+    r.queue(text("How old is the Sun?"));
+    answer_ask_when_ready(&r, "copy");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(
+        *r.n.copied.lock().unwrap(),
+        vec!["Answer: How old is the Sun?".to_string()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ask_mode_is_never_chosen_by_the_window_in_front() {
+    // The Ask Mode lists Notepad, the window in front; plain dictation still types.
+    let r = rig(json!({ "modes": [ask_mode()], "streamTyping": false }));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    r.dictate("dictate").await;
+    assert!(r.ai.questions.lock().unwrap().is_empty());
+    assert_eq!(r.inserted(), vec!["Hello there. ".to_string()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ask_tries_each_key_for_search_then_answers_without_it() {
+    let r = rig(json!({ "modes": [ask_mode()], "streamTyping": false }));
+    {
+        let mut st = r.store.lock().unwrap();
+        st.add_api_key("second-key-111111111111111111111".into());
+    }
+    let first = "test-key-0000000000000000000000".to_string();
+    let second = "second-key-111111111111111111111".to_string();
+    // Search is spent on the first key only: the second key searches.
+    r.ai.search_spent.lock().unwrap().push(first.clone());
+    r.live("what time is it in tokyo");
+    r.queue(text("What time is it in Tokyo?"));
+    answer_ask_when_ready(&r, "discard");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(
+        *r.ai.asks.lock().unwrap(),
+        vec![(first.clone(), true), (second.clone(), true)]
+    );
+    assert!(r.ui.review.lock().unwrap().is_none());
+    // The key dictation uses did not move.
+    assert_eq!(r.store.lock().unwrap().api_key(), first);
+
+    // Spent on both: one more try without Search, on the key in use.
+    r.ai.asks.lock().unwrap().clear();
+    r.ai.search_spent.lock().unwrap().push(second.clone());
+    let seen = Arc::new(Mutex::new(None));
+    {
+        let (ui, seen) = (r.ui.clone(), seen.clone());
+        tokio::spawn(async move {
+            for _ in 0..400 {
+                let v = ui.review.lock().unwrap().clone();
+                if let Some(v) = v.filter(|v| v["answer"].is_string()) {
+                    *seen.lock().unwrap() = Some(v["searched"].clone());
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+    }
+    r.live("what time is it in tokyo");
+    r.queue(text("What time is it in Tokyo?"));
+    answer_ask_when_ready(&r, "discard");
+    r.arm_mic(32000, 0.5);
+    r.c.start_mode("ask", false);
+    r.c.stop().await;
+    assert_eq!(
+        *r.ai.asks.lock().unwrap(),
+        vec![(first.clone(), true), (second, true), (first, false)]
+    );
+    assert_eq!(*seen.lock().unwrap(), Some(json!(false)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ask_mode_never_types_while_talking() {
+    let r = rig(json!({ "modes": [ask_mode()] }));
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.queue(text("I live in Dhaka."));
+    r.queue(text("My name is Maria. I live in Dhaka."));
+    answer_ask_when_ready(&r, "discard");
+    r.c.start_mode("ask", true);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(r.screen(), "", "typed while talking");
+    r.c.stop().await;
+    assert_eq!(r.screen(), "");
+    assert!(r.inserted().is_empty(), "{:?}", r.inserted());
+    assert!(
+        r.ui.review_seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "ask")
+    );
 }

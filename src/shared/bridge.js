@@ -89,6 +89,8 @@
     review: {
       state: () => invoke('review_state'),
       answer: (id, action, text) => invoke('review_answer', { id, action, text: text || '' }),
+      speak: (text) => invoke('review_speak', { text }),
+      openLink: (url) => invoke('review_open', { url }),
       onOpen: on('review:open'),
     },
     setup: {
