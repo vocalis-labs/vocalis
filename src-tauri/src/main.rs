@@ -28,6 +28,7 @@ mod pill;
 mod prompts;
 mod prosody;
 mod providers;
+mod recipes;
 mod sherpa;
 mod speaker;
 mod startup;
@@ -1894,6 +1895,102 @@ async fn dictionary_export(app: AppHandle, window: WebviewWindow) -> CmdResult<V
     Ok(json!({ "ok": true, "count": words.len() }))
 }
 
+// ---------- Recipes ----------
+
+const RECIPE_FILTER: [(&str, &str); 1] = [("Vocalis recipe (*.json)", "*.json")];
+
+/// The recipes that come with Vocalis.
+#[tauri::command]
+async fn recipes(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(json!(recipes::bundled()))
+}
+
+/// Checks a recipe and shows what it would add, as a Mode with `id`.
+#[tauri::command]
+async fn recipe_check(window: WebviewWindow, file: String, id: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(match recipes::parse(&file, &id) {
+        Ok(r) => json!({ "ok": true, "recipe": recipes::preview(&r) }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
+/// Reads a recipe file the person picks and checks it.
+#[tauri::command]
+async fn recipe_import(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Import a recipe");
+    let picked = tokio::task::spawn_blocking(move || {
+        filedialog::open(owner as _, &title, &dir, &RECIPE_FILTER)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    let file = match std::fs::metadata(&path) {
+        Ok(m) if m.len() <= 32 * 1024 => std::fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| format!("Could not read the file: {e}"))?,
+        Ok(_) => {
+            return Ok(json!({ "ok": false, "error": "The recipe file is larger than 32 KB" }));
+        }
+        Err(e) => return Err(format!("Could not read the file: {e}")),
+    };
+    Ok(match recipes::parse(&file, &id) {
+        Ok(r) => json!({ "ok": true, "recipe": recipes::preview(&r) }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    })
+}
+
+/// Saves a Mode as a recipe file, to share.
+#[tauri::command]
+async fn recipe_export(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let mode = state(&app)
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .modes
+        .iter()
+        .find(|m| m.id == id)
+        .cloned();
+    let Some(mode) = mode else {
+        return Ok(json!({ "ok": false, "error": "Unknown Mode" }));
+    };
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Save the recipe");
+    // A file name from the Mode's name, without characters Windows refuses.
+    let stem: String = mode
+        .name
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let file_name = format!("{}.json", stem.trim());
+    let picked = tokio::task::spawn_blocking(move || {
+        win::save_as(owner as _, &title, &dir, &file_name, &RECIPE_FILTER)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    std::fs::write(&path, recipes::export(&mode))
+        .map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(json!({ "ok": true }))
+}
+
 // ---------- Transcribe a file ----------
 
 /// The file on the Transcribe a file page, the job running on it and its
@@ -2714,7 +2811,8 @@ fn main() {
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
-            local_state, local_download, local_cancel, local_delete, local_speed
+            local_state, local_download, local_cancel, local_delete, local_speed,
+            recipes, recipe_check, recipe_import, recipe_export
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

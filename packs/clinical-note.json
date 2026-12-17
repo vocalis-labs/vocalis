@@ -1,0 +1,25 @@
+{
+  "vocalisRecipe": 1,
+  "name": "Clinical note (SOAP)",
+  "description": "Clinical notes arranged as Subjective, Objective, Assessment and Plan, with drug names and doses kept exact.",
+  "style": "formal",
+  "instructions": "Arrange what was said under the headings Subjective, Objective, Assessment and Plan, leaving out a heading when nothing was said for it. Keep drug names, doses, units, numbers and dates exactly as said. Never add a finding, a diagnosis or a treatment that was not said.",
+  "words": [
+    "paracetamol",
+    "amoxicillin",
+    "azithromycin",
+    "omeprazole",
+    "esomeprazole",
+    "metformin",
+    "amlodipine",
+    "losartan",
+    "salbutamol",
+    "cetirizine",
+    "montelukast",
+    "atorvastatin",
+    "mg",
+    "mL",
+    "BP",
+    "SpO2"
+  ]
+}

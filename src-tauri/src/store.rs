@@ -229,6 +229,7 @@ pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
                     bn_address: String::new(),
                     bn_form: String::new(),
                     english_words: String::new(),
+                    words: Vec::new(),
                 });
                 modes.len() - 1
             }
@@ -253,7 +254,27 @@ fn empty_or_one_of(v: Option<&Value>, list: &[&str]) -> Option<String> {
 }
 
 /// One Mode from a page or a file; `None` if it is not one.
-fn clean_mode(x: &Value) -> Option<AppMode> {
+/// A Mode's own words: text, trimmed, each once, within the recipe limits.
+fn mode_words(v: Option<&Value>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(|w| crate::prompts::fence(w).trim().to_string())
+                .filter(|w| {
+                    !w.is_empty()
+                        && w.chars().count() <= crate::recipes::MAX_WORD
+                        && !w.chars().any(char::is_control)
+                        && seen.insert(w.to_lowercase())
+                })
+                .take(crate::recipes::MAX_WORDS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn clean_mode(x: &Value) -> Option<AppMode> {
     let o = x.as_object()?;
     let id = js_str(o.get("id"), 40)?;
     if id.is_empty()
@@ -318,6 +339,7 @@ fn clean_mode(x: &Value) -> Option<AppMode> {
         // A bad value falls back to Settings, not a dropped Mode.
         bn_address: empty_or_one_of(o.get("bnAddress"), BN_ADDRESS).unwrap_or_default(),
         bn_form: empty_or_one_of(o.get("bnForm"), BN_FORMS).unwrap_or_default(),
+        words: mode_words(o.get("words")),
         english_words: empty_or_one_of(o.get("englishWords"), ENGLISH_WORDS).unwrap_or_default(),
     })
 }

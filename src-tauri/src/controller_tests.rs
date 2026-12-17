@@ -3995,3 +3995,13 @@ async fn the_time_limit_itself_ends_a_dictation_and_it_is_written() {
     assert_eq!(got.expect("not stuck"), Ok("Long talk.".to_string()));
     assert_eq!(r.history().len(), 1);
 }
+
+#[test]
+fn a_modes_words_join_the_dictionary_once() {
+    let mut st = crate::store::defaults();
+    st.dictionary = vec!["Vocalis".into()];
+    let mut m = style_only("");
+    m.words = vec!["vocalis".into(), "affidavit".into()];
+    apply_mode(&mut st, &m);
+    assert_eq!(st.dictionary, vec!["affidavit", "Vocalis"]);
+}

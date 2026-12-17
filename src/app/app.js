@@ -1395,6 +1395,76 @@ function modeShortcut(m, modes, saveNow) {
   return box;
 }
 
+// What a recipe sets, shown before it is added.
+function recipeSummary(r) {
+  const m = r.mode;
+  const lines = [];
+  if (r.description) lines.push(r.description, '');
+  const style = STYLE_NAMES[m.style];
+  if (style) lines.push(`${t('Writing style')}: ${t(style)}`);
+  const out = OUTPUTS.find(([v]) => v === m.outputLanguage);
+  if (out && m.outputLanguage) lines.push(`${t('Write in')}: ${t(out[1])}`);
+  if (m.apps.length) lines.push(`${t('Apps and websites')}: ${m.apps.map((a) => a.match).join(', ')}`);
+  if (m.words.length) lines.push(`${t('Words to spell right')}: ${m.words.join(', ')}`);
+  if (m.pressEnter) lines.push(t('Press Enter after'));
+  if (m.askFirst) lines.push(t('Ask first'));
+  if (m.instructions) lines.push('', `${t('Extra instructions')}:`, m.instructions);
+  return lines.join('\n');
+}
+
+// Lets the person pick a recipe, shows what it sets, and resolves to the
+// new Mode, or null.
+function pickRecipe() {
+  return new Promise(async (resolve) => {
+    const id = 'm' + Date.now().toString(36);
+    const list = (await api.recipes().catch(() => [])) || [];
+    let chosen = null;
+    const d = h('dialog', { class: 'ask recipes', 'aria-labelledby': 'recipes-title' });
+    const pick = async (get) => {
+      const r = await get().catch((e) => ({ ok: false, error: String(e) }));
+      if (!r || r.cancelled) return;
+      if (!r.ok) {
+        note.textContent = t(r.error || 'This is not a Vocalis recipe file');
+        return;
+      }
+      chosen = r.recipe;
+      d.close();
+    };
+    const rows = list.map((p) =>
+      h(
+        'button',
+        { class: 'recipe', type: 'button', onclick: () => pick(() => api.recipeCheck(p.file, id)) },
+        h('span', { class: 'recipe-name', text: p.name }),
+        h('span', { class: 'recipe-sub', text: p.description })
+      )
+    );
+    const fileBtn = h('button', { class: 'btn', type: 'button', onclick: () => pick(() => api.recipeImport(id)) }, ic('file-up', 16), h('span', { text: t('From a file…') }));
+    const cancelBtn = h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => d.close() });
+    const note = h('p', { class: 'ask-text recipe-note', role: 'alert' });
+    d.append(
+      h(
+        'div',
+        { class: 'ask-body' },
+        h('h2', { class: 'ask-title', id: 'recipes-title', text: t('Recipes') }),
+        h('p', { class: 'ask-text', text: t('A recipe is a ready-made Mode. Nothing in it runs: you see everything it sets before it is added.') }),
+        h('div', { class: 'recipe-list' }, rows),
+        note,
+        h('div', { class: 'ask-actions' }, fileBtn, h('span', { class: 'grow' }), cancelBtn)
+      )
+    );
+    d.addEventListener('click', (e) => e.target === d && d.close());
+    d.addEventListener('close', async () => {
+      d.remove();
+      if (!chosen) return resolve(null);
+      const yes = await ask({ title: t('Add “{name}”?', { name: chosen.name }), text: recipeSummary(chosen), ok: t('Add Mode') });
+      resolve(yes ? chosen.mode : null);
+    });
+    document.body.append(d);
+    d.showModal();
+    (rows[0] || fileBtn).focus();
+  });
+}
+
 function styles() {
   const modes = S.settings.modes.map((m) => ({ ...m, apps: m.apps.map((a) => ({ ...a })), shortcut: [...(m.shortcut || [])] }));
   const clean = () => modes.map((m) => ({ ...m, apps: m.apps.filter((a) => a.match.trim()) }));
@@ -1444,6 +1514,12 @@ function styles() {
       m.instructions = instructions.value;
       persist();
     };
+    const words = h('textarea', { class: 'textarea', rows: '3', placeholder: t('One word or name per line'), 'aria-label': t('Words to spell right') });
+    words.value = (m.words || []).join('\n');
+    words.oninput = () => {
+      m.words = words.value.split('\n').map((w) => w.trim()).filter(Boolean).slice(0, 100);
+      persist();
+    };
     return h(
       'div',
       { class: 'card rows mode' },
@@ -1468,6 +1544,18 @@ function styles() {
               },
             })
           : h('span'),
+        h('button', {
+          class: 'ghost icon-btn',
+          type: 'button',
+          'aria-label': t('Save as recipe'),
+          title: t('Save as recipe: a file to share this Mode. Its shortcut and model stay here.'),
+          html: window.icon('file-up', 16),
+          onclick: async () => {
+            await save({ modes: clean() });
+            const r = await api.recipeExport(m.id).catch((e) => ({ ok: false, error: String(e) }));
+            if (!r.ok && !r.cancelled) await ask({ title: t('The recipe was not saved'), text: t(r.error || 'The file could not be saved.'), cancel: null });
+          },
+        }),
         h('button', {
           class: 'ghost icon-btn',
           type: 'button',
@@ -1513,6 +1601,7 @@ function styles() {
         persist();
       }, t('Writing style'))),
       setRow(t('Extra instructions'), t('Your own words to the writing model, used only here.'), instructions, true),
+      setRow(t('Words to spell right'), t('Added to your Dictionary while this Mode is used.'), words, true),
       setRow(t('Write in'), null, modeSelect(OUTPUTS.map(([v, l]) => [v, t(l)]), m.outputLanguage, (v) => {
         m.outputLanguage = v;
         persist();
@@ -1591,6 +1680,25 @@ function styles() {
           },
           ic('plus', 16),
           h('span', { text: t('Add Mode') })
+        ),
+        h(
+          'button',
+          {
+            class: 'btn',
+            type: 'button',
+            disabled: modes.length >= 30,
+            title: t('Ready-made Modes, and Modes others shared as a file.'),
+            onclick: async () => {
+              const mode = await pickRecipe();
+              if (!mode) return;
+              modes.unshift(mode);
+              await save({ modes: clean() });
+              render(true);
+              document.querySelector('#view .mode-name')?.focus();
+            },
+          },
+          ic('book-open', 16),
+          h('span', { text: t('Recipes') })
         ),
         h(
           'button',

@@ -199,6 +199,13 @@ h2 {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+/* Several buttons sit together on the right. */
+.section-head {
+  gap: 8px;
+}
+.section-head > h2 + .btn {
+  margin-left: auto;
+}
 .hint {
   color: var(--text-3);
   font-size: 13px;
@@ -890,7 +897,7 @@ p {
   padding: 10px 12px 10px 20px;
 }
 .modes { display: grid; gap: 16px; }
-.mode-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px 32px; gap: 8px; align-items: center; padding: 12px 12px 12px 20px; }
+.mode-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px 32px 32px; gap: 8px; align-items: center; padding: 12px 12px 12px 20px; }
 .mode-name { font-weight: 600; }
 .flip svg { transform: rotate(180deg); }
 .set .ctl.mode-apps { display: grid; justify-content: stretch; gap: 6px; min-width: 0; }
@@ -1537,4 +1544,51 @@ p {
   border-radius: var(--r-control);
   background: var(--card);
   cursor: pointer;
+}
+.recipes {
+  width: min(480px, calc(100vw - 48px));
+}
+.recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  max-height: min(340px, 50vh);
+  overflow-y: auto;
+}
+.recipe {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.recipe:hover,
+.recipe:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+.recipe-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.recipe-sub {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+.recipe-note:empty {
+  display: none;
+}
+.ask-actions .grow {
+  flex: 1;
+}
+.ask .ask-text {
+  white-space: pre-line;
 }

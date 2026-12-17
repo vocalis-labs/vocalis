@@ -98,7 +98,7 @@ colours, size, shape and place at the top or bottom of the screen.
 - Optional: stop hands-free by itself after a few seconds of quiet, or press the shortcut once to start and again to stop.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
-- Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in.
+- Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in. Start from a recipe (formal email, Bangla office letter, meeting notes, commit messages and more), or share a Mode as a recipe file. Recipes hold no code: see [packs/](packs/README.md).
 - Speech to text on this PC (optional; Gemini is the default): your voice is written on your
   computer, so the recording never leaves it and dictation works offline and without a key.
   Whisper for 99 languages, smaller, faster models for English and Bangla, and optional larger
@@ -232,6 +232,7 @@ The project follows international open-source standards:
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we treat each other
 - [GOVERNANCE.md](GOVERNANCE.md): roles and how decisions are made
 - [SECURITY.md](SECURITY.md): report vulnerabilities privately, never in a public issue
+- [packs/](packs/README.md): add a recipe, a ready-made Mode, with no code
 
 ## Contributors
 
