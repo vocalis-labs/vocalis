@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-17
+
 ### Added
 - **Transcribe a file**: drop an audio or video file on the window, or choose
   one (MP3, M4A, WAV, AAC, OGG, Opus, FLAC, AIFF, MP4, MOV, WebM, MPEG, AVI,
@@ -370,7 +372,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.14.1...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/vocalis-labs/vocalis/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/vocalis-labs/vocalis/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...v1.13.0
