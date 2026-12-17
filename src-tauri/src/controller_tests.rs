@@ -57,6 +57,21 @@ struct FakeAi {
     local_next: Mutex<VecDeque<Result<String, String>>>,
     local_jobs: Mutex<Vec<LocalSeen>>,
     prepared: Mutex<Vec<String>>,
+    /// A pause detector that hears speech for this many frames, then none.
+    pause_speech_frames: Mutex<Option<usize>>,
+}
+
+/// Speech for the first `left` frames, whatever their loudness.
+struct ScriptedPauses {
+    left: usize,
+}
+
+impl PauseDetector for ScriptedPauses {
+    fn push(&mut self, _frame: &[u8]) -> bool {
+        let speech = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        speech
+    }
 }
 
 impl FakeAi {
@@ -81,6 +96,10 @@ impl FakeAi {
 }
 
 impl Ai for FakeAi {
+    fn pause_detector(&self) -> Option<Box<dyn PauseDetector>> {
+        let left = (*self.pause_speech_frames.lock().unwrap())?;
+        Some(Box::new(ScriptedPauses { left }))
+    }
     fn local_transcribe(&self, job: LocalJob, _cancel: Cancel) -> BoxFut<Result<String, String>> {
         self.local_jobs
             .lock()
@@ -2153,6 +2172,55 @@ async fn speech_keeps_hands_free_going() {
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert!(r.c.is_recording());
     r.c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_neural_pause_detector_stops_hands_free_in_steady_noise() {
+    // Loud all the way (a fan, say), but speech only in the first 2 s.
+    let r = rig(json!({ "silenceStopSeconds": 3, "pauseDetection": "neural" }));
+    *r.ai.pause_speech_frames.lock().unwrap() = Some(40);
+    r.arm_speech(pcm_pattern(&[(0.0, 7.0)], 7.0));
+    r.queue(text("Hello there."));
+    r.c.start("dictate", true);
+    assert!(
+        wait_until_stopped(&r).await,
+        "stopped after 3 s without speech"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_the_detector_downloaded_loudness_decides() {
+    let r = rig(json!({ "silenceStopSeconds": 3, "pauseDetection": "neural" }));
+    r.arm_speech(pcm_pattern(&[(0.0, 7.0)], 7.0));
+    r.queue(text("A long thought."));
+    r.c.start("dictate", true);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(r.c.is_recording(), "the loud audio keeps it going");
+    r.c.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_detector_that_hears_no_speech_leaves_it_to_loudness() {
+    // A voice below the room's noise: Silero hears nothing, but the speaker
+    // is not stopped as if they had said nothing.
+    let r = rig(json!({ "silenceStopSeconds": 3, "pauseDetection": "neural" }));
+    *r.ai.pause_speech_frames.lock().unwrap() = Some(0);
+    // Longer than the 8 s given to a recording where nothing was said.
+    r.arm_speech(pcm_pattern(&[(0.5, 10.0)], 10.0));
+    r.queue(text("A long thought."));
+    r.c.start("dictate", true);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(r.c.is_recording(), "the loud audio keeps it going");
+    r.c.stop().await;
+}
+
+#[test]
+fn a_sentence_ends_where_the_detector_hears_a_pause() {
+    // Loud the whole time, but the detector hears a 1 s pause at 2 s.
+    let frames = vec![500.0; 100];
+    let speech: Vec<bool> = (0..100).map(|i| !(40..60).contains(&i)).collect();
+    assert_eq!(phrase_end_in(&speech, &frames, 0), Some(44));
+    assert_eq!(phrase_end(&frames, 0, 60.0), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -37,6 +37,13 @@ const SPECIALIST_URL: &str =
 /// CTC v2 (int8, Apache-2.0, Meta), as sherpa-onnx exported them.
 const LARGE_URL: &str = "https://github.com/vocalis-labs/vocalis/releases/download/local-models-2/";
 
+/// Silero VAD v4 (MIT), as sherpa-onnx exported it: tells speech from noise
+/// for hands-free pauses. Needs the sherpa-onnx runtime.
+const VAD_URL: &str = "https://github.com/vocalis-labs/vocalis/releases/download/local-models-3/";
+
+/// What Settings and the download command call the pause detector.
+pub const VAD_ID: &str = "silero-vad";
+
 /// A file to download: where from, how big, and its SHA-256.
 #[derive(Debug, PartialEq)]
 pub struct Asset {
@@ -96,6 +103,36 @@ const SHERPA_RUNTIME: [Asset; 2] = [
         sha256: "78e437a937b9d9b56c7002dc201762e4a8a41cb172f594392af18c60d1ddac1f",
     },
 ];
+
+const SILERO: Asset = Asset {
+    id: VAD_ID,
+    file: "silero_vad.onnx",
+    base: VAD_URL,
+    size: 643_854,
+    sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+};
+
+/// The pause detector's files, runtime first, or None on a processor too
+/// old for the runtime.
+pub fn vad_files() -> Option<Vec<&'static Asset>> {
+    let mut v = runtime_for(Kind::Moonshine)?;
+    v.push(&SILERO);
+    Some(v)
+}
+
+/// The pause detector and its runtime are on disk (checked again on load).
+pub fn vad_installed() -> bool {
+    vad_files().is_some_and(|f| f.into_iter().all(present))
+}
+
+/// Loads Silero for one recording. Blocking: call it off the async threads.
+pub fn load_vad() -> Result<sherpa::Vad, String> {
+    let f = vad_files().ok_or("This computer's processor is too old for the local engine")?;
+    if !f.iter().copied().all(verified) {
+        return Err("The pause detector is not downloaded yet".into());
+    }
+    sherpa::Vad::load(&path(f[0])?, &path(f[1])?, &path(f[2])?)
+}
 
 /// How a model writes, which decides the runtime it needs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -671,16 +708,32 @@ pub fn delete(id: Option<&str>) -> Result<(), String> {
     let d = dir().ok_or("No local data folder")?;
     let targets: Vec<PathBuf> = match id {
         Some(id) => {
-            let m = model(id).ok_or("Unknown model")?;
-            // Its runtime goes too when no other downloaded model needs it.
-            let shares = |o: &Model| {
-                o.id != m.id
-                    && installed(o)
-                    && (o.kind == Kind::Whisper) == (m.kind == Kind::Whisper)
+            // The pause detector shares the specialists' runtime.
+            let sherpa_kept = |except: &str| {
+                MODELS
+                    .iter()
+                    .any(|o| o.id != except && o.kind != Kind::Whisper && installed(o))
             };
-            let mut files: Vec<&Asset> = m.files.iter().collect();
-            if !MODELS.iter().any(shares) {
-                files.extend(runtime_for(m.kind).unwrap_or_default());
+            let mut files: Vec<&Asset> = Vec::new();
+            if id == VAD_ID {
+                files.push(&SILERO);
+                if !sherpa_kept("") {
+                    files.extend(runtime_for(Kind::Moonshine).unwrap_or_default());
+                }
+            } else {
+                let m = model(id).ok_or("Unknown model")?;
+                files.extend(m.files.iter());
+                // Its runtime goes too when nothing else downloaded needs it.
+                let shared = if m.kind == Kind::Whisper {
+                    MODELS
+                        .iter()
+                        .any(|o| o.id != m.id && o.kind == Kind::Whisper && installed(o))
+                } else {
+                    sherpa_kept(m.id) || present(&SILERO)
+                };
+                if !shared {
+                    files.extend(runtime_for(m.kind).unwrap_or_default());
+                }
             }
             let mut v = Vec::new();
             for f in files {
@@ -1119,6 +1172,13 @@ pub fn status(setting: &str, languages: &[String]) -> Value {
             json!({ "code": l, "quality": quality(l, in_use) })
         }).collect::<Vec<_>>(),
         "loaded": ENGINE.try_lock().ok().and_then(|s| s.as_ref().map(|l| l.model)),
+        "vad": {
+            "installed": vad_installed(),
+            // What is still to download: the runtime may be here already.
+            "size": vad_files().map_or(0, |f| {
+                f.iter().filter(|a| !present(a)).map(|a| a.size).sum::<u64>()
+            }),
+        },
     })
 }
 
@@ -1129,7 +1189,12 @@ mod tests {
     #[test]
     fn every_file_is_pinned_with_a_hash_and_a_size() {
         let files = MODELS.iter().flat_map(|m| m.files.iter());
-        for a in RUNTIMES.iter().chain(SHERPA_RUNTIME.iter()).chain(files) {
+        for a in RUNTIMES
+            .iter()
+            .chain(SHERPA_RUNTIME.iter())
+            .chain([&SILERO])
+            .chain(files)
+        {
             assert_eq!(a.sha256.len(), 64, "{}", a.id);
             assert!(
                 a.sha256

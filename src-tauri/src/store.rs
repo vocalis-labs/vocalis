@@ -57,6 +57,8 @@ pub const MODE_INSERT_METHODS: &[&str] = &["type", "paste", "ask"];
 pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
 /// "auto": Gemini first, this PC when Gemini fails or there is no key.
 pub const SPEECH_ENGINES: &[&str] = &["gemini", "local", "auto"];
+/// "neural": Silero VAD for hands-free pauses, when it is downloaded.
+pub const PAUSE_DETECTIONS: &[&str] = &["level", "neural"];
 /// The local models one can choose; "" is Automatic (see `local::route`).
 pub const LOCAL_MODELS: &[&str] = &[
     "",
@@ -171,6 +173,7 @@ pub fn defaults() -> Settings {
         question_tone: false,
         local_api: false,
         speech_engine: "gemini".into(),
+        pause_detection: "level".into(),
         local_model: String::new(),
         trailing_space: true,
         sounds: true,
@@ -470,6 +473,9 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = one_of(i.get("speechEngine"), SPEECH_ENGINES) {
         s.speech_engine = v;
+    }
+    if let Some(v) = one_of(i.get("pauseDetection"), PAUSE_DETECTIONS) {
+        s.pause_detection = v;
     }
     if let Some(v) = one_of(i.get("localModel"), LOCAL_MODELS) {
         s.local_model = v;

@@ -46,6 +46,52 @@ writing model. If the local engine cannot write a dictation (the model is not
 downloaded, say), Vocalis shows the error. It never sends the recording to
 Gemini instead.
 
+## Speech detector for pauses
+
+Hands-free recordings stop after a chosen silence, and with "Type while I
+speak" each sentence is typed at a pause. By default a pause is a stretch
+quieter than the recording's own quiet floor. That works everywhere, but a fan,
+typing or music near the microphone counts as speech.
+
+**Settings > Hear pauses by > Speech detector** uses Silero VAD v4 (MIT,
+0.6 MB) instead. It runs on the sherpa-onnx runtime: about 20 MB to download in
+all, or 0.6 MB when a specialist model already brought the runtime. Nothing is
+added to the installer, and nothing is downloaded unless it is chosen. It is
+loaded when a hands-free recording starts, judges each 50 ms of audio, and is
+freed with the recording. Without it (not downloaded, or it fails to load),
+loudness decides as before.
+
+Its verdict counts only once it has heard speech in the recording. In a real
+room with a voice reaching the microphone below the room's noise, Silero heard
+no speech at all while loudness and Whisper did. Taken at its word, it would
+have stopped the speaker as if they had said nothing. Until it hears speech,
+loudness decides.
+
+Measured on 68 pairs of clips (FLEURS Bangla and the English set), each pair
+joined by a 1.5 s pause and followed by 4 s of quiet, with the app's own
+pause logic. Errors counted:
+
+- stopping before the speech ended;
+- not stopping within 1.5 s of the chosen 2 s;
+- not splitting the sentences at the pause;
+- cutting inside a word.
+
+| Noise | Loudness | Speech detector |
+|---|---|---|
+| none | 0 | 1 |
+| pink noise, 10 dB below speech | 3 | 9 |
+| pink noise, as loud as speech | 71 | 13 |
+| pink noise, 6 dB above speech | 80 | 87 |
+| a distant voice (−26 dB) in faint noise | 38 | 35 |
+| keyboard-like clicks | 117 | 8 |
+| clicks and pink noise | 118 | 22 |
+| **all** | **427** | **175** |
+
+That is 59% fewer errors. Steady noise louder than the voice defeats both.
+The 8-bit version of the model (213 KB) did worse than the full one, so the
+full one is used. Loudness stays the default: it needs no download and does as well in a
+quiet room.
+
 ## Models
 
 For every language:
