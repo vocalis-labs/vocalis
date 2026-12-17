@@ -32,7 +32,7 @@ const HYBRID_CALLS: f64 = 1.3;
 /// Pause between requests, to stay under rate limits.
 const GAP_MS: u64 = if cfg!(test) { 1 } else { 300 };
 /// The styles a dictation can be run again with, as Settings names them.
-pub const STYLES: [&str; 5] = ["auto", "formal", "casual", "code", "verbatim"];
+pub const STYLES: [&str; 6] = ["auto", "formal", "casual", "code", "brief", "verbatim"];
 
 fn norm(text: &str) -> Vec<String> {
     memory::words(text)

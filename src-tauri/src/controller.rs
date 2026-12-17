@@ -313,6 +313,12 @@ fn asks_card(s: &Session) -> bool {
             .is_some_and(|m| m.insert_method == "ask")
 }
 
+/// Whether the dictation is written as an Agent brief, which reorders the
+/// whole of it, so it cannot be typed phrase by phrase.
+fn writes_brief(settings: &Settings) -> bool {
+    settings.cleanup && style_of(settings) == "brief"
+}
+
 /// With commands inside dictation on, "Vocalis" joins the vocabulary so the
 /// transcript spells the name the way the command check looks for it.
 fn with_wake_word(mut st: Settings) -> Settings {
@@ -1271,9 +1277,15 @@ impl Controller {
             Err(message) => return self.on_mic_error(&s, &message),
         }
         self.spawn_mic_watch(&s);
-        // Text that is shown first cannot be typed while talking, and an Ask
-        // Mode's question is not typed at all.
-        if mode == "dictate" && settings.stream_typing && !asks_first(&s) && !asks_card(&s) {
+        // Text that is shown first cannot be typed while talking, an Ask
+        // Mode's question is not typed at all, and a brief is written from
+        // the whole dictation at once.
+        if mode == "dictate"
+            && settings.stream_typing
+            && !asks_first(&s)
+            && !asks_card(&s)
+            && !writes_brief(&self.settings_in(&s))
+        {
             self.spawn_streamer(&s);
         }
         if settings.mute_audio {

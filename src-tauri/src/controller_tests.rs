@@ -3463,3 +3463,33 @@ async fn each_phrase_typed_while_talking_is_heard_for_its_own_tone() {
     assert!(calls[0].0.contains("TONE:"), "the first phrase rose");
     assert!(!calls[1].0.contains("TONE:"), "the second fell");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_brief_is_written_from_the_whole_dictation_not_while_talking() {
+    // As the main style, and as a Mode's style.
+    for settings in [
+        json!({ "defaultStyle": "brief", "streamTyping": true }),
+        json!({ "modes": [mail_mode(json!({ "style": "brief" }))], "streamTyping": true }),
+    ] {
+        let r = rig(settings);
+        r.live("so i want you to fix the login bug in auth dot ts");
+        r.queue(text("Fix the login bug in `auth.ts`."));
+        r.dictate("dictate").await;
+        assert_eq!(
+            r.inserted(),
+            vec!["Fix the login bug in `auth.ts`. ".to_string()]
+        );
+        assert_ne!(r.history()[0].engine, "stream");
+        let calls = r.calls();
+        assert!(calls[0].0.contains("Agent brief"), "{}", calls[0].0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_cleanup_off_a_brief_style_is_typed_word_for_word() {
+    let r = rig(json!({ "defaultStyle": "brief", "cleanup": false, "streamTyping": false }));
+    r.live("fix the login bug");
+    r.queue(text("Fix the login bug."));
+    r.dictate("dictate").await;
+    assert!(r.calls().iter().all(|c| !c.0.contains("Agent brief")));
+}
