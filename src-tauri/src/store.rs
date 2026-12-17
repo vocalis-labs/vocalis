@@ -56,7 +56,15 @@ pub const INSERT_METHODS: &[&str] = &["type", "paste"];
 pub const MODE_INSERT_METHODS: &[&str] = &["type", "paste", "ask"];
 pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
 pub const SPEECH_ENGINES: &[&str] = &["gemini", "local"];
-pub const LOCAL_MODELS: &[&str] = &["whisper-tiny", "whisper-base", "whisper-small"];
+/// The local models one can choose; "" is Automatic (see `local::route`).
+pub const LOCAL_MODELS: &[&str] = &[
+    "",
+    "whisper-tiny",
+    "whisper-base",
+    "whisper-small",
+    "moonshine-tiny-en",
+    "vosk-bn",
+];
 /// Providers other than Gemini, each with one key of its own.
 pub const OTHER_PROVIDERS: &[&str] = &["openai", "anthropic"];
 pub const MAX_HISTORY: usize = 5000;

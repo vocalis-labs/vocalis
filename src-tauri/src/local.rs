@@ -7,6 +7,7 @@
 //! short, or tampered with on disk is never loaded. Files live in the
 //! per-user local data folder, which other users cannot write to.
 
+use crate::sherpa::{self, Sherpa};
 use crate::whisper::{self, Whisper};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -24,6 +25,13 @@ pub const WHISPER_TAG: &str = "b5907";
 const RUNTIME_URL: &str =
     "https://github.com/vocalis-labs/vocalis/releases/download/whisper-runtime-b5907/";
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/";
+/// The specialists and their runtime: sherpa-onnx 2.0.4 (static C runtime
+/// build) with onnxruntime 1.28.2, Moonshine tiny English, and Vosk's small
+/// Bangla model with its encoder's matrix weights quantized to 8 bits
+/// (scripts/local-models/quantize.py). Mirrored on one release, with their
+/// licences, so every file comes from one place Vocalis controls.
+const SPECIALIST_URL: &str =
+    "https://github.com/vocalis-labs/vocalis/releases/download/local-models-1/";
 
 /// A file to download: where from, how big, and its SHA-256.
 #[derive(Debug, PartialEq)]
@@ -66,33 +74,187 @@ const RUNTIMES: [Asset; 3] = [
     },
 ];
 
-/// Whisper models, quantized (q5_1). All write the same 99 languages.
-pub const MODELS: [Asset; 3] = [
+/// The sherpa-onnx runtime, for the specialists. onnxruntime first: it is
+/// loaded before the library that imports it.
+const SHERPA_RUNTIME: [Asset; 2] = [
     Asset {
-        id: "whisper-tiny",
-        file: "ggml-tiny-q5_1.bin",
-        base: MODEL_URL,
-        size: 32_152_673,
-        sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+        id: "onnxruntime",
+        file: "onnxruntime.dll",
+        base: SPECIALIST_URL,
+        size: 14_782_464,
+        sha256: "6d1f09122e4337740564c01dcb342491e768c27c9bd19d32bc56f41d0d9671c8",
     },
     Asset {
-        id: "whisper-base",
-        file: "ggml-base-q5_1.bin",
-        base: MODEL_URL,
-        size: 59_707_625,
-        sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-    },
-    Asset {
-        id: "whisper-small",
-        file: "ggml-small-q5_1.bin",
-        base: MODEL_URL,
-        size: 190_085_487,
-        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        id: "sherpa-onnx",
+        file: "sherpa-onnx-c-api.dll",
+        base: SPECIALIST_URL,
+        size: 4_547_072,
+        sha256: "78e437a937b9d9b56c7002dc201762e4a8a41cb172f594392af18c60d1ddac1f",
     },
 ];
 
-pub fn model(id: &str) -> Option<&'static Asset> {
+/// How a model writes, which decides the runtime it needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Whisper,
+    Moonshine,
+    Transducer,
+}
+
+/// A model: its files and the languages it writes.
+pub struct Model {
+    pub id: &'static str,
+    pub kind: Kind,
+    pub files: &'static [Asset],
+    /// Language codes it writes; empty for every language Whisper knows.
+    pub languages: &'static [&'static str],
+}
+
+impl Model {
+    pub fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+pub const MODELS: [Model; 5] = [
+    Model {
+        id: "whisper-tiny",
+        kind: Kind::Whisper,
+        languages: &[],
+        files: &[Asset {
+            id: "whisper-tiny",
+            file: "ggml-tiny-q5_1.bin",
+            base: MODEL_URL,
+            size: 32_152_673,
+            sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+        }],
+    },
+    Model {
+        id: "whisper-base",
+        kind: Kind::Whisper,
+        languages: &[],
+        files: &[Asset {
+            id: "whisper-base",
+            file: "ggml-base-q5_1.bin",
+            base: MODEL_URL,
+            size: 59_707_625,
+            sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+        }],
+    },
+    Model {
+        id: "whisper-small",
+        kind: Kind::Whisper,
+        languages: &[],
+        files: &[Asset {
+            id: "whisper-small",
+            file: "ggml-small-q5_1.bin",
+            base: MODEL_URL,
+            size: 190_085_487,
+            sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        }],
+    },
+    Model {
+        id: "moonshine-tiny-en",
+        kind: Kind::Moonshine,
+        languages: &["en"],
+        files: &[
+            Asset {
+                id: "moonshine-encoder",
+                file: "moonshine-tiny-en-encoder.ort",
+                base: SPECIALIST_URL,
+                size: 13_281_600,
+                sha256: "94e90a4654fc45cdfedb77c4c08e1739f48862998e58fada384b25118134f221",
+            },
+            Asset {
+                id: "moonshine-decoder",
+                file: "moonshine-tiny-en-decoder.ort",
+                base: SPECIALIST_URL,
+                size: 30_412_256,
+                sha256: "cf524c4862d36e9e5ab032eddc73637efd822d70e868ac575cf1a46e1e4708a0",
+            },
+            Asset {
+                id: "moonshine-tokens",
+                file: "moonshine-tiny-en-tokens.txt",
+                base: SPECIALIST_URL,
+                size: 549_350,
+                sha256: "2870d843e14c1e187bf1913a521562a63b53933814bd7f2145120468f494a049",
+            },
+        ],
+    },
+    Model {
+        id: "vosk-bn",
+        kind: Kind::Transducer,
+        languages: &["bn"],
+        files: &[
+            Asset {
+                id: "vosk-bn-encoder",
+                file: "bn-vosk-encoder.int8.onnx",
+                base: SPECIALIST_URL,
+                size: 26_214_060,
+                sha256: "8457d3a60b2baf0cf98079f3480ef7f192f62b0f7c6312dd181f9cf36869449a",
+            },
+            Asset {
+                id: "vosk-bn-decoder",
+                file: "bn-vosk-decoder.onnx",
+                base: SPECIALIST_URL,
+                size: 2_093_080,
+                sha256: "fc03e8ca154593b95748198a56de115d4e6048d97c41692f93dfefb05f3693b4",
+            },
+            Asset {
+                id: "vosk-bn-joiner",
+                file: "bn-vosk-joiner.onnx",
+                base: SPECIALIST_URL,
+                size: 1_026_462,
+                sha256: "1df7319f4f9c36d7130cacaf629e1d52e904070e7a14bca9d4f209edeb162da6",
+            },
+            Asset {
+                id: "vosk-bn-tokens",
+                file: "bn-vosk-tokens.txt",
+                base: SPECIALIST_URL,
+                size: 6_252,
+                sha256: "6f3a4d64d7da07e7dd7f3fd679e07607be3ec149d1b807726dbb8bbcc80a9fe1",
+            },
+        ],
+    },
+];
+
+pub fn model(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
+}
+
+/// The languages Whisper writes (whisper.cpp's list, as Vocalis spells them
+/// after [`whisper::code_for`]).
+const WHISPER_LANGUAGES: [&str; 100] = [
+    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
+    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
+    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
+    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
+    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
+    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
+    "ha", "ba", "jw", "su", "yue",
+];
+
+/// How well `model` writes one of the person's languages. Only what was
+/// measured is called good or poor (docs/LOCAL-ENGINE.md): English with
+/// every model that writes it, Bangla with the Bangla model and Whisper.
+pub fn quality(language: &str, model_id: &str) -> &'static str {
+    let code = whisper::code_for(language);
+    let Some(m) = model(model_id) else {
+        return "none";
+    };
+    if !m.languages.is_empty() {
+        return if m.languages.contains(&code.as_str()) {
+            "good"
+        } else {
+            "other"
+        };
+    }
+    match code.as_str() {
+        "en" => "good",
+        "bn" => "poor",
+        c if WHISPER_LANGUAGES.contains(&c) => "untested",
+        _ => "none",
+    }
 }
 
 /// Where the local engine keeps its files.
@@ -123,9 +285,27 @@ fn cpu_level() -> Option<&'static str> {
     None
 }
 
+/// The whisper.cpp runtime for this processor.
 pub fn runtime() -> Option<&'static Asset> {
     let level = cpu_level()?;
     RUNTIMES.iter().find(|r| r.id == level)
+}
+
+/// The runtime files a kind of model needs on this PC, or None when the
+/// processor is too old for any of them.
+pub fn runtime_for(kind: Kind) -> Option<Vec<&'static Asset>> {
+    cpu_level()?;
+    Some(match kind {
+        Kind::Whisper => vec![runtime()?],
+        Kind::Moonshine | Kind::Transducer => SHERPA_RUNTIME.iter().collect(),
+    })
+}
+
+/// Every file a model needs, runtime first.
+pub fn files_for(m: &Model) -> Option<Vec<&'static Asset>> {
+    let mut v = runtime_for(m.kind)?;
+    v.extend(m.files.iter());
+    Some(v)
 }
 
 /// Installed memory in GB, or 0 when Windows does not say.
@@ -178,12 +358,60 @@ pub fn recommended(level: Option<&str>, cores: usize, memory_gb: f64) -> &'stati
     }
 }
 
-/// The model a setting names, or the one suggested for this PC when it is
-/// empty or unknown.
-pub fn chosen(setting: &str) -> &'static str {
-    model(setting)
-        .map(|m| m.id)
-        .unwrap_or_else(|| recommended(cpu_level(), logical_cores(), memory_gb()))
+fn suggested() -> &'static str {
+    recommended(cpu_level(), logical_cores(), memory_gb())
+}
+
+/// The model a setting names, or with "" (Automatic) the one for the
+/// person's languages among those downloaded (see [`route`]).
+pub fn chosen(setting: &str, languages: &[String]) -> &'static str {
+    match model(setting) {
+        Some(m) => m.id,
+        None => route(languages, suggested(), |id| {
+            model(id).is_some_and(installed)
+        }),
+    }
+}
+
+/// Automatic: Bangla among the languages goes to the Bangla model (Whisper
+/// writes Bangla in other scripts, measured); English alone goes to
+/// Moonshine (as accurate as Whisper base and several times faster) unless
+/// this PC runs Whisper small and has it; everything else to Whisper, the
+/// suggestion for this PC or the best one downloaded. Only downloaded
+/// models are picked while one fits; with none, the one to download.
+pub fn route(
+    languages: &[String],
+    suggested: &'static str,
+    has: impl Fn(&str) -> bool,
+) -> &'static str {
+    let codes: Vec<String> = languages.iter().map(|l| whisper::code_for(l)).collect();
+    let bangla = codes.iter().any(|c| c == "bn");
+    let english_only = !codes.is_empty() && codes.iter().all(|c| c == "en");
+    if bangla && has("vosk-bn") {
+        return "vosk-bn";
+    }
+    if english_only
+        && has("moonshine-tiny-en")
+        && !(suggested == "whisper-small" && has("whisper-small"))
+    {
+        return "moonshine-tiny-en";
+    }
+    if has(suggested) {
+        return suggested;
+    }
+    if let Some(id) = ["whisper-small", "whisper-base", "whisper-tiny"]
+        .into_iter()
+        .find(|id| has(id))
+    {
+        return id;
+    }
+    if bangla {
+        "vosk-bn"
+    } else if english_only && suggested != "whisper-small" {
+        "moonshine-tiny-en"
+    } else {
+        suggested
+    }
 }
 
 // ---------- files on disk ----------
@@ -256,8 +484,22 @@ fn verified(a: &Asset) -> bool {
     ok
 }
 
-pub fn installed(a: &Asset) -> bool {
+fn present(a: &Asset) -> bool {
     path_of(a).is_some_and(|p| p.exists())
+}
+
+/// True when every file of the model is on disk (checked again on load).
+pub fn installed(m: &Model) -> bool {
+    m.files.iter().all(present)
+}
+
+/// True when a model and its runtime are on disk.
+pub fn ready(id: &str) -> bool {
+    model(id).is_some_and(|m| installed(m) && runtime_installed(m.kind))
+}
+
+fn runtime_installed(kind: Kind) -> bool {
+    runtime_for(kind).is_some_and(|r| r.into_iter().all(present))
 }
 
 /// Removes a model, or everything when `id` is None (runtime included).
@@ -267,8 +509,22 @@ pub fn delete(id: Option<&str>) -> Result<(), String> {
     let targets: Vec<PathBuf> = match id {
         Some(id) => {
             let m = model(id).ok_or("Unknown model")?;
-            let p = path_of(m).ok_or("No local data folder")?;
-            vec![stamp_path(&p), part_path(&p), p]
+            // Its runtime goes too when no other downloaded model needs it.
+            let shares = |o: &Model| {
+                o.id != m.id
+                    && installed(o)
+                    && (o.kind == Kind::Whisper) == (m.kind == Kind::Whisper)
+            };
+            let mut files: Vec<&Asset> = m.files.iter().collect();
+            if !MODELS.iter().any(shares) {
+                files.extend(runtime_for(m.kind).unwrap_or_default());
+            }
+            let mut v = Vec::new();
+            for f in files {
+                let p = path_of(f).ok_or("No local data folder")?;
+                v.extend([stamp_path(&p), part_path(&p), p]);
+            }
+            v
         }
         None => vec![d],
     };
@@ -434,8 +690,13 @@ pub async fn download(
 
 // ---------- the loaded engine ----------
 
+enum Engine {
+    Whisper(Whisper),
+    Sherpa(Sherpa),
+}
+
 struct Loaded {
-    engine: Whisper,
+    engine: Engine,
     model: &'static str,
     used: Instant,
 }
@@ -445,22 +706,52 @@ static ENGINE: LazyLock<Mutex<Option<Loaded>>> = LazyLock::new(|| Mutex::new(Non
 /// How long a loaded model stays in memory after its last dictation.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
 
+fn path(a: &Asset) -> Result<PathBuf, String> {
+    path_of(a).ok_or_else(|| "No local data folder".to_string())
+}
+
+fn load(m: &Model) -> Result<Engine, String> {
+    let rt =
+        runtime_for(m.kind).ok_or("This computer's processor is too old for the local engine")?;
+    if !rt.iter().copied().chain(m.files.iter()).all(verified) {
+        return Err("The local engine is not downloaded yet. Download it in Settings".into());
+    }
+    let f: Vec<PathBuf> = m.files.iter().map(path).collect::<Result<_, _>>()?;
+    Ok(match m.kind {
+        Kind::Whisper => Engine::Whisper(Whisper::load(&path(rt[0])?, &f[0])?),
+        Kind::Moonshine => Engine::Sherpa(Sherpa::load(
+            &path(rt[0])?,
+            &path(rt[1])?,
+            &sherpa::Model::Moonshine {
+                encoder: &f[0],
+                decoder: &f[1],
+                tokens: &f[2],
+            },
+            threads(),
+        )?),
+        Kind::Transducer => Engine::Sherpa(Sherpa::load(
+            &path(rt[0])?,
+            &path(rt[1])?,
+            &sherpa::Model::Transducer {
+                encoder: &f[0],
+                decoder: &f[1],
+                joiner: &f[2],
+                tokens: &f[3],
+            },
+            threads(),
+        )?),
+    })
+}
+
 /// The engine for `model_id`, loading it first (runtime and model checked).
-fn with_engine<T>(model_id: &str, f: impl FnOnce(&mut Whisper) -> T) -> Result<T, String> {
+fn with_engine<T>(model_id: &str, f: impl FnOnce(&mut Engine) -> T) -> Result<T, String> {
     let m = model(model_id).ok_or("Choose a local model in Settings")?;
     let mut slot = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
     if slot.as_ref().is_none_or(|l| l.model != m.id) {
+        // The old model leaves memory before the new one loads.
         *slot = None;
-        let rt = runtime().ok_or("This computer's processor is too old for the local engine")?;
-        if !verified(rt) || !verified(m) {
-            return Err("The local engine is not downloaded yet. Download it in Settings".into());
-        }
-        let engine = Whisper::load(
-            &path_of(rt).ok_or("No local data folder")?,
-            &path_of(m).ok_or("No local data folder")?,
-        )?;
         *slot = Some(Loaded {
-            engine,
+            engine: load(m)?,
             model: m.id,
             used: Instant::now(),
         });
@@ -511,15 +802,24 @@ pub fn transcribe(job: &Job) -> Result<whisper::Output, String> {
     };
     let prompt = prompt_for(job.words);
     let fit = job.model != "whisper-tiny";
-    with_engine(job.model, |w| {
-        w.transcribe(&whisper::Request {
+    let spoken = model(job.model)
+        .and_then(|m| m.languages.first())
+        .map_or(String::new(), |l| l.to_string());
+    with_engine(job.model, |e| match e {
+        Engine::Whisper(w) => w.transcribe(&whisper::Request {
             samples: &samples,
             language: language.as_deref(),
             prompt: &prompt,
             threads: threads(),
             fit_window: fit,
             cancel: job.cancel,
-        })
+        }),
+        Engine::Sherpa(s) => s
+            .transcribe(&samples, job.cancel)
+            .map(|text| whisper::Output {
+                text,
+                language: spoken,
+            }),
     })?
 }
 
@@ -567,26 +867,39 @@ pub fn speed_test(model_id: &str) -> Result<f64, String> {
 
 // ---------- status for Settings ----------
 
-pub fn status(chosen: &str) -> Value {
+pub fn status(setting: &str, languages: &[String]) -> Value {
     let level = cpu_level();
     let cores = logical_cores();
     let memory = memory_gb();
-    let rt = runtime();
+    let in_use = chosen(setting, languages);
     json!({
-        "supported": rt.is_some(),
-        "engine": format!("whisper.cpp {WHISPER_TAG}"),
+        "supported": level.is_some(),
+        "engine": format!("whisper.cpp {WHISPER_TAG}, sherpa-onnx {}", sherpa::VERSION),
         "cpu": level,
         "cores": cores,
         "memoryGb": (memory * 10.0).round() / 10.0,
         "threads": threads(),
         "recommended": recommended(level, cores, memory),
-        "runtime": rt.map(|r| json!({ "size": r.size, "installed": installed(r) })),
-        "models": MODELS.iter().map(|m| json!({
-            "id": m.id,
-            "size": m.size,
-            "installed": installed(m),
-        })).collect::<Vec<_>>(),
-        "chosen": chosen,
+        "models": MODELS.iter().map(|m| {
+            // The runtime is downloaded with the first model that needs it.
+            let runtime = if runtime_installed(m.kind) {
+                0
+            } else {
+                runtime_for(m.kind).map_or(0, |r| r.iter().map(|a| a.size).sum())
+            };
+            json!({
+                "id": m.id,
+                "size": m.size(),
+                "runtime": runtime,
+                "installed": installed(m),
+                "languages": m.languages,
+            })
+        }).collect::<Vec<_>>(),
+        "setting": setting,
+        "inUse": in_use,
+        "languages": languages.iter().map(|l| {
+            json!({ "code": l, "quality": quality(l, in_use) })
+        }).collect::<Vec<_>>(),
         "loaded": ENGINE.try_lock().ok().and_then(|s| s.as_ref().map(|l| l.model)),
     })
 }
@@ -597,14 +910,15 @@ mod tests {
 
     #[test]
     fn every_file_is_pinned_with_a_hash_and_a_size() {
-        for a in RUNTIMES.iter().chain(MODELS.iter()) {
+        let files = MODELS.iter().flat_map(|m| m.files.iter());
+        for a in RUNTIMES.iter().chain(SHERPA_RUNTIME.iter()).chain(files) {
             assert_eq!(a.sha256.len(), 64, "{}", a.id);
             assert!(
                 a.sha256
                     .chars()
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
             );
-            assert!(a.size > 1_000_000, "{}", a.id);
+            assert!(a.size > 1_000, "{}", a.id);
             assert!(a.url().starts_with("https://"), "{}", a.id);
             assert!(
                 !a.url().contains("/main/"),
@@ -613,6 +927,130 @@ mod tests {
             );
         }
         assert!(RUNTIMES.iter().all(|r| r.url().contains(WHISPER_TAG)));
+        // Files that share a folder need names of their own.
+        let mut names: Vec<&str> = RUNTIMES
+            .iter()
+            .chain(SHERPA_RUNTIME.iter())
+            .chain(MODELS.iter().flat_map(|m| m.files.iter()))
+            .map(|a| a.file)
+            .collect();
+        let n = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), n);
+        // The library imports onnxruntime.dll by that name.
+        assert_eq!(SHERPA_RUNTIME[0].file, "onnxruntime.dll");
+    }
+
+    #[test]
+    fn each_kind_has_the_files_its_engine_reads() {
+        for m in &MODELS {
+            let n = match m.kind {
+                Kind::Whisper => 1,
+                Kind::Moonshine => 3,
+                Kind::Transducer => 4,
+            };
+            assert_eq!(m.files.len(), n, "{}", m.id);
+            assert!(
+                crate::store::LOCAL_MODELS.contains(&m.id),
+                "{} can be chosen",
+                m.id
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_picks_by_language_among_the_downloaded_models() {
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let only = |ids: &'static [&'static str]| move |id: &str| ids.contains(&id);
+        // Bangla goes to the Bangla model, alone or with English.
+        assert_eq!(
+            route(
+                &langs(&["bn-BD"]),
+                "whisper-base",
+                only(&["vosk-bn", "whisper-base"])
+            ),
+            "vosk-bn"
+        );
+        assert_eq!(
+            route(&langs(&["bn", "en"]), "whisper-base", only(&["vosk-bn"])),
+            "vosk-bn"
+        );
+        // English alone goes to Moonshine, unless this PC has Whisper small.
+        assert_eq!(
+            route(
+                &langs(&["en-US"]),
+                "whisper-base",
+                only(&["moonshine-tiny-en", "whisper-base"])
+            ),
+            "moonshine-tiny-en"
+        );
+        assert_eq!(
+            route(
+                &langs(&["en"]),
+                "whisper-small",
+                only(&["moonshine-tiny-en", "whisper-small"])
+            ),
+            "whisper-small"
+        );
+        assert_eq!(
+            route(
+                &langs(&["en"]),
+                "whisper-small",
+                only(&["moonshine-tiny-en"])
+            ),
+            "moonshine-tiny-en"
+        );
+        // Other languages, or none chosen: Whisper, the suggestion first.
+        assert_eq!(
+            route(
+                &langs(&["es"]),
+                "whisper-base",
+                only(&["whisper-base", "vosk-bn"])
+            ),
+            "whisper-base"
+        );
+        assert_eq!(
+            route(
+                &[],
+                "whisper-small",
+                only(&["whisper-tiny", "moonshine-tiny-en"])
+            ),
+            "whisper-tiny"
+        );
+        assert_eq!(
+            route(
+                &langs(&["en", "es"]),
+                "whisper-base",
+                only(&["moonshine-tiny-en", "whisper-small"])
+            ),
+            "whisper-small"
+        );
+        // Nothing downloaded: what to download.
+        assert_eq!(route(&langs(&["bn"]), "whisper-base", only(&[])), "vosk-bn");
+        assert_eq!(
+            route(&langs(&["en"]), "whisper-base", only(&[])),
+            "moonshine-tiny-en"
+        );
+        assert_eq!(
+            route(&langs(&["fr"]), "whisper-small", only(&[])),
+            "whisper-small"
+        );
+    }
+
+    #[test]
+    fn only_measured_languages_are_called_good_or_poor() {
+        assert_eq!(quality("en-GB", "moonshine-tiny-en"), "good");
+        assert_eq!(quality("en-GB", "whisper-base"), "good");
+        assert_eq!(quality("bn-BD", "vosk-bn"), "good");
+        assert_eq!(quality("bn-BD", "whisper-small"), "poor");
+        assert_eq!(quality("es-ES", "whisper-base"), "untested");
+        assert_eq!(quality("fil", "whisper-base"), "untested");
+        assert_eq!(quality("zu", "whisper-base"), "none");
+        // A one-language model writes the others in its own letters.
+        assert_eq!(quality("en-US", "vosk-bn"), "other");
+        assert_eq!(quality("bn", "moonshine-tiny-en"), "other");
+        assert_eq!(quality("en", "nothing"), "none");
     }
 
     #[test]
@@ -674,9 +1112,10 @@ mod tests {
     #[test]
     fn a_model_is_found_by_id() {
         assert_eq!(
-            model("whisper-base").map(|m| m.file),
+            model("whisper-base").map(|m| m.files[0].file),
             Some("ggml-base-q5_1.bin")
         );
+        assert_eq!(model("vosk-bn").map(|m| m.size()), Some(29_339_854));
         assert!(model("whisper-huge").is_none());
     }
 }

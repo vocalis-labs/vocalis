@@ -465,6 +465,10 @@ pub trait Ai: Send + Sync {
     fn local_prepare(&self, model: String) {
         let _ = model;
     }
+    /// True when a local model and its runtime are downloaded.
+    fn local_ready(&self, model: &str) -> bool {
+        crate::local::ready(model)
+    }
     fn generate(
         &self,
         key: String,
@@ -1378,8 +1382,9 @@ impl Controller {
             return;
         }
         if local {
-            self.ai
-                .local_prepare(crate::local::chosen(&settings.local_model).to_string());
+            self.ai.local_prepare(
+                crate::local::chosen(&settings.local_model, &settings.languages).to_string(),
+            );
         }
         let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         // The local engine writes after the recording: nothing is streamed.
@@ -1958,7 +1963,11 @@ impl Controller {
         let settings_at_stop = self.settings_in(s);
         let live_text = if is_local(&settings_at_stop) {
             let job = LocalJob {
-                model: crate::local::chosen(&settings_at_stop.local_model).to_string(),
+                model: crate::local::chosen(
+                    &settings_at_stop.local_model,
+                    &settings_at_stop.languages,
+                )
+                .to_string(),
                 pcm: Arc::new(pcm.to_vec()),
                 languages: settings_at_stop.languages.clone(),
                 words: settings_at_stop.dictionary.clone(),

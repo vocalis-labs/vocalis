@@ -1089,6 +1089,17 @@ p {
   align-items: center;
   gap: 8px;
 }
+.local-group {
+  padding: 14px 16px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.local-body .row-sub {
+  white-space: pre-line;
+}
 .local-note {
   padding: 12px 16px;
   margin: 0;

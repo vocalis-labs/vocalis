@@ -8,6 +8,21 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Bangla and English models for the local engine.** Whisper cannot write
+  Bangla (above 100% word error on real Bangla recordings, in Latin or
+  Devanagari letters). A 28 MB Bangla model now writes it in Bangla letters
+  (19% word error, 6% character error, on the same recordings), and a 42 MB
+  English model writes English as accurately as Whisper base, about 9 times
+  faster. Both run on an 18 MB engine downloaded with the first of them.
+- **Automatic model choice** by your languages: Bangla goes to the Bangla
+  model, English alone to the English one, everything else to Whisper.
+  Settings shows how the model in use writes each of your languages (good or
+  poor where measured). Deleting the last model that needs an engine deletes
+  the engine too.
+- **Quality Lab compares On this PC** with the Gemini engines once a local
+  model is downloaded.
+
 ## [1.21.0] - 2026-12-17
 
 ### Added

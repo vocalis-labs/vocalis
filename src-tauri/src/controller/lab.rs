@@ -15,7 +15,8 @@ use super::*;
 pub const MAX_ENTRIES: usize = 20;
 /// Fewer than this say too little about an engine.
 pub const MIN_ENTRIES: usize = 3;
-/// The engines compared, as Settings names them.
+/// The engines compared, as Settings names them. "local" (the model on this
+/// PC, then a text-only tidy) joins them when a local model is downloaded.
 pub const ENGINES: [&str; 3] = ["hybrid", "audio", "live-raw"];
 
 // Rough public prices in US dollars per million tokens, for a Flash-class
@@ -189,6 +190,16 @@ impl Controller {
             .collect()
     }
 
+    /// The engines a run compares now.
+    fn engines_now(&self, settings: &Settings) -> Vec<&'static str> {
+        let mut v = ENGINES.to_vec();
+        let model = crate::local::chosen(&settings.local_model, &settings.languages);
+        if self.ai.local_ready(model) {
+            v.push("local");
+        }
+        v
+    }
+
     /// What a run would involve, to show before asking for consent.
     pub fn lab_plan(&self) -> Value {
         let entries = self.lab_entries();
@@ -197,6 +208,7 @@ impl Controller {
         plan["entries"] = json!(entries.len());
         plan["enough"] = json!(entries.len() >= MIN_ENTRIES);
         plan["min"] = json!(MIN_ENTRIES);
+        plan["engines"] = json!(self.engines_now(&self.settings()));
         plan
     }
 
@@ -229,7 +241,8 @@ impl Controller {
             return json!({ "ok": false, "error": "Correct a few more dictations in History first" });
         }
         let base = self.settings();
-        let mut tallies: Vec<Tally> = vec![Tally::default(); ENGINES.len()];
+        let engines = self.engines_now(&base);
+        let mut tallies: Vec<Tally> = vec![Tally::default(); engines.len()];
         // Each dictation with what every engine wrote, for the page only.
         let mut details: Vec<Value> = Vec::new();
         let mut stopped = false;
@@ -243,32 +256,66 @@ impl Controller {
             let pcm = self.store.lock().unwrap().load_audio(&entry.id);
             let Some(pcm) = pcm else { continue };
             let mut outputs: Vec<Value> = Vec::new();
-            for (i, engine) in ENGINES.iter().enumerate() {
+            for (i, engine) in engines.iter().enumerate() {
                 // Without the live words of the day there is nothing for
                 // these two to work from.
-                if *engine != "audio" && entry.raw.trim().is_empty() {
+                if matches!(*engine, "hybrid" | "live-raw") && entry.raw.trim().is_empty() {
                     continue;
                 }
                 let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
                 let s = Arc::new(Session::new(id, "dictate", None, None, None, 1.0));
                 let mut settings = base.clone();
-                settings.engine = engine.to_string();
+                let local = *engine == "local";
+                if local {
+                    settings.speech_engine = "local".into();
+                } else {
+                    settings.engine = engine.to_string();
+                    settings.speech_engine = "gemini".into();
+                }
                 let style =
                     prompts::resolve_style(None, &settings.app_styles, &settings.default_style);
                 let before = self.ai_calls.load(Ordering::SeqCst);
                 *self.last_ai_error.lock().unwrap() = None;
                 let t0 = Instant::now();
-                let r = self
-                    .run_dictation(
-                        &s,
-                        &pcm,
-                        entry.raw.trim(),
-                        &settings,
-                        &style,
-                        &entry.app,
-                        *engine == "audio",
-                    )
-                    .await;
+                // The local model writes the recording on this PC; only
+                // its text goes on, as in a local dictation.
+                let heard = if local {
+                    let job = LocalJob {
+                        model: crate::local::chosen(&settings.local_model, &settings.languages)
+                            .to_string(),
+                        pcm: Arc::new(pcm.clone()),
+                        languages: settings.languages.clone(),
+                        words: settings.dictionary.clone(),
+                    };
+                    self.ai
+                        .local_transcribe(job, s.cancel.clone())
+                        .await
+                        .map_err(|e| GeminiError::new(e, Kind::Api))
+                } else {
+                    Ok(entry.raw.trim().to_string())
+                };
+                let r = match heard {
+                    Ok(heard) if local && heard.is_empty() => Ok(Outcome {
+                        text: String::new(),
+                        language: String::new(),
+                        engine: "local",
+                        warning: None,
+                        style: String::new(),
+                    }),
+                    Ok(heard) => {
+                        self.run_dictation(
+                            &s,
+                            &pcm,
+                            &heard,
+                            &settings,
+                            &style,
+                            &entry.app,
+                            *engine == "audio",
+                        )
+                        .await
+                    }
+                    Err(e) => Err(e),
+                };
                 let ms = t0.elapsed().as_millis() as u64;
                 let t = &mut tallies[i];
                 t.calls += self.ai_calls.load(Ordering::SeqCst) - before;
@@ -320,7 +367,7 @@ impl Controller {
             }
             progress(done + 1, total);
         }
-        let results: Vec<Value> = ENGINES
+        let results: Vec<Value> = engines
             .iter()
             .zip(tallies.iter_mut())
             .map(|(e, t)| t.json(e))

@@ -28,6 +28,7 @@ mod pill;
 mod prompts;
 mod prosody;
 mod providers;
+mod sherpa;
 mod speaker;
 mod startup;
 mod store;
@@ -2057,14 +2058,15 @@ static LOCAL_DL: std::sync::LazyLock<Mutex<LocalDownload>> = std::sync::LazyLock
 #[tauri::command]
 async fn local_state(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
     guard(&window, &["app"])?;
-    let chosen = state(&app)
-        .store
-        .lock()
-        .unwrap()
-        .settings()
-        .local_model
-        .clone();
-    let mut v = tauri::async_runtime::spawn_blocking(move || local::status(&chosen))
+    let (chosen, languages) = {
+        let app_state = state(&app);
+        let st = app_state.store.lock().unwrap();
+        (
+            st.settings().local_model.clone(),
+            st.settings().languages.clone(),
+        )
+    };
+    let mut v = tauri::async_runtime::spawn_blocking(move || local::status(&chosen, &languages))
         .await
         .map_err(|e| e.to_string())?;
     v["progress"] = LOCAL_DL.lock().unwrap().progress.clone();
@@ -2079,7 +2081,7 @@ async fn local_download(app: AppHandle, window: WebviewWindow, model: String) ->
     let Some(m) = local::model(&model) else {
         return Ok(json!({ "ok": false, "error": "Unknown model" }));
     };
-    let Some(rt) = local::runtime() else {
+    let Some(files) = local::files_for(m) else {
         return Ok(
             json!({ "ok": false, "error": "This computer's processor is too old for the local engine" }),
         );
@@ -2092,10 +2094,10 @@ async fn local_download(app: AppHandle, window: WebviewWindow, model: String) ->
         }
         dl.cancel = Some(cancel.clone());
     }
-    let total = rt.size + m.size;
+    let total: u64 = files.iter().map(|a| a.size).sum();
     let mut r = Ok(());
     let mut before = 0;
-    for a in [rt, m] {
+    for a in files {
         let app2 = app.clone();
         let id = m.id;
         let progress = move |done: u64, _: u64| {

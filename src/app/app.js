@@ -1634,6 +1634,15 @@ const LOCAL_MODELS = {
   'whisper-tiny': [tl('Whisper tiny'), tl('The fastest, for very old PCs. Makes more mistakes.')],
   'whisper-base': [tl('Whisper base'), tl('Fast on most PCs, good with clear speech.')],
   'whisper-small': [tl('Whisper small'), tl('The most accurate. Needs a recent PC.')],
+  'moonshine-tiny-en': [tl('Moonshine tiny (English)'), tl('English only. As accurate as Whisper base and several times faster, on any PC.')],
+  'vosk-bn': [tl('Vosk small (Bangla)'), tl('Bangla only, in Bangla letters. Whisper cannot write Bangla well.')],
+};
+const LOCAL_QUALITY = {
+  good: tl('good with {model}, measured'),
+  poor: tl('poor with {model}, measured: download the model for it, or use Gemini'),
+  other: tl('{model} writes it in its own letters: for mixed speech choose a Whisper model'),
+  untested: tl('not measured with {model}: try it with your voice'),
+  none: tl('not written on this PC: use Gemini'),
 };
 const OUTPUTS = [
   ['as-spoken', tl('As spoken')],
@@ -1700,7 +1709,21 @@ function speechSection() {
       body.replaceChildren(setRow(t('This PC'), t('This processor is too old for the local engine. Gemini still works.'), null));
       return;
     }
-    const chosen = S.settings.localModel || info.recommended;
+    const name = (id) => t((LOCAL_MODELS[id] || [id])[0]);
+    const langName = (code) => {
+      const l = window.LANGUAGES.find((x) => x[0] === code) || window.LANGUAGES.find((x) => x[0].split('-')[0] === String(code).split('-')[0]);
+      return l ? l[1] : code;
+    };
+    const installed = info.models.filter((m) => m.installed);
+    const pick = h('select', { class: 'select', 'aria-label': t('Model in use') }, [
+      h('option', { value: '', text: t('Automatic, by your languages') }),
+      ...installed.map((m) => h('option', { value: m.id, text: name(m.id) })),
+    ]);
+    pick.value = installed.some((m) => m.id === info.setting) ? info.setting : '';
+    pick.onchange = () => save({ localModel: pick.value }).then(drawLocal);
+    const langs = info.languages.length
+      ? info.languages.map((l) => `${langName(l.code)}: ${t(LOCAL_QUALITY[l.quality], { model: name(info.inUse) })}`).join('\n')
+      : t('Choose your languages under Language, and the best model for them is used.');
     const rows = [
       setRow(
         t('This PC'),
@@ -1708,14 +1731,16 @@ function speechSection() {
           threads: info.threads,
           cores: info.cores,
           gb: info.memoryGb,
-          model: t(LOCAL_MODELS[info.recommended][0]),
+          model: name(info.recommended),
         }),
         null
       ),
+      setRow(t('Your languages'), langs, null),
+      setRow(t('Model in use'), installed.length ? t('Now: {model}', { model: name(info.inUse) }) : t('Download a model below first.'), installed.length ? pick : null),
     ];
-    for (const m of info.models) {
-      const [name, about] = LOCAL_MODELS[m.id] || [m.id, ''];
-      const use = m.id === chosen;
+    const modelRow = (m) => {
+      const [title, about] = LOCAL_MODELS[m.id] || [m.id, ''];
+      const use = m.id === info.inUse;
       const ctl = h('div', { class: 'local-ctl' });
       const status = h('span', { class: 'hint local-status', role: 'status' });
       if (info.progress && info.progress.model === m.id) {
@@ -1730,15 +1755,13 @@ function speechSection() {
         localProgressSink = set;
         ctl.append(h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() }));
       } else if (!m.installed) {
-        const size = m.size + (info.runtime && !info.runtime.installed ? info.runtime.size : 0);
         ctl.append(
           h('button', {
             class: 'btn' + (use ? ' primary' : ''),
             type: 'button',
-            text: t('Download {size}', { size: mb(size) }),
+            text: t('Download {size}', { size: mb(m.size + m.runtime) }),
             onclick: async () => {
               const job = api.localDownload(m.id);
-              await save({ localModel: m.id });
               setTimeout(drawLocal, 150);
               const r = await job.catch((e) => ({ ok: false, error: String(e) }));
               if (!r.ok && !r.cancelled) note(tm(r.error));
@@ -1748,9 +1771,7 @@ function speechSection() {
         );
       } else {
         ctl.append(
-          use
-            ? h('span', { class: 'pill-on', text: t('In use') })
-            : h('button', { class: 'btn', type: 'button', text: t('Use'), onclick: () => save({ localModel: m.id }).then(drawLocal) }),
+          ...(use ? [h('span', { class: 'pill-on', text: t('In use') })] : []),
           h('button', {
             class: 'btn',
             type: 'button',
@@ -1767,23 +1788,27 @@ function speechSection() {
             class: 'ghost icon-btn',
             type: 'button',
             title: t('Delete'),
-            'aria-label': t('Delete {name}', { name: t(name) }),
+            'aria-label': t('Delete {name}', { name: t(title) }),
             html: window.icon('trash', 14),
             onclick: async () => {
               const r = await api.localDelete(m.id);
               if (!r.ok) note(tm(r.error));
+              if (S.settings.localModel === m.id) await save({ localModel: '' });
               drawLocal();
             },
           })
         );
       }
-      rows.push(setRow(`${t(name)} · ${mb(m.size)}`, t(about), h('div', { class: 'local-cell' }, ctl, status), false));
-    }
+      return setRow(`${t(title)} · ${mb(m.size)}`, t(about), h('div', { class: 'local-cell' }, ctl, status), false);
+    };
+    const group = (title) => h('div', { class: 'local-group', text: title });
+    rows.push(group(t('Every language')), ...info.models.filter((m) => !m.languages.length).map(modelRow));
+    rows.push(group(t('One language, faster and more accurate')), ...info.models.filter((m) => m.languages.length).map(modelRow));
     rows.push(
       h(
         'p',
         { class: 'hint local-note' },
-        t('Downloaded once from GitHub and Hugging Face, and checked before each use. Writes 99 languages; accuracy differs by language, so try it with your voice. File transcription, Ask Mode and commands still use Gemini.')
+        t('Downloaded once from GitHub and Hugging Face, and checked before each use. A model for one language is used only when that language is among yours. File transcription, Ask Mode and commands still use Gemini.')
       )
     );
     body.replaceChildren(...rows);
@@ -2804,6 +2829,7 @@ const LAB_ENGINES = {
   hybrid: [tl('Live words, tidied up'), tl('The default.')],
   audio: [tl('Listen to the recording'), tl('Slower, can catch what the live words missed.')],
   'live-raw': [tl('Live words only'), tl('No tidy-up at all.')],
+  local: [tl('On this PC'), tl('The local model writes the recording; only its text is tidied.')],
 };
 
 /** Settings: what the lab is, and the way into it. */
