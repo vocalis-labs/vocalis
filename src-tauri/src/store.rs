@@ -170,6 +170,7 @@ pub fn defaults() -> Settings {
         typing_guard: true,
         field_context: false,
         inline_commands: false,
+        voice_commands: true,
         question_tone: false,
         local_api: false,
         speech_engine: "gemini".into(),
@@ -526,13 +527,14 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 19] = [
+    let bools: [(&str, &mut bool); 20] = [
         ("cleanup", &mut s.cleanup),
         ("openaiAudio", &mut s.openai_audio),
         ("restoreClipboard", &mut s.restore_clipboard),
         ("typingGuard", &mut s.typing_guard),
         ("fieldContext", &mut s.field_context),
         ("inlineCommands", &mut s.inline_commands),
+        ("voiceCommands", &mut s.voice_commands),
         ("questionTone", &mut s.question_tone),
         ("localApi", &mut s.local_api),
         ("trailingSpace", &mut s.trailing_space),

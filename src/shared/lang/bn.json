@@ -915,5 +915,12 @@
   "The recipe's name is longer than 60 characters": "রেসিপির নাম ৬০ অক্ষরের চেয়ে বড়",
   "This is not a Vocalis recipe file": "এটা Vocalis-এর রেসিপি ফাইল নয়",
   "This recipe is for a newer Vocalis. Update Vocalis first": "এই রেসিপি নতুন Vocalis-এর জন্য। আগে Vocalis আপডেট করুন",
-  "Unknown Mode": "অজানা Mode"
+  "Unknown Mode": "অজানা Mode",
+  "Take back by voice": "কথা বলে ফিরিয়ে নিন",
+  "Say only “scratch that” or “মুছে দাও” to remove your last dictation, as Fix last does: only in the same app, and only if you have not typed since. In a longer sentence the words are typed as usual.": "শুধু “মুছে দাও” বা “scratch that” বললে আপনার শেষ ডিক্টেশন মুছে যায়, Fix last-এর মতো: একই অ্যাপে, আর তার পরে আপনি কিছু টাইপ না করে থাকলে। লম্বা বাক্যের ভেতরে থাকলে শব্দগুলো স্বাভাবিকভাবে টাইপ হয়।",
+  "Taken back": "ফিরিয়ে নেওয়া হলো",
+  "Nothing to take back": "ফিরিয়ে নেওয়ার কিছু নেই",
+  "The last dictation went into another app": "শেষ ডিক্টেশনটা অন্য অ্যাপে গেছে",
+  "You typed after the last dictation, so it is left alone": "শেষ ডিক্টেশনের পরে আপনি টাইপ করেছেন, তাই সেটা রেখে দেওয়া হলো",
+  "The last dictation cannot be taken back safely": "শেষ ডিক্টেশনটা নিরাপদে ফিরিয়ে নেওয়া যায় না"
 }

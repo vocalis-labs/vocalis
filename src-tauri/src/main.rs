@@ -39,6 +39,7 @@ mod types;
 mod update;
 mod variables;
 mod voice;
+mod voice_commands;
 mod wav;
 mod whisper;
 mod win;

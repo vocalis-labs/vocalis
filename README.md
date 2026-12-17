@@ -86,6 +86,9 @@ Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
 | `Alt` + `Shift` + `F` | Fix last: undo, put back the words as heard, or edit what was just typed |
 | `Esc` | Cancel |
 
+To remove what you just dictated, dictate only "scratch that" (or "মুছে দাও").
+It works like Fix last: in the same app, if you have not typed since.
+
 While recording, the small pill at the bottom of the screen has buttons: **✕** cancel,
 **↺** start over, **✓** finish now. All shortcuts can be changed in Settings, and so can the
 pill's look: five ready-made looks (Classic, Light, Ocean, Compact, High contrast) or your own

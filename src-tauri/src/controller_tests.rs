@@ -4005,3 +4005,141 @@ fn a_modes_words_join_the_dictionary_once() {
     apply_mode(&mut st, &m);
     assert_eq!(st.dictionary, vec!["affidavit", "Vocalis"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scratch_that_takes_the_last_dictation_back_out() {
+    let r = fix_rig().await;
+    r.n.screen.lock().unwrap().insert_str(0, "Before. ");
+    let entries = r.history().len();
+    let calls = r.calls().len();
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Before. ");
+    assert_eq!(*r.n.erased.lock().unwrap(), vec![13]);
+    assert_eq!(r.ui.last_flash(), "flash:done:Taken back");
+    assert_eq!(r.history().len(), entries, "the command is not a dictation");
+    assert_eq!(r.calls().len(), calls, "nothing sent to write");
+    // Said again, there is nothing left to take back.
+    r.live("মুছে দাও।");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Before. ");
+    assert_eq!(r.ui.last_flash(), "flash:info:Nothing to take back");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sentence_with_the_words_in_it_is_typed() {
+    let r = fix_rig().await;
+    r.live("scratch that idea from the plan");
+    r.queue(text("Scratch that idea from the plan."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello wurld. Scratch that idea from the plan. ");
+    assert!(r.n.erased.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scratch_that_leaves_the_text_alone_when_it_is_not_certain() {
+    // Typed after the dictation (not the shortcut, pressed as it starts).
+    let r = fix_rig().await;
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    r.n.user_key_at.store(now_ms() - 1600, Ordering::SeqCst);
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello wurld. ");
+    assert!(r.ui.last_flash().contains("You typed"));
+
+    // The shortcut's own key, just before the recording, does not count.
+    let r = fix_rig().await;
+    r.n.user_key_at.store(now_ms(), Ordering::SeqCst);
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "");
+
+    // Another app in front.
+    let r = fix_rig().await;
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "chrome.exe".into(),
+        title: "Other".into(),
+        pid: 200,
+        hwnd: 0,
+    });
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello wurld. ");
+    assert!(r.n.erased.lock().unwrap().is_empty());
+    assert!(r.ui.last_flash().contains("another app"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_voice_commands_off_scratch_that_is_typed() {
+    let r = rig(json!({ "voiceCommands": false }));
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.dictate("dictate").await;
+    r.live("scratch that");
+    r.queue(text("Scratch that."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello. Scratch that. ");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_a_live_transcript_the_written_command_counts() {
+    let r = fix_rig().await;
+    r.live("");
+    r.queue(text("Scratch that."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "");
+    assert_eq!(r.history().len(), 1);
+}
+
+/// A typing editor with one dictation in it, for sentence-by-sentence tests.
+async fn typed_rig() -> Rig {
+    let r = rig(json!({}));
+    *r.n.app.lock().unwrap() = Some(AppInfo {
+        process: "code.exe".into(),
+        title: "notes".into(),
+        pid: 100,
+        hwnd: 0,
+    });
+    r.live("hello world");
+    r.queue(text("Hello world."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello world. ");
+    r
+}
+
+async fn wait_written(r: &Rig) {
+    let t0 = std::time::Instant::now();
+    while !r.ai.queue.lock().unwrap().is_empty() && t0.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hands_free_scratch_that_is_not_typed_while_talking() {
+    let r = typed_rig().await;
+    // "Scratch that", then a pause long enough to end the sentence.
+    r.arm_speech(pcm_pattern(&[(0.5, 1.5)], 3.2));
+    r.queue(text("Scratch that."));
+    r.c.start("dictate", true);
+    wait_written(&r).await;
+    assert_eq!(r.screen(), "Hello world. ", "held back, not typed");
+    r.c.stop().await;
+    assert_eq!(r.screen(), "");
+    assert_eq!(*r.n.erased.lock().unwrap(), vec![13]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_held_sentence_with_more_after_it_is_typed_in_order() {
+    let r = typed_rig().await;
+    r.arm_speech(two_sentences());
+    r.queue(text("Scratch that."));
+    r.c.start("dictate", true);
+    wait_written(&r).await;
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "Hello world. Scratch that. I live in Dhaka. ");
+    assert!(r.n.erased.lock().unwrap().is_empty());
+    // And it can be taken back whole.
+    assert_eq!(r.c.fix_open()["canReplace"], true);
+}

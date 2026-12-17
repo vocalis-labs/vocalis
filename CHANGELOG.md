@@ -8,6 +8,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Take back by voice** (Settings): say only "scratch that" or "মুছে দাও"
+  to remove your last dictation. It works like Fix last: only in the same
+  app, and only if you have not typed since. Otherwise the text stays and
+  Vocalis says why. A fixed list of phrases decides, never the writing
+  model, and a sentence that merely contains the words is typed as usual.
+  On by default.
+
 ## [1.26.0] - 2026-12-17
 
 ### Added
