@@ -99,9 +99,10 @@ colours, size, shape and place at the top or bottom of the screen.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
 - Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in.
-- Speech to text on this PC (optional; Gemini is the default): Whisper writes your voice on
-  your computer, so the recording never leaves it and dictation works offline and without a
-  key. Small downloads (from 31 MB), chosen for your PC, checked before every use. See
+- Speech to text on this PC (optional; Gemini is the default): your voice is written on your
+  computer, so the recording never leaves it and dictation works offline and without a key.
+  Whisper for 99 languages, plus smaller, faster models for English and Bangla, picked by your
+  languages. Small downloads (from 28 MB), chosen for your PC, checked before every use. See
   [docs/LOCAL-ENGINE.md](docs/LOCAL-ENGINE.md).
 - Command line and MCP server (off by default): scripts and AI agents such as Claude Code ask
   Vocalis for one dictation or a file's transcript. See [docs/COMMAND-LINE.md](docs/COMMAND-LINE.md).

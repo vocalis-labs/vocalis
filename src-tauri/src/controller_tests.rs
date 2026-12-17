@@ -97,6 +97,9 @@ impl Ai for FakeAi {
     fn local_prepare(&self, model: String) {
         self.prepared.lock().unwrap().push(model);
     }
+    fn local_ready(&self, _model: &str) -> bool {
+        !self.local_next.lock().unwrap().is_empty()
+    }
     fn generate(
         &self,
         key: String,
@@ -2469,6 +2472,59 @@ async fn the_lab_scores_each_engine_against_the_corrected_text() {
     assert_eq!(outs[0]["wer"], 0.0);
     assert_eq!(outs[2]["engine"], "live-raw");
     assert_eq!(outs[2]["text"], "send the report tomorow");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lab_compares_the_local_model_when_one_is_downloaded() {
+    let r = rig(json!({ "keepAudio": "all", "cleanup": false }));
+    for _ in 0..3 {
+        r.corrected(
+            "send the report tomorow",
+            "Send the report tomorrow.",
+            true,
+            true,
+        );
+        r.ai.local_next
+            .lock()
+            .unwrap()
+            .push_back(Ok("Send the report tomorrow.".into()));
+    }
+    assert!(
+        r.c.lab_plan()["engines"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("local"))
+    );
+    // hybrid and audio ask Gemini; verbatim needs no tidy for the others.
+    for _ in 0..3 {
+        r.queue(text("Send the report tomorrow."));
+        r.queue(text("Send the report tomorrow."));
+    }
+    let out = r.c.lab_run(true, |_, _| {}).await;
+    assert_eq!(out["ok"], true);
+    let local = engine(&out, "local");
+    assert_eq!(local["n"], 3);
+    assert_eq!(local["wer"], 0.0);
+    assert_eq!(local["calls"], 0, "written on this PC, nothing sent");
+    assert_eq!(r.ai.local_jobs.lock().unwrap().len(), 3);
+    // Only the audio engine sent recordings, never the local one.
+    assert_eq!(
+        r.calls()
+            .iter()
+            .filter(|c| c.1.iter().any(is_audio))
+            .count(),
+        3
+    );
+    assert_eq!(r.store.lock().unwrap().settings().speech_engine, "gemini");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_a_local_model_the_lab_compares_the_three_gemini_engines() {
+    let r = rig(json!({ "keepAudio": "all" }));
+    assert_eq!(
+        r.c.lab_plan()["engines"],
+        json!(["hybrid", "audio", "live-raw"])
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

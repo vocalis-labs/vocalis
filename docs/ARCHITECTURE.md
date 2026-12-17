@@ -53,12 +53,15 @@ is restored afterwards and the pasted text is kept out of clipboard history.
 ## Speech to text on this PC
 
 With `speechEngine` set to `local`, the controller opens no Live stream and
-streams nothing while you talk. When the recording stops, `local.rs` hands it
-to `whisper.rs` on a blocking thread; the text then takes the same path as a
-live transcript, except that the recording is never sent: clean-up gets the
-text only, and only when a writing model has a key. `whisper.rs` loads
-whisper.cpp with `libloading` and mirrors its C structures (checked by a
-layout test); `local.rs` pins, downloads, verifies and caches the files. See
+streams nothing while you talk. When the recording stops, `local.rs` picks a
+model (`route`: by the person's languages among the downloaded models, unless
+one was chosen) and hands the recording to its engine on a blocking thread:
+`whisper.rs` for Whisper, `sherpa.rs` for the one-language models. The text
+then takes the same path as a live transcript, except that the recording is
+never sent: clean-up gets the text only, and only when a writing model has a
+key. Both engines are loaded with `libloading` and mirror their C structures
+(checked by layout tests); `local.rs` pins, downloads, verifies and caches the
+files and keeps one model loaded at a time. See
 [LOCAL-ENGINE.md](LOCAL-ENGINE.md).
 
 ## Storage and security
