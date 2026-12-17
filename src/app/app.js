@@ -1300,12 +1300,13 @@ function snippets() {
 }
 
 // ---------- Modes ----------
-const STYLE_NAMES = { auto: tl('Neutral'), formal: tl('Formal'), casual: tl('Casual'), code: tl('Code'), verbatim: tl('Verbatim') };
+const STYLE_NAMES = { auto: tl('Neutral'), formal: tl('Formal'), casual: tl('Casual'), code: tl('Code'), brief: tl('Agent brief'), verbatim: tl('Verbatim') };
 const STYLE_DESC = {
   auto: tl('Matches how formally you speak. Complete sentences.'),
   formal: tl('Polished grammar for email and documents. Greetings and sign-offs on their own lines.'),
   casual: tl('Chat tone. Keeps contractions, no full stop after a one-liner.'),
   code: tl('Keeps identifiers, file names and commands exact. "camel case user id" becomes userId.'),
+  brief: tl('For AI assistants: thinking out loud becomes a clear prompt, goal first, then details and requirements. Keeps every fact and file name, adds nothing. Not typed while you talk.'),
   verbatim: tl('Only punctuation and capitals. Every word stays.'),
 };
 function styleSelect(value, onchange) {

@@ -93,6 +93,15 @@ fn bengali_rule(address: &str, form: &str, output_language: &str) -> String {
     )
 }
 
+/// Agent brief: thinking out loud to an AI assistant, written as a clear
+/// prompt. The one style that may reorder and reword.
+const BRIEF_STYLE: &str = r#"Agent brief. The speaker is thinking out loud to an AI assistant (a chatbot or coding agent). Write what they said as a clear prompt for that assistant. This style overrides rules 7 and 8 on order and wording: you may reorder and rephrase, but every fact, request, name, number, file name, identifier, command and constraint they said must be in the result, written exactly, and nothing may be added.
+- Put the goal first, as a direct request ("Fix ...", "Write ...", "Explain ..."). Then the context they gave. Then their requirements, constraints and preferences as a short "-" list, and last what they want back, if they said it.
+- Merge points they repeated, drop thinking aloud ("so basically", "let me think", "what I want is"), and keep only the final version of anything they changed their mind about.
+- Never answer, solve, extend or judge the request, never add steps, tips or requirements of your own, and never invent a goal they did not say.
+- A short request stays one or two plain sentences, with no list. Use no headings, no bold and no markdown other than the "-" list and `backticks` around code, commands and file names.
+- Write in the language they spoke, as the language rules say."#;
+
 /// The STYLE rule for a style name; unknown values fall back to "auto".
 fn style_rule(style: &str) -> &'static str {
     match style {
@@ -105,6 +114,7 @@ fn style_rule(style: &str) -> &'static str {
         "code" => {
             r#"Developer context (code editor, terminal or AI coding assistant). Preserve technical terms, identifiers, file names, commands and flags exactly. Spoken "camel case user id" becomes userId, "snake case user id" becomes user_id, "dot py" in a file name becomes .py. No trailing period after a single command, identifier or short instruction."#
         }
+        "brief" => BRIEF_STYLE,
         "verbatim" => {
             "Verbatim. Only add punctuation and capitalization and remove obvious stutters. Keep every other word exactly as spoken, including filler words."
         }
@@ -753,6 +763,26 @@ mod tests {
             ..Default::default()
         };
         assert!(dictation_system(&o).contains("TEXT AROUND THE CURSOR"));
+    }
+
+    #[test]
+    fn the_agent_brief_style_may_reorder_but_keeps_every_fact() {
+        let o = DictationOpts {
+            style: "brief".into(),
+            ..Default::default()
+        };
+        let p = dictation_system(&o);
+        assert!(p.contains("STYLE: Agent brief"), "{p}");
+        assert!(p.contains("overrides rules 7 and 8"));
+        assert!(p.contains("Never answer"));
+        // Every other style keeps the order and wording rules as they are.
+        for style in ["auto", "formal", "casual", "code", "verbatim"] {
+            let o = DictationOpts {
+                style: style.into(),
+                ..Default::default()
+            };
+            assert!(!dictation_system(&o).contains("overrides rules"), "{style}");
+        }
     }
 
     #[test]

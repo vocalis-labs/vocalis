@@ -49,7 +49,7 @@ pub const OUTPUT_LANGUAGES: &[&str] = &[
 pub const BN_ADDRESS: &[&str] = &["apni", "tumi", "tui"];
 pub const BN_FORMS: &[&str] = &["cholito", "sadhu"];
 pub const ENGLISH_WORDS: &[&str] = &["native", "translate"];
-pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "verbatim"];
+pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "brief", "verbatim"];
 pub const KEEP_AUDIO: &[&str] = &["all", "failed", "off"];
 pub const INSERT_METHODS: &[&str] = &["type", "paste"];
 /// A Mode can also answer what is said as a question, in a card ("ask").
@@ -189,6 +189,7 @@ pub fn modes_from_rules(rules: &[AppStyleRule]) -> Vec<AppMode> {
                     "formal" => "Formal writing",
                     "casual" => "Chat",
                     "code" => "Code",
+                    "brief" => "Agent brief",
                     "verbatim" => "Word for word",
                     _ => "Automatic",
                 };

@@ -797,5 +797,7 @@
   "Commands inside dictation": "ডিক্টেশনের ভেতরে কমান্ড",
   "Start a dictation with “Vocalis,” and the rest is a command, as with the Command shortcut: “Vocalis, make this more formal.” Only at the very start. Off: “Vocalis” is typed like any word.": "ডিক্টেশন “Vocalis,” দিয়ে শুরু করলে বাকিটা কমান্ড হিসেবে ধরা হবে, Command shortcut-এর মতো: “Vocalis, এটাকে আরও আনুষ্ঠানিক করো।” শুধু একেবারে শুরুতে। বন্ধ থাকলে “Vocalis” অন্য যেকোনো শব্দের মতোই টাইপ হবে।",
   "Question marks from your tone": "কণ্ঠস্বর থেকে প্রশ্নচিহ্ন",
-  "When your voice rises at the end, as in “You’re coming tomorrow?”, a sentence that can be a question gets a question mark, even without a question word. Worked out on your PC from the recording. Off by default.": "বাক্যের শেষে আপনার কণ্ঠ উঁচু হলে, যেমন “তুমি কাল আসছ?”, প্রশ্ন হতে পারে এমন বাক্যে প্রশ্নবোধক শব্দ ছাড়াও প্রশ্নচিহ্ন বসবে। রেকর্ডিং থেকে আপনার পিসিতেই এটি বোঝা হয়। ডিফল্টভাবে বন্ধ।"
+  "When your voice rises at the end, as in “You’re coming tomorrow?”, a sentence that can be a question gets a question mark, even without a question word. Worked out on your PC from the recording. Off by default.": "বাক্যের শেষে আপনার কণ্ঠ উঁচু হলে, যেমন “তুমি কাল আসছ?”, প্রশ্ন হতে পারে এমন বাক্যে প্রশ্নবোধক শব্দ ছাড়াও প্রশ্নচিহ্ন বসবে। রেকর্ডিং থেকে আপনার পিসিতেই এটি বোঝা হয়। ডিফল্টভাবে বন্ধ।",
+  "Agent brief": "এজেন্ট ব্রিফ",
+  "For AI assistants: thinking out loud becomes a clear prompt, goal first, then details and requirements. Keeps every fact and file name, adds nothing. Not typed while you talk.": "AI সহকারীর জন্য: ভেবে ভেবে বলা কথা গুছিয়ে একটি পরিষ্কার prompt হয়, আগে লক্ষ্য, তারপর বিস্তারিত ও শর্ত। প্রতিটি তথ্য ও ফাইলের নাম থাকে, কিছু যোগ হয় না। বলার সময় টাইপ হয় না।"
 }

@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Agent brief** writing style: when you think out loud to an AI assistant
+  (Claude, ChatGPT, Cursor, Copilot), Vocalis writes a clear prompt instead
+  of a transcript. The goal comes first, then the context, then your
+  requirements as a short list. Every fact, name, file name and command is
+  kept, repeats and changes of mind are merged, and nothing is added or
+  answered. A short request stays a plain sentence. Choose it as your main
+  style, in a Mode (for example for your AI apps), or with "Run again" in
+  History. It is written from the whole dictation, so it is not typed while
+  you talk.
+
 ## [1.18.0] - 2026-12-17
 
 ### Added
