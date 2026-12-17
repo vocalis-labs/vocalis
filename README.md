@@ -139,6 +139,8 @@ colours, size, shape and place at the top or bottom of the screen.
 - Transcribe a file: drop an audio or video file (MP3, M4A, WAV, MP4, MOV and more, up to
   2 GB) and get the text, with times, speaker labels if you like, and SRT subtitles. The file
   goes to Gemini with your key and is deleted there when the transcript is done.
+- Ask Mode: hold its shortcut, ask a question, and Gemini answers with Google Search in a
+  small card, with sources and Read aloud. Nothing is typed unless you choose Type it.
 - History > Last 30 days: words per day, the busiest day and the apps you dictate into most.
 
 ## How it works
@@ -170,6 +172,8 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 - A file you transcribe (Transcribe a file) is uploaded whole to Gemini's file storage
   with your key and deleted from it as soon as the transcript is done; Google removes such
   files after 48 hours in any case. The transcript itself stays on your PC.
+- A question you ask in an Ask Mode is sent to Gemini with Google Search turned on, so
+  Google may use it to search the web. Read aloud sends the answer to Gemini's speech model.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never

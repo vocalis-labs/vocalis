@@ -293,13 +293,24 @@ fn apply_mode(st: &mut Settings, m: &AppMode) {
     if !m.text_model.is_empty() {
         st.text_model = m.text_model.clone();
     }
-    if !m.insert_method.is_empty() {
+    if !m.insert_method.is_empty() && m.insert_method != "ask" {
         st.insert_method = m.insert_method.clone();
     }
     if m.press_enter {
         // "hello " would be sent with its space.
         st.trailing_space = false;
     }
+}
+
+/// Whether the dictation's Mode is an Ask Mode: what is said is a question,
+/// answered in the card instead of typed.
+fn asks_card(s: &Session) -> bool {
+    s.mode() == "dictate"
+        && s.app_mode
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|m| m.insert_method == "ask")
 }
 
 /// Whether the dictation's Mode shows the text before it goes in.
@@ -390,6 +401,23 @@ pub trait Ai: Send + Sync {
         vocabulary: &[String],
         on_text: Box<dyn Fn(String) + Send + Sync>,
     ) -> LiveTranscriber;
+    /// Answers a spoken question (an Ask Mode), with Google Search when `search`.
+    fn answer(
+        &self,
+        key: String,
+        model: String,
+        question: String,
+        search: bool,
+        cancel: Cancel,
+    ) -> BoxFut<Result<gemini::Answer, GeminiError>> {
+        let _ = (key, model, question, search, cancel);
+        Box::pin(async {
+            Err(GeminiError::new(
+                "Gemini returned no result",
+                gemini::Kind::Api,
+            ))
+        })
+    }
 }
 
 pub struct GeminiAi;
@@ -448,6 +476,18 @@ impl Ai for GeminiAi {
         on_text: Box<dyn Fn(String) + Send + Sync>,
     ) -> LiveTranscriber {
         LiveTranscriber::connect(key, model, languages, vocabulary, on_text)
+    }
+    fn answer(
+        &self,
+        key: String,
+        model: String,
+        question: String,
+        search: bool,
+        cancel: Cancel,
+    ) -> BoxFut<Result<gemini::Answer, GeminiError>> {
+        Box::pin(
+            async move { gemini::answer_question(&key, &model, &question, search, &cancel).await },
+        )
     }
 }
 
@@ -1194,8 +1234,9 @@ impl Controller {
             Err(message) => return self.on_mic_error(&s, &message),
         }
         self.spawn_mic_watch(&s);
-        // Text that is shown first cannot be typed while talking.
-        if mode == "dictate" && settings.stream_typing && !asks_first(&s) {
+        // Text that is shown first cannot be typed while talking, and an Ask
+        // Mode's question is not typed at all.
+        if mode == "dictate" && settings.stream_typing && !asks_first(&s) && !asks_card(&s) {
             self.spawn_streamer(&s);
         }
         if settings.mute_audio {
@@ -1662,8 +1703,15 @@ impl Controller {
             return Ok(());
         }
         let settings = self.settings_in(s);
-        let (text, how) = if asks_first(s) {
-            match self.ask_first(s, &text).await {
+        let review = if asks_card(s) {
+            Some(self.ask_card(s, &text, &settings).await)
+        } else if asks_first(s) {
+            Some(self.ask_first(s, &text).await)
+        } else {
+            None
+        };
+        let (text, how) = if let Some(review) = review {
+            match review {
                 Review::Insert(t) if !t.trim().is_empty() => {
                     let t = format!("{}{}", s.take_lead(&t), t.trim());
                     let how = self.deliver(s, &t, &settings, None).await;
@@ -2740,6 +2788,144 @@ impl Controller {
             s.release();
         }
         answer
+    }
+
+    /// An Ask Mode: shows the question in the card at once, asks Gemini with
+    /// Google Search, shows the answer there and waits for the person: Type
+    /// it, Copy, or Close. Nothing is typed unless they choose Type it.
+    async fn ask_card(&self, s: &Arc<Session>, question: &str, settings: &Settings) -> Review {
+        if !s.reserved.load(Ordering::SeqCst) {
+            self.reserve_slot(s);
+        }
+        Self::wait_turn(s).await;
+        if s.cancelled() {
+            s.release();
+            return Review::Discard;
+        }
+        let (tx, mut rx) = oneshot::channel();
+        let replaced = self.state.lock().unwrap().review.replace((s.id, tx));
+        if let Some((_, old)) = replaced {
+            let _ = old.send(Review::Discard);
+        }
+        if !self.is_recording() {
+            self.ui.hide();
+        }
+        let app = friendly_name(s.app.as_ref());
+        let mode = s
+            .app_mode
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        let base =
+            json!({ "id": s.id, "kind": "ask", "question": question, "app": app, "mode": mode });
+        let mut view = base.clone();
+        view["loading"] = json!(true);
+        self.ui.review(Some(view));
+        let mut answer = std::pin::pin!(self.answer_question(
+            settings.text_model.clone(),
+            question.to_string(),
+            s.cancel.clone(),
+        ));
+        let deadline = tokio::time::sleep(REVIEW_WAIT);
+        tokio::pin!(deadline);
+        let mut answered_ai = false;
+        let (choice, answered) = loop {
+            tokio::select! {
+                r = &mut answer, if !answered_ai => {
+                    answered_ai = true;
+                    let mut v = base.clone();
+                    match r {
+                        Ok((a, searched)) => {
+                            v["answer"] = json!(a.text);
+                            v["searched"] = json!(searched);
+                            v["sources"] = json!(a.sources.iter().map(|(t, u)| json!({ "title": t, "url": u })).collect::<Vec<_>>());
+                        }
+                        Err(e) => v["error"] = json!(e.message),
+                    }
+                    let ours = matches!(&self.state.lock().unwrap().review, Some((id, _)) if *id == s.id);
+                    if ours {
+                        self.ui.review(Some(v));
+                    }
+                }
+                r = &mut rx => break match r {
+                    Ok(a) => (a, true),
+                    Err(_) => (Review::Discard, false),
+                },
+                _ = s.cancel.cancelled() => break (Review::Discard, false),
+                _ = &mut deadline => break (Review::Discard, false),
+            }
+        };
+        let close = {
+            let mut st = self.state.lock().unwrap();
+            match &st.review {
+                Some((id, _)) if *id != s.id => false,
+                _ => {
+                    st.review = None;
+                    true
+                }
+            }
+        };
+        if close {
+            self.ui.review(None);
+        }
+        if answered
+            && let Some(app) = &s.app
+            && self.native.focus_app(app)
+        {
+            sleep(150).await;
+        }
+        if !matches!(&choice, Review::Insert(t) if !t.trim().is_empty()) {
+            s.release();
+        }
+        choice
+    }
+
+    /// Asks with Google Search on each saved key in turn, the one in use
+    /// first; Search has a daily limit of its own on free keys. When every key
+    /// is out of it (or refused), asks once more without Search. The key
+    /// dictation uses is not changed. Returns the answer and whether it used
+    /// Search.
+    async fn answer_question(
+        &self,
+        model: String,
+        question: String,
+        cancel: Cancel,
+    ) -> Result<(gemini::Answer, bool), GeminiError> {
+        let keys = self.store.lock().unwrap().api_keys_in_turn();
+        let Some(first) = keys.first().cloned() else {
+            return Err(GeminiError::new(
+                "Add your Gemini API key in Settings",
+                Kind::Auth,
+            ));
+        };
+        let mut last = None;
+        for key in keys {
+            match self
+                .ai
+                .answer(key, model.clone(), question.clone(), true, cancel.clone())
+                .await
+            {
+                Ok(a) => return Ok((a, true)),
+                Err(e) if matches!(e.kind, Kind::Quota | Kind::Auth) && !cancel.is_cancelled() => {
+                    last = Some(e)
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        match self
+            .ai
+            .answer(first, model, question, false, cancel.clone())
+            .await
+        {
+            Ok(a) => Ok((a, false)),
+            Err(e) => Err(if e.kind == Kind::Quota {
+                last.unwrap_or(e)
+            } else {
+                e
+            }),
+        }
     }
 
     /// The answer from the "ask first" window for dictation `id`.

@@ -129,6 +129,31 @@ pub fn reveal(path: &std::path::Path) {
     }
 }
 
+/// The PC's local date and time: (year, month, day, weekday 0 = Sunday,
+/// hour, minute) and local time minus UTC in minutes.
+pub fn local_now() -> ((u16, u16, u16, u16, u16, u16), i64) {
+    use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    let (mut l, mut u) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    unsafe {
+        GetLocalTime(&mut l);
+        GetSystemTime(&mut u);
+    }
+    let mins = |t: &windows_sys::Win32::Foundation::SYSTEMTIME| {
+        // Days only matter across midnight: compare by day of month, which
+        // differs by at most one.
+        t.wHour as i64 * 60 + t.wMinute as i64
+    };
+    let mut offset = mins(&l) - mins(&u);
+    if l.wDay != u.wDay {
+        let local_ahead = (l.wYear, l.wMonth, l.wDay) > (u.wYear, u.wMonth, u.wDay);
+        offset += if local_ahead { 1440 } else { -1440 };
+    }
+    (
+        (l.wYear, l.wMonth, l.wDay, l.wDayOfWeek, l.wHour, l.wMinute),
+        offset,
+    )
+}
+
 pub fn open_url(url: &str) {
     let (op, target) = (wide("open"), wide(url));
     unsafe {

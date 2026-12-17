@@ -216,6 +216,8 @@ fn open_fixlast(app: &AppHandle, c: &Arc<Controller>) {
 
 const REVIEW_W: f64 = 440.0;
 const REVIEW_H: f64 = 300.0;
+/// The Ask card: a question, an answer and its sources.
+const ASK_H: f64 = 400.0;
 
 /// What the "ask first" window shows: `{id, text, app}`.
 static REVIEW_VIEW: Mutex<Option<Value>> = Mutex::new(None);
@@ -223,7 +225,12 @@ static REVIEW_VIEW: Mutex<Option<Value>> = Mutex::new(None);
 /// Opens the "ask first" window near the cursor with this text, or closes it.
 /// It stays until it is answered: clicking elsewhere does not drop the words.
 fn show_review(app: &AppHandle, view: Option<Value>) {
-    *REVIEW_VIEW.lock().unwrap() = view.clone();
+    let same = {
+        let mut old = REVIEW_VIEW.lock().unwrap();
+        let same = matches!((&*old, &view), (Some(o), Some(n)) if o.get("id") == n.get("id"));
+        *old = view.clone();
+        same
+    };
     let Some(view) = view else {
         if let Some(w) = app.get_webview_window("review") {
             let _ = w.hide();
@@ -252,9 +259,19 @@ fn show_review(app: &AppHandle, view: Option<Value>) {
             w
         }
     };
+    // The Ask card's answer arrives in the window already open: it stays put.
+    if same && w.is_visible().unwrap_or(false) {
+        let _ = w.emit("review:open", view);
+        return;
+    }
     if let Some((x, y, ww, wh, scale)) = work_area_at_cursor(app) {
         let (cx, cy) = win::cursor();
-        let (pw, ph) = ((REVIEW_W * scale).round(), (REVIEW_H * scale).round());
+        let height = if view.get("kind").and_then(Value::as_str) == Some("ask") {
+            ASK_H
+        } else {
+            REVIEW_H
+        };
+        let (pw, ph) = ((REVIEW_W * scale).round(), (height * scale).round());
         let left = (cx as f64 + 12.0 * scale).clamp(x, (x + ww - pw).max(x));
         let top = (cy as f64 + 18.0 * scale).clamp(y, (y + wh - ph).max(y));
         let _ = w.set_size(PhysicalSize::new(pw as u32, ph as u32));
@@ -285,6 +302,38 @@ async fn review_answer(
     let _ = window.hide();
     *REVIEW_VIEW.lock().unwrap() = None;
     Ok(state(&app).controller.answer_review(id, answer))
+}
+
+/// Reads the Ask card's answer aloud: Gemini speech, played by the window.
+/// Returns base64 16-bit mono PCM and its sample rate.
+#[tauri::command]
+async fn review_speak(app: AppHandle, window: WebviewWindow, text: String) -> CmdResult<Value> {
+    guard(&window, &["review"])?;
+    let key = state(&app).store.lock().unwrap().api_key().to_string();
+    let text: String = text.chars().take(4000).collect();
+    match gemini::speak(&key, &text, &gemini::Cancel::default()).await {
+        Ok((pcm, rate)) => Ok(json!({ "ok": true, "pcm": pcm, "rate": rate })),
+        Err(e) => Ok(json!({ "ok": false, "error": e.message })),
+    }
+}
+
+/// Opens one of the Ask card's sources in the browser. Only an address the
+/// card is showing can be opened.
+#[tauri::command]
+async fn review_open(window: WebviewWindow, url: String) -> CmdResult<bool> {
+    guard(&window, &["review"])?;
+    let listed = REVIEW_VIEW
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|v| v.get("sources").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .any(|s| s.get("url").and_then(Value::as_str) == Some(url.as_str()));
+    if listed && url.starts_with("https://") {
+        win::open_url(&url);
+    }
+    Ok(listed)
 }
 
 #[tauri::command]
@@ -2414,7 +2463,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_state, save_settings, ui_strings, set_key, remove_key, clear_key, models, history, delete_history, clear_history,
             export_history, show_export, retry_history, history_audio, edit_history, copy_text, record_hotkey,
-            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, history_pin, history_insights, file_state, file_choose, file_transcribe, file_cancel, file_clear, file_save, setup_state, setup_record, setup_learn, setup_finish,
+            open_external, erase_all, mics, mic_info, mic_test, diagnostics, open_setup, update_check, update_install, open_data_folder, about_people, overlay_action, overlay_hit, overlay_look, pill_presets, pill_preview, term_packs, dictionary_import, dictionary_export, history_pin, history_insights, review_speak, review_open, file_state, file_choose, file_transcribe, file_cancel, file_clear, file_save, setup_state, setup_record, setup_learn, setup_finish,
             fixlast_state, fixlast_apply, fixlast_close, fixlast_report,
             review_state, review_answer,
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,

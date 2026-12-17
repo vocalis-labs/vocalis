@@ -52,6 +52,8 @@ pub const ENGLISH_WORDS: &[&str] = &["native", "translate"];
 pub const STYLES: &[&str] = &["auto", "formal", "casual", "code", "verbatim"];
 pub const KEEP_AUDIO: &[&str] = &["all", "failed", "off"];
 pub const INSERT_METHODS: &[&str] = &["type", "paste"];
+/// A Mode can also answer what is said as a question, in a card ("ask").
+pub const MODE_INSERT_METHODS: &[&str] = &["type", "paste", "ask"];
 pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
 /// Providers other than Gemini, each with one key of its own.
 pub const OTHER_PROVIDERS: &[&str] = &["openai", "anthropic"];
@@ -279,7 +281,7 @@ fn clean_mode(x: &Value) -> Option<AppMode> {
         instructions: instructions.trim().to_string(),
         output_language: empty_or_one_of(o.get("outputLanguage"), OUTPUT_LANGUAGES)?,
         text_model,
-        insert_method: empty_or_one_of(o.get("insertMethod"), INSERT_METHODS)?,
+        insert_method: empty_or_one_of(o.get("insertMethod"), MODE_INSERT_METHODS)?,
         press_enter: o
             .get("pressEnter")
             .and_then(Value::as_bool)
@@ -1289,6 +1291,15 @@ impl Store {
             .get(self.key_index)
             .map(String::as_str)
             .unwrap_or("")
+    }
+
+    /// Every saved Gemini key, the one in use first. Reading them changes
+    /// nothing: the key dictation uses stays as it is.
+    pub fn api_keys_in_turn(&self) -> Vec<String> {
+        let n = self.api_keys.len();
+        (0..n)
+            .map(|i| self.api_keys[(self.key_index + i) % n].clone())
+            .collect()
     }
 
     pub fn key_count(&self) -> usize {
