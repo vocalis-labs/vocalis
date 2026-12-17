@@ -313,6 +313,49 @@ fn asks_card(s: &Session) -> bool {
             .is_some_and(|m| m.insert_method == "ask")
 }
 
+/// How History names the dictations scripts and agents asked for.
+pub const CAPTURE_APP: &str = "Command line";
+
+/// The longest dictation a script or agent may ask for.
+pub const MAX_LISTEN_SECONDS: u64 = 600;
+
+/// What a script or agent asked for ([`Controller::listen`]).
+#[derive(Clone, Debug, Default)]
+pub struct Listen {
+    pub max_seconds: u64,
+    pub until_silence: bool,
+    /// "" for the main style, else one of the styles.
+    pub style: String,
+}
+
+struct Capture {
+    tx: oneshot::Sender<Result<String, String>>,
+    max_seconds: u64,
+    silence_seconds: i64,
+    style: String,
+}
+
+/// A Mode that only sets the writing style.
+fn style_only(style: &str) -> AppMode {
+    AppMode {
+        id: String::new(),
+        name: String::new(),
+        on: true,
+        apps: vec![],
+        style: style.into(),
+        instructions: String::new(),
+        output_language: String::new(),
+        text_model: String::new(),
+        insert_method: String::new(),
+        press_enter: false,
+        ask_first: false,
+        shortcut: vec![],
+        bn_address: String::new(),
+        bn_form: String::new(),
+        english_words: String::new(),
+    }
+}
+
 /// Whether the dictation is written as an Agent brief, which reorders the
 /// whole of it, so it cannot be typed phrase by phrase.
 fn writes_brief(settings: &Settings) -> bool {
@@ -336,7 +379,7 @@ fn with_wake_word(mut st: Settings) -> Settings {
 /// Whether "Vocalis, …" may turn this dictation into a command: the setting
 /// is on and it is a plain dictation, not an Ask Mode's question.
 fn inline_allowed(s: &Session, settings: &Settings) -> bool {
-    settings.inline_commands && s.mode() == "dictate" && !asks_card(s)
+    settings.inline_commands && s.mode() == "dictate" && !asks_card(s) && !s.captured()
 }
 
 /// Whether the dictation's Mode shows the text before it goes in.
@@ -650,6 +693,9 @@ struct Session {
     /// The Mode for the window the dictation started in.
     /// Chosen by the window it started in or by the Mode's own shortcut.
     app_mode: Mutex<Option<AppMode>>,
+    /// Asked for by a script or agent: the text goes back to it, not to the
+    /// cursor ([`Controller::listen`]).
+    capture: Mutex<Option<oneshot::Sender<Result<String, String>>>>,
 }
 
 #[derive(Default)]
@@ -724,6 +770,7 @@ impl Session {
             near: Mutex::new(None),
             lead_taken: AtomicBool::new(false),
             app_mode: Mutex::new(None),
+            capture: Mutex::new(None),
             turn: Mutex::new(None),
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
@@ -744,6 +791,15 @@ impl Session {
     }
     fn mode(&self) -> String {
         self.mode.lock().unwrap().clone()
+    }
+    fn captured(&self) -> bool {
+        self.capture.lock().unwrap().is_some()
+    }
+    /// A script still waiting for this dictation hears why it got no text.
+    fn end_capture(&self, why: &str) {
+        if let Some(tx) = self.capture.lock().unwrap().take() {
+            let _ = tx.send(Err(why.into()));
+        }
     }
     fn cancelled(&self) -> bool {
         self.cancel.is_cancelled()
@@ -1189,13 +1245,13 @@ impl Controller {
     // ---------- recording ----------
 
     pub fn start(&self, mode: &str, hands_free: bool) {
-        self.start_in(mode, hands_free, None);
+        self.start_in(mode, hands_free, None, None);
     }
 
     /// A Mode's own shortcut: dictate in that Mode, whatever window is in
     /// front. A Mode that is off or gone is not used.
     pub fn start_mode(&self, id: &str, hands_free: bool) {
-        self.start_in("dictate", hands_free, Some(id));
+        self.start_in("dictate", hands_free, Some(id), None);
     }
 
     /// The dictation that just started goes on in this Mode.
@@ -1207,7 +1263,55 @@ impl Controller {
         }
     }
 
-    fn start_in(&self, mode: &str, hands_free: bool, forced: Option<&str>) {
+    /// One dictation for a script or agent (the local API): recorded with
+    /// the pill showing, written as usual, and handed back instead of typed.
+    /// It ends on the stop shortcut, after `max_seconds`, or with
+    /// `until_silence` when the speaker stops talking.
+    pub async fn listen(&self, l: Listen) -> Result<String, String> {
+        let settings = self.settings();
+        if settings.paused {
+            return Err("Vocalis is paused".into());
+        }
+        if self.api_key().is_empty() {
+            return Err("Add your Gemini API key in Vocalis first".into());
+        }
+        if !l.style.is_empty() && !crate::store::STYLES.contains(&l.style.as_str()) {
+            return Err(format!("Unknown style: {}", l.style));
+        }
+        if self.is_recording() || self.busy() {
+            return Err("Vocalis is busy with another dictation".into());
+        }
+        let (tx, rx) = oneshot::channel();
+        let silence = if !l.until_silence {
+            0
+        } else if settings.silence_stop_seconds > 0 {
+            settings.silence_stop_seconds
+        } else {
+            2
+        };
+        self.start_in(
+            "dictate",
+            true,
+            None,
+            Some(Capture {
+                tx,
+                max_seconds: l.max_seconds.clamp(1, MAX_LISTEN_SECONDS),
+                silence_seconds: silence,
+                style: l.style,
+            }),
+        );
+        rx.await.unwrap_or_else(|_| {
+            Err("No text: nothing was heard, or the dictation was cancelled".into())
+        })
+    }
+
+    fn start_in(
+        &self,
+        mode: &str,
+        hands_free: bool,
+        forced: Option<&str>,
+        capture: Option<Capture>,
+    ) {
         let settings = with_wake_word(self.settings());
         if self.is_recording() || settings.paused {
             if !self.is_recording() {
@@ -1248,14 +1352,36 @@ impl Controller {
                 }),
             )
         });
-        let session = Session::new(id, mode, self.native.active_app(), None, live, 0.0);
-        *session.app_mode.lock().unwrap() = match forced {
-            Some(id) => find_mode(&settings, id),
-            None => prompts::mode_for(session.app.as_ref(), &settings.modes).cloned(),
+        // A script's dictation is for no window: no Mode, no text around a
+        // cursor, nothing typed while talking. Only the style it asked for.
+        let app = if capture.is_some() {
+            None
+        } else {
+            self.native.active_app()
         };
+        let session = Session::new(id, mode, app, None, live, 0.0);
+        *session.app_mode.lock().unwrap() = match (&capture, forced) {
+            (Some(c), _) => (!c.style.is_empty()).then(|| style_only(&c.style)),
+            (None, Some(id)) => find_mode(&settings, id),
+            (None, None) => prompts::mode_for(session.app.as_ref(), &settings.modes).cloned(),
+        };
+        let (max_seconds, silence_seconds) = match &capture {
+            Some(c) => (c.max_seconds, c.silence_seconds),
+            None => (
+                settings.max_record_seconds.max(1) as u64,
+                settings.silence_stop_seconds,
+            ),
+        };
+        if let Some(c) = capture {
+            *session.capture.lock().unwrap() = Some(c.tx);
+        }
         let s = Arc::new(session);
         s.hands_free.store(hands_free, Ordering::SeqCst);
-        if mode == "dictate" && settings.field_context && near_cursor_allowed(s.app.as_ref()) {
+        if mode == "dictate"
+            && !s.captured()
+            && settings.field_context
+            && near_cursor_allowed(s.app.as_ref())
+        {
             // Before anything is typed, while the field is as the person left it.
             let n = self.native.clone();
             *s.near_read.lock().unwrap() = Some(rt::spawn_blocking(move || n.text_near_cursor()));
@@ -1282,6 +1408,7 @@ impl Controller {
         // the whole dictation at once.
         if mode == "dictate"
             && settings.stream_typing
+            && !s.captured()
             && !asks_first(&s)
             && !asks_card(&s)
             && !writes_brief(&self.settings_in(&s))
@@ -1311,17 +1438,23 @@ impl Controller {
             });
         }
         let me = self.me.clone();
-        let max = Duration::from_secs(settings.max_record_seconds.max(1) as u64);
+        let max = Duration::from_secs(max_seconds);
         *s.timer.lock().unwrap() = Some(rt::spawn(async move {
             tokio::time::sleep(max).await;
             if let Some(c) = me.upgrade()
                 && c.current_id() == Some(id)
             {
+                // Out of the session first: stop() aborts the session's
+                // timer, and that is this task.
+                let current = c.state.lock().unwrap().current.clone();
+                if let Some(s) = current {
+                    s.timer.lock().unwrap().take();
+                }
                 c.stop().await;
             }
         }));
-        if settings.silence_stop_seconds > 0 {
-            self.spawn_silence_watch(&s, settings.silence_stop_seconds);
+        if silence_seconds > 0 {
+            self.spawn_silence_watch(&s, silence_seconds);
         }
         self.notify();
     }
@@ -1468,6 +1601,7 @@ impl Controller {
     }
 
     fn on_mic_error(&self, s: &Arc<Session>, message: &str) {
+        s.end_capture(message);
         self.restore_speakers(s);
         s.cancel.cancel();
         s.close_live();
@@ -1510,6 +1644,7 @@ impl Controller {
     }
 
     fn finish_session(&self, s: &Arc<Session>) {
+        s.end_capture("No text: nothing was heard");
         self.restore_speakers(s);
         s.close_live();
         s.release();
@@ -1581,10 +1716,63 @@ impl Controller {
                 && !s.cancelled()
                 && e.kind != Kind::Cancelled
             {
+                if let Some(tx) = s.capture.lock().unwrap().take() {
+                    let _ = tx.send(Err(e.message.clone()));
+                }
                 self.record_failure(&s, Some(&pcm), &e);
             }
         }
         self.finish_session(&s);
+    }
+
+    /// The text of a script's dictation goes back to it; History keeps it as
+    /// any other, with nothing typed.
+    #[allow(clippy::too_many_arguments)]
+    fn hand_back(
+        &self,
+        s: &Arc<Session>,
+        tx: oneshot::Sender<Result<String, String>>,
+        text: String,
+        live_text: &str,
+        result: &Outcome,
+        pcm: &[u8],
+        started: Instant,
+    ) -> Result<(), GeminiError> {
+        let text = variables::plain(text.trim());
+        let duration_ms = (pcm.len() / BYTES_PER_MS) as u64;
+        let answer = text.clone();
+        self.show_result("hide", "");
+        self.note_timing(duration_ms, started, result.engine);
+        let words = prompts::count_words(&text);
+        {
+            let mut store = self.store.lock().unwrap();
+            store.add_stats(words, duration_ms);
+            store.add_history(
+                HistoryEntry {
+                    status: if result.warning.is_some() {
+                        "partial"
+                    } else {
+                        "ok"
+                    }
+                    .into(),
+                    error: result.warning.clone().unwrap_or_default(),
+                    mode: s.mode(),
+                    app: CAPTURE_APP.into(),
+                    raw: live_text.to_string(),
+                    text,
+                    words,
+                    duration_ms,
+                    engine: result.engine.into(),
+                    style: Some(result.style.clone()),
+                    ..Default::default()
+                },
+                Some(pcm),
+            );
+        }
+        self.ui.event(UiEvent::History);
+        // Last: the script may look at History as soon as it has the text.
+        let _ = tx.send(Ok(answer));
+        Ok(())
     }
 
     /// Saves a failed dictation (with its encrypted recording) and offers a retry.
@@ -1659,6 +1847,7 @@ impl Controller {
         };
         let Some(s) = s else { return };
         s.cancel.cancel();
+        s.end_capture("The dictation was cancelled");
         self.restore_speakers(&s);
         if let Some(t) = s.timer.lock().unwrap().take() {
             t.abort();
@@ -1781,6 +1970,9 @@ impl Controller {
             return Ok(());
         }
         let settings = self.settings_in(s);
+        if let Some(tx) = s.capture.lock().unwrap().take() {
+            return self.hand_back(s, tx, text, &live_text, &result, pcm, started);
+        }
         let review = if asks_card(s) {
             Some(self.ask_card(s, &text, &settings).await)
         } else if asks_first(s) {

@@ -46,7 +46,8 @@
       "digestAlgorithm": "sha256",
       "timestampUrl": "http://timestamp.digicert.com"
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "resources": { "windows/vocalis.cmd": "vocalis.cmd" }
   },
   "plugins": {
     "updater": {

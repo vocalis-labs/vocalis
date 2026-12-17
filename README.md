@@ -99,6 +99,8 @@ colours, size, shape and place at the top or bottom of the screen.
 - AI cleanup: removes fillers and stutters, keeps only your final version when you correct
   yourself ("at 5, no, at 6"), adds punctuation, formats lists, numbers, emails and dates.
 - Modes: how Vocalis writes in each app or website: casual in chat apps, formal in email, exact in code editors. A Mode can also have its own instructions, language, Gemini model, type or paste, and press Enter after the text (to send a chat message). Give a Mode its own shortcut to use it in any app, for example a translate Mode. Turn on Ask first to check, change, copy or drop the text before it goes in.
+- Command line and MCP server (off by default): scripts and AI agents such as Claude Code ask
+  Vocalis for one dictation or a file's transcript. See [docs/COMMAND-LINE.md](docs/COMMAND-LINE.md).
 - Agent brief style: thinking out loud to an AI assistant becomes a clear prompt, goal first, then the details and requirements, with every fact kept and nothing added.
 - Command mode to rewrite, translate or reply to selected text by voice.
 - Translation: speak one language and type another, or type Bangla as "Banglish", Hindi as

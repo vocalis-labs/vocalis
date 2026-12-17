@@ -8,6 +8,22 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Command line and MCP server** for scripts and AI agents (Settings >
+  Scripts and AI agents, off by default). `vocalis listen` records once with
+  the pill showing and prints the text instead of typing it; `vocalis
+  transcribe FILE` prints a file's transcript. `vocalis mcp` gives AI agents
+  such as Claude Code, Claude Desktop and Cursor the tools `dictate_once` and
+  `transcribe_file`. Only programs on this PC can use it, with a key that
+  changes at every start; web pages cannot, and History and settings are
+  never reachable. Settings shows the commands to copy, and
+  docs/COMMAND-LINE.md explains them.
+
+### Fixed
+- A dictation that reached the maximum recording length was lost: the
+  timer's own stop was cancelled before the recording was written. It is
+  written and typed now.
+
 ## [1.19.0] - 2026-12-17
 
 ### Added
