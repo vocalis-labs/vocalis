@@ -313,6 +313,26 @@ fn asks_card(s: &Session) -> bool {
             .is_some_and(|m| m.insert_method == "ask")
 }
 
+/// With commands inside dictation on, "Vocalis" joins the vocabulary so the
+/// transcript spells the name the way the command check looks for it.
+fn with_wake_word(mut st: Settings) -> Settings {
+    if st.inline_commands
+        && !st
+            .dictionary
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case("vocalis"))
+    {
+        st.dictionary.insert(0, "Vocalis".into());
+    }
+    st
+}
+
+/// Whether "Vocalis, …" may turn this dictation into a command: the setting
+/// is on and it is a plain dictation, not an Ask Mode's question.
+fn inline_allowed(s: &Session, settings: &Settings) -> bool {
+    settings.inline_commands && s.mode() == "dictate" && !asks_card(s)
+}
+
 /// Whether the dictation's Mode shows the text before it goes in.
 fn asks_first(s: &Session) -> bool {
     s.mode() == "dictate"
@@ -926,7 +946,7 @@ impl Controller {
         if let Some(m) = s.app_mode.lock().unwrap().as_ref() {
             apply_mode(&mut st, m);
         }
-        st
+        with_wake_word(st)
     }
 
     /// A Mode's "Press Enter after", once the text went into the app.
@@ -1137,6 +1157,23 @@ impl Controller {
         }
     }
 
+    /// A dictation that began with "Vocalis," becomes a command: the overlay
+    /// shows Command, and the rest is written by the command engine.
+    fn to_inline_command(&self, s: &Session) {
+        *s.mode.lock().unwrap() = "command".to_string();
+        if self.current_id() == Some(s.id) && !s.audio_done.load(Ordering::SeqCst) {
+            self.ui.send(
+                "ov:state",
+                json!({ "state": "recording", "mode": "command", "handsFree": s.hands_free.load(Ordering::SeqCst) }),
+            );
+        } else {
+            self.ui.send(
+                "ov:state",
+                json!({ "state": "processing", "mode": "command" }),
+            );
+        }
+    }
+
     pub fn on_escape(&self) {
         if self.is_recording() {
             self.cancel(false);
@@ -1165,7 +1202,7 @@ impl Controller {
     }
 
     fn start_in(&self, mode: &str, hands_free: bool, forced: Option<&str>) {
-        let settings = self.settings();
+        let settings = with_wake_word(self.settings());
         if self.is_recording() || settings.paused {
             if !self.is_recording() {
                 self.native.reset_hotkeys();
@@ -1683,9 +1720,38 @@ impl Controller {
             app: s.app.clone(),
         });
 
-        let result = self.transform(s, pcm, &live_text, force_audio).await?;
+        // "Vocalis, …": what follows the name is the command.
+        let settings_now = self.settings_in(s);
+        // Already a command: the live typer saw the name in the first words.
+        let inline = if s.mode() == "command" && settings_now.inline_commands {
+            prompts::inline_command(&live_text)
+        } else {
+            None
+        };
+        let live_text = match inline.or_else(|| {
+            inline_allowed(s, &settings_now)
+                .then(|| prompts::inline_command(&live_text))
+                .flatten()
+        }) {
+            Some(rest) => {
+                self.to_inline_command(s);
+                rest
+            }
+            None => live_text,
+        };
+        let mut result = self.transform(s, pcm, &live_text, force_audio).await?;
         if s.cancelled() {
             return Ok(());
+        }
+        // Without a live transcript the name shows only in the written text.
+        if inline_allowed(s, &settings_now)
+            && let Some(rest) = prompts::inline_command(result.text.trim())
+        {
+            self.to_inline_command(s);
+            result = self.transform(s, pcm, &rest, false).await?;
+            if s.cancelled() {
+                return Ok(());
+            }
         }
         let text = result.text.trim().to_string();
         if std::env::var_os("VOCALIS_VERBOSE").is_some() {
@@ -2114,6 +2180,14 @@ impl Controller {
                     }
                 };
                 retry_at = None;
+                // "Vocalis, …" as the first words: a command, never typed.
+                if !continues
+                    && inline_allowed(&s, &settings)
+                    && prompts::starts_with_wake_word(&text)
+                {
+                    c.to_inline_command(&s);
+                    continue;
+                }
                 {
                     let mut st = s.stream.lock().unwrap();
                     st.scan = end;
