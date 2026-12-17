@@ -861,5 +861,14 @@
   "good with {model}, measured": "{model} দিয়ে ভালো, মেপে দেখা",
   "poor with {model}, measured: download the model for it, or use Gemini": "{model} দিয়ে দুর্বল, মেপে দেখা: এর মডেলটি ডাউনলোড করুন, বা Gemini ব্যবহার করুন",
   "{model} writes it in its own letters: for mixed speech choose a Whisper model": "{model} এটি নিজের অক্ষরে লেখে: মিশ্র কথার জন্য একটি Whisper মডেল বেছে নিন",
-  "not measured with {model}: try it with your voice": "{model} দিয়ে মেপে দেখা হয়নি: নিজের গলায় চেষ্টা করে দেখুন"
+  "not measured with {model}: try it with your voice": "{model} দিয়ে মেপে দেখা হয়নি: নিজের গলায় চেষ্টা করে দেখুন",
+  "Whisper turbo": "Whisper turbo",
+  "Whisper at its most accurate, 99 languages. Needs a strong PC and 1 GB of memory.": "সবচেয়ে নির্ভুল Whisper, ৯৯টি ভাষা। শক্তিশালী পিসি ও ১ GB মেমরি লাগে।",
+  "Parakeet v3": "Parakeet v3",
+  "English and 24 European languages. The most accurate for English, and best at question marks.": "ইংরেজি ও ২৪টি ইউরোপীয় ভাষা। ইংরেজিতে সবচেয়ে নির্ভুল, প্রশ্নবোধক চিহ্নেও সেরা।",
+  "Omnilingual": "Omnilingual",
+  "Most accurate, for strong PCs": "সবচেয়ে নির্ভুল, শক্তিশালী পিসির জন্য",
+  "More languages": "আরও ভাষা",
+  "Needs more memory than this PC has.": "এই পিসির চেয়ে বেশি মেমরি লাগে।",
+  "1,600 languages, for languages Whisper does not know. Slower, and weak for Bangla.": "১,৬০০ ভাষা, Whisper যেসব ভাষা জানে না সেগুলোর জন্য। ধীর, বাংলায় দুর্বল।"
 }

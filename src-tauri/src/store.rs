@@ -64,6 +64,9 @@ pub const LOCAL_MODELS: &[&str] = &[
     "whisper-small",
     "moonshine-tiny-en",
     "vosk-bn",
+    "whisper-turbo",
+    "parakeet-v3",
+    "omnilingual-300m",
 ];
 /// Providers other than Gemini, each with one key of its own.
 pub const OTHER_PROVIDERS: &[&str] = &["openai", "anthropic"];

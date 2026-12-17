@@ -32,6 +32,10 @@ const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/53
 /// licences, so every file comes from one place Vocalis controls.
 const SPECIALIST_URL: &str =
     "https://github.com/vocalis-labs/vocalis/releases/download/local-models-1/";
+/// Larger models for strong PCs and for languages Whisper does not know:
+/// Parakeet TDT 0.6B v3 (int8, CC-BY-4.0, NVIDIA) and Omnilingual ASR 300M
+/// CTC v2 (int8, Apache-2.0, Meta), as sherpa-onnx exported them.
+const LARGE_URL: &str = "https://github.com/vocalis-labs/vocalis/releases/download/local-models-2/";
 
 /// A file to download: where from, how big, and its SHA-256.
 #[derive(Debug, PartialEq)]
@@ -99,12 +103,29 @@ pub enum Kind {
     Whisper,
     Moonshine,
     Transducer,
+    NemoTransducer,
+    Omnilingual,
+}
+
+/// Where Settings lists a model.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    /// Whisper: every language, sized for any PC.
+    Every,
+    /// Small models made for one language.
+    One,
+    /// Large models, for strong PCs.
+    Strong,
+    /// Languages Whisper does not know.
+    More,
 }
 
 /// A model: its files and the languages it writes.
 pub struct Model {
     pub id: &'static str,
     pub kind: Kind,
+    pub group: Group,
     pub files: &'static [Asset],
     /// Language codes it writes; empty for every language Whisper knows.
     pub languages: &'static [&'static str],
@@ -116,10 +137,17 @@ impl Model {
     }
 }
 
-pub const MODELS: [Model; 5] = [
+/// The 25 languages Parakeet v3 writes.
+const PARAKEET_LANGUAGES: &[&str] = &[
+    "en", "bg", "hr", "cs", "da", "nl", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+pub const MODELS: [Model; 8] = [
     Model {
         id: "whisper-tiny",
         kind: Kind::Whisper,
+        group: Group::Every,
         languages: &[],
         files: &[Asset {
             id: "whisper-tiny",
@@ -132,6 +160,7 @@ pub const MODELS: [Model; 5] = [
     Model {
         id: "whisper-base",
         kind: Kind::Whisper,
+        group: Group::Every,
         languages: &[],
         files: &[Asset {
             id: "whisper-base",
@@ -144,6 +173,7 @@ pub const MODELS: [Model; 5] = [
     Model {
         id: "whisper-small",
         kind: Kind::Whisper,
+        group: Group::Every,
         languages: &[],
         files: &[Asset {
             id: "whisper-small",
@@ -154,8 +184,58 @@ pub const MODELS: [Model; 5] = [
         }],
     },
     Model {
+        id: "whisper-turbo",
+        kind: Kind::Whisper,
+        group: Group::Strong,
+        languages: &[],
+        files: &[Asset {
+            id: "whisper-turbo",
+            file: "ggml-large-v3-turbo-q5_0.bin",
+            base: MODEL_URL,
+            size: 574_041_195,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        }],
+    },
+    Model {
+        id: "parakeet-v3",
+        kind: Kind::NemoTransducer,
+        group: Group::Strong,
+        languages: PARAKEET_LANGUAGES,
+        files: &[
+            Asset {
+                id: "parakeet-v3-encoder",
+                file: "parakeet-v3-encoder.int8.onnx",
+                base: LARGE_URL,
+                size: 653_312_901,
+                sha256: "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
+            },
+            Asset {
+                id: "parakeet-v3-decoder",
+                file: "parakeet-v3-decoder.int8.onnx",
+                base: LARGE_URL,
+                size: 11_845_274,
+                sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+            },
+            Asset {
+                id: "parakeet-v3-joiner",
+                file: "parakeet-v3-joiner.int8.onnx",
+                base: LARGE_URL,
+                size: 6_355_277,
+                sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+            },
+            Asset {
+                id: "parakeet-v3-tokens",
+                file: "parakeet-v3-tokens.txt",
+                base: LARGE_URL,
+                size: 93_939,
+                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            },
+        ],
+    },
+    Model {
         id: "moonshine-tiny-en",
         kind: Kind::Moonshine,
+        group: Group::One,
         languages: &["en"],
         files: &[
             Asset {
@@ -184,6 +264,7 @@ pub const MODELS: [Model; 5] = [
     Model {
         id: "vosk-bn",
         kind: Kind::Transducer,
+        group: Group::One,
         languages: &["bn"],
         files: &[
             Asset {
@@ -216,6 +297,28 @@ pub const MODELS: [Model; 5] = [
             },
         ],
     },
+    Model {
+        id: "omnilingual-300m",
+        kind: Kind::Omnilingual,
+        group: Group::More,
+        languages: &[],
+        files: &[
+            Asset {
+                id: "omnilingual-300m",
+                file: "omnilingual-300m.int8.onnx",
+                base: LARGE_URL,
+                size: 365_841_453,
+                sha256: "e3042b2f3b3ef0af2211bf99d2b4bf94a21f5ac0e9898827e7dd6d003a860e91",
+            },
+            Asset {
+                id: "omnilingual-300m-tokens",
+                file: "omnilingual-300m-tokens.txt",
+                base: LARGE_URL,
+                size: 90_630,
+                sha256: "7d99997ef207ff14c2cfe825f2aa037528ea250113cc3c6392bfe49326884ba6",
+            },
+        ],
+    },
 ];
 
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -235,25 +338,32 @@ const WHISPER_LANGUAGES: [&str; 100] = [
 ];
 
 /// How well `model` writes one of the person's languages. Only what was
-/// measured is called good or poor (docs/LOCAL-ENGINE.md): English with
-/// every model that writes it, Bangla with the Bangla model and Whisper.
+/// measured is called good or poor (docs/LOCAL-ENGINE.md).
 pub fn quality(language: &str, model_id: &str) -> &'static str {
     let code = whisper::code_for(language);
+    let c = code.as_str();
     let Some(m) = model(model_id) else {
         return "none";
     };
-    if !m.languages.is_empty() {
-        return if m.languages.contains(&code.as_str()) {
-            "good"
-        } else {
-            "other"
-        };
-    }
-    match code.as_str() {
-        "en" => "good",
-        "bn" => "poor",
-        c if WHISPER_LANGUAGES.contains(&c) => "untested",
-        _ => "none",
+    match m.kind {
+        // 36% word error on clean Bangla recordings, much worse through a
+        // microphone: poor next to the Bangla model.
+        Kind::Omnilingual => match c {
+            "bn" => "poor",
+            _ => "untested",
+        },
+        Kind::Whisper => match c {
+            "en" => "good",
+            "bn" => "poor",
+            c if WHISPER_LANGUAGES.contains(&c) => "untested",
+            _ => "none",
+        },
+        _ if !m.languages.contains(&c) => "other",
+        _ => match (m.id, c) {
+            ("parakeet-v3", "en") | ("moonshine-tiny-en", "en") | ("vosk-bn", "bn") => "good",
+            ("parakeet-v3", _) => "untested",
+            _ => "good",
+        },
     }
 }
 
@@ -297,7 +407,9 @@ pub fn runtime_for(kind: Kind) -> Option<Vec<&'static Asset>> {
     cpu_level()?;
     Some(match kind {
         Kind::Whisper => vec![runtime()?],
-        Kind::Moonshine | Kind::Transducer => SHERPA_RUNTIME.iter().collect(),
+        Kind::Moonshine | Kind::Transducer | Kind::NemoTransducer | Kind::Omnilingual => {
+            SHERPA_RUNTIME.iter().collect()
+        }
     })
 }
 
@@ -308,15 +420,27 @@ pub fn files_for(m: &Model) -> Option<Vec<&'static Asset>> {
     Some(v)
 }
 
-/// Installed memory in GB, or 0 when Windows does not say.
-fn memory_gb() -> f64 {
+/// Installed and free memory in bytes, or None when Windows does not say.
+fn memory() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
-        return 0.0;
+        return None;
     }
-    m.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0)
+    Some((m.ullTotalPhys, m.ullAvailPhys))
+}
+
+/// Installed memory in GB, or 0 when Windows does not say.
+fn memory_gb() -> f64 {
+    memory().map_or(0.0, |(total, _)| total as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+/// A model needs about its size again in working memory on top of its
+/// files; one that would not fit in the free memory is not loaded, so a
+/// weak PC is not pushed into swapping.
+fn fits_in_memory(model_bytes: u64, free: u64) -> bool {
+    free >= model_bytes.saturating_mul(3) / 2 + 256 * 1024 * 1024
 }
 
 /// Logical processors this process may run on: the processor mask when
@@ -373,12 +497,18 @@ pub fn chosen(setting: &str, languages: &[String]) -> &'static str {
     }
 }
 
-/// Automatic: Bangla among the languages goes to the Bangla model (Whisper
-/// writes Bangla in other scripts, measured); English alone goes to
-/// Moonshine (as accurate as Whisper base and several times faster) unless
-/// this PC runs Whisper small and has it; everything else to Whisper, the
-/// suggestion for this PC or the best one downloaded. Only downloaded
-/// models are picked while one fits; with none, the one to download.
+/// Automatic, among the downloaded models, first match wins:
+/// - Bangla among the languages: the Bangla model, else Omnilingual (Whisper
+///   writes Bangla in other scripts, measured).
+/// - English alone: Parakeet (the most accurate, measured), else Moonshine
+///   (as accurate as Whisper base, several times faster) unless this PC runs
+///   Whisper small and has it.
+/// - Only Parakeet's 25 European languages: Parakeet.
+/// - A language Whisper does not know: Omnilingual.
+/// - Otherwise Whisper: turbo for languages other than English when it is
+///   downloaded, else the suggestion for this PC, else the best downloaded.
+///
+/// With nothing that fits downloaded, the model to download.
 pub fn route(
     languages: &[String],
     suggested: &'static str,
@@ -387,21 +517,52 @@ pub fn route(
     let codes: Vec<String> = languages.iter().map(|l| whisper::code_for(l)).collect();
     let bangla = codes.iter().any(|c| c == "bn");
     let english_only = !codes.is_empty() && codes.iter().all(|c| c == "en");
-    if bangla && has("vosk-bn") {
-        return "vosk-bn";
+    let european = !codes.is_empty()
+        && codes
+            .iter()
+            .all(|c| PARAKEET_LANGUAGES.contains(&c.as_str()));
+    let unknown = codes
+        .iter()
+        .any(|c| !WHISPER_LANGUAGES.contains(&c.as_str()));
+    let strong_whisper = suggested == "whisper-small" && has("whisper-small");
+    if bangla {
+        if has("vosk-bn") {
+            return "vosk-bn";
+        }
+        if has("omnilingual-300m") {
+            return "omnilingual-300m";
+        }
     }
-    if english_only
-        && has("moonshine-tiny-en")
-        && !(suggested == "whisper-small" && has("whisper-small"))
-    {
-        return "moonshine-tiny-en";
+    if english_only {
+        if has("parakeet-v3") {
+            return "parakeet-v3";
+        }
+        if has("moonshine-tiny-en") && !strong_whisper {
+            return "moonshine-tiny-en";
+        }
+    }
+    if european && !bangla && has("parakeet-v3") {
+        return "parakeet-v3";
+    }
+    if unknown && has("omnilingual-300m") {
+        return "omnilingual-300m";
+    }
+    // Turbo writes English no better than small and is slower on a
+    // processor (measured), so it is chosen for other languages only.
+    if !english_only && !codes.is_empty() && has("whisper-turbo") {
+        return "whisper-turbo";
     }
     if has(suggested) {
         return suggested;
     }
-    if let Some(id) = ["whisper-small", "whisper-base", "whisper-tiny"]
-        .into_iter()
-        .find(|id| has(id))
+    if let Some(id) = [
+        "whisper-small",
+        "whisper-base",
+        "whisper-tiny",
+        "whisper-turbo",
+    ]
+    .into_iter()
+    .find(|id| has(id))
     {
         return id;
     }
@@ -409,6 +570,8 @@ pub fn route(
         "vosk-bn"
     } else if english_only && suggested != "whisper-small" {
         "moonshine-tiny-en"
+    } else if unknown {
+        "omnilingual-300m"
     } else {
         suggested
     }
@@ -716,6 +879,14 @@ fn load(m: &Model) -> Result<Engine, String> {
     if !rt.iter().copied().chain(m.files.iter()).all(verified) {
         return Err("The local engine is not downloaded yet. Download it in Settings".into());
     }
+    if let Some((_, free)) = memory()
+        && !fits_in_memory(m.size(), free)
+    {
+        return Err(
+            "Not enough free memory for this model. Close some apps or choose a smaller model"
+                .into(),
+        );
+    }
     let f: Vec<PathBuf> = m.files.iter().map(path).collect::<Result<_, _>>()?;
     Ok(match m.kind {
         Kind::Whisper => Engine::Whisper(Whisper::load(&path(rt[0])?, &f[0])?),
@@ -737,6 +908,26 @@ fn load(m: &Model) -> Result<Engine, String> {
                 decoder: &f[1],
                 joiner: &f[2],
                 tokens: &f[3],
+            },
+            threads(),
+        )?),
+        Kind::NemoTransducer => Engine::Sherpa(Sherpa::load(
+            &path(rt[0])?,
+            &path(rt[1])?,
+            &sherpa::Model::NemoTransducer {
+                encoder: &f[0],
+                decoder: &f[1],
+                joiner: &f[2],
+                tokens: &f[3],
+            },
+            threads(),
+        )?),
+        Kind::Omnilingual => Engine::Sherpa(Sherpa::load(
+            &path(rt[0])?,
+            &path(rt[1])?,
+            &sherpa::Model::Omnilingual {
+                model: &f[0],
+                tokens: &f[1],
             },
             threads(),
         )?),
@@ -802,9 +993,10 @@ pub fn transcribe(job: &Job) -> Result<whisper::Output, String> {
     };
     let prompt = prompt_for(job.words);
     let fit = job.model != "whisper-tiny";
+    // A one-language model says its language; others say none.
     let spoken = model(job.model)
-        .and_then(|m| m.languages.first())
-        .map_or(String::new(), |l| l.to_string());
+        .filter(|m| m.languages.len() == 1)
+        .map_or(String::new(), |m| m.languages[0].to_string());
     with_engine(job.model, |e| match e {
         Engine::Whisper(w) => w.transcribe(&whisper::Request {
             samples: &samples,
@@ -817,10 +1009,33 @@ pub fn transcribe(job: &Job) -> Result<whisper::Output, String> {
         Engine::Sherpa(s) => s
             .transcribe(&samples, job.cancel)
             .map(|text| whisper::Output {
-                text,
+                text: finish_bangla(&text),
                 language: spoken,
             }),
     })?
+}
+
+/// The Bangla model and Omnilingual write no punctuation. Bangla text gets
+/// its sentence end: a question mark after a question word (কি, কী, নাকি),
+/// else the Bangla full stop. A language model was measured for this and did
+/// no better (docs/LOCAL-ENGINE.md). Other text is left as written.
+fn finish_bangla(text: &str) -> String {
+    let t = text.trim_end();
+    let bangla = t
+        .chars()
+        .filter(|c| ('\u{0980}'..='\u{09FF}').contains(c))
+        .count();
+    let letters = t.chars().filter(|c| c.is_alphabetic()).count();
+    if t.is_empty() || bangla * 2 < letters || t.ends_with(|c: char| "।?!.,;:".contains(c)) {
+        return t.to_string();
+    }
+    let last = t.rsplit(' ').next().unwrap_or("");
+    let mark = if ["কি", "কী", "নাকি"].contains(&last) {
+        '?'
+    } else {
+        '।'
+    };
+    format!("{t}{mark}")
 }
 
 /// Dictionary words as Whisper's prompt: up to about 200 characters, which
@@ -871,6 +1086,7 @@ pub fn status(setting: &str, languages: &[String]) -> Value {
     let level = cpu_level();
     let cores = logical_cores();
     let memory = memory_gb();
+    let total = self::memory().map(|(t, _)| t);
     let in_use = chosen(setting, languages);
     json!({
         "supported": level.is_some(),
@@ -893,6 +1109,8 @@ pub fn status(setting: &str, languages: &[String]) -> Value {
                 "runtime": runtime,
                 "installed": installed(m),
                 "languages": m.languages,
+                "group": m.group,
+                "fits": total.is_none_or(|t| fits_in_memory(m.size(), t)),
             })
         }).collect::<Vec<_>>(),
         "setting": setting,
@@ -948,7 +1166,8 @@ mod tests {
             let n = match m.kind {
                 Kind::Whisper => 1,
                 Kind::Moonshine => 3,
-                Kind::Transducer => 4,
+                Kind::Transducer | Kind::NemoTransducer => 4,
+                Kind::Omnilingual => 2,
             };
             assert_eq!(m.files.len(), n, "{}", m.id);
             assert!(
@@ -1026,7 +1245,74 @@ mod tests {
             ),
             "whisper-small"
         );
+        // Parakeet, when downloaded, writes English and its European languages.
+        let big = only(&[
+            "parakeet-v3",
+            "moonshine-tiny-en",
+            "whisper-small",
+            "omnilingual-300m",
+            "vosk-bn",
+        ]);
+        assert_eq!(route(&langs(&["en"]), "whisper-small", big), "parakeet-v3");
+        assert_eq!(
+            route(&langs(&["de", "fr"]), "whisper-base", big),
+            "parakeet-v3"
+        );
+        assert_eq!(route(&langs(&["bn", "en"]), "whisper-base", big), "vosk-bn");
+        assert_eq!(route(&langs(&["hi"]), "whisper-base", big), "whisper-small");
+        // Omnilingual for languages Whisper does not know, and Bangla without
+        // the Bangla model.
+        assert_eq!(
+            route(&langs(&["zu"]), "whisper-base", big),
+            "omnilingual-300m"
+        );
+        assert_eq!(
+            route(
+                &langs(&["bn"]),
+                "whisper-base",
+                only(&["omnilingual-300m", "whisper-base"])
+            ),
+            "omnilingual-300m"
+        );
+        // Whisper turbo: for other languages, never ahead of faster English models.
+        let two = |a: &'static str, b: &'static str| move |id: &str| id == a || id == b;
+        assert_eq!(
+            route(
+                &langs(&["en"]),
+                "whisper-base",
+                two("moonshine-tiny-en", "whisper-turbo")
+            ),
+            "moonshine-tiny-en"
+        );
+        assert_eq!(
+            route(
+                &langs(&["en"]),
+                "whisper-small",
+                two("whisper-small", "whisper-turbo")
+            ),
+            "whisper-small"
+        );
+        assert_eq!(
+            route(
+                &langs(&["es"]),
+                "whisper-small",
+                two("whisper-turbo", "whisper-small")
+            ),
+            "whisper-turbo"
+        );
+        assert_eq!(
+            route(&[], "whisper-base", two("whisper-turbo", "whisper-base")),
+            "whisper-base"
+        );
+        assert_eq!(
+            route(&[], "whisper-base", two("whisper-turbo", "")),
+            "whisper-turbo"
+        );
         // Nothing downloaded: what to download.
+        assert_eq!(
+            route(&langs(&["zu"]), "whisper-base", only(&[])),
+            "omnilingual-300m"
+        );
         assert_eq!(route(&langs(&["bn"]), "whisper-base", only(&[])), "vosk-bn");
         assert_eq!(
             route(&langs(&["en"]), "whisper-base", only(&[])),
@@ -1051,6 +1337,12 @@ mod tests {
         assert_eq!(quality("en-US", "vosk-bn"), "other");
         assert_eq!(quality("bn", "moonshine-tiny-en"), "other");
         assert_eq!(quality("en", "nothing"), "none");
+        assert_eq!(quality("en", "parakeet-v3"), "good");
+        assert_eq!(quality("de", "parakeet-v3"), "untested");
+        assert_eq!(quality("bn", "parakeet-v3"), "other");
+        assert_eq!(quality("bn", "omnilingual-300m"), "poor");
+        assert_eq!(quality("zu", "omnilingual-300m"), "untested");
+        assert_eq!(quality("en", "whisper-turbo"), "good");
     }
 
     #[test]
@@ -1061,6 +1353,37 @@ mod tests {
         assert_eq!(recommended(Some("avx2"), 16, 4.0), "whisper-base");
         assert_eq!(recommended(Some("avx"), 16, 16.0), "whisper-base");
         assert_eq!(recommended(None, 2, 2.0), "whisper-base");
+    }
+
+    #[test]
+    fn bangla_text_gets_its_sentence_end() {
+        assert_eq!(finish_bangla("আমি বাড়ি যাচ্ছি"), "আমি বাড়ি যাচ্ছি।");
+        assert_eq!(finish_bangla("তুমি কি আসবে কি "), "তুমি কি আসবে কি?");
+        assert_eq!(finish_bangla("তুমি আসবে নাকি"), "তুমি আসবে নাকি?");
+        assert_eq!(finish_bangla("আমি বাড়ি যাচ্ছি।"), "আমি বাড়ি যাচ্ছি।");
+        assert_eq!(finish_bangla("আমি বাড়ি যাচ্ছি?"), "আমি বাড়ি যাচ্ছি?");
+        // Not Bangla, or mostly not: left as it is.
+        assert_eq!(finish_bangla("see you tomorrow"), "see you tomorrow");
+        assert_eq!(
+            finish_bangla("meeting at the office আজ"),
+            "meeting at the office আজ"
+        );
+        assert_eq!(finish_bangla(""), "");
+    }
+
+    #[test]
+    fn a_model_loads_only_with_room_to_spare() {
+        const MB: u64 = 1024 * 1024;
+        assert!(fits_in_memory(100 * MB, 1024 * MB));
+        assert!(
+            !fits_in_memory(670 * MB, 1024 * MB),
+            "Parakeet on a PC with 1 GB free"
+        );
+        assert!(fits_in_memory(670 * MB, 2048 * MB));
+        assert!(
+            !fits_in_memory(4096 * MB, 4096 * MB),
+            "never all the free memory"
+        );
     }
 
     #[test]

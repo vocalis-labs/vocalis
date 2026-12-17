@@ -40,6 +40,11 @@ const OFFLINE_CONFIG_SIZE: usize = 640;
 mod offline {
     pub const SAMPLE_RATE: usize = 0;
     pub const FEATURE_DIM: usize = 4;
+    pub const TRANSDUCER_ENCODER: usize = 8;
+    pub const TRANSDUCER_DECODER: usize = 16;
+    pub const TRANSDUCER_JOINER: usize = 24;
+    pub const MODEL_TYPE: usize = 128;
+    pub const OMNILINGUAL_MODEL: usize = 304;
     pub const MOONSHINE_ENCODER: usize = 192;
     pub const MOONSHINE_MERGED_DECODER: usize = 216;
     pub const TOKENS: usize = 104;
@@ -52,9 +57,10 @@ mod offline {
 const RATE: i32 = 16000;
 /// Silence after the speech, so a streaming model hears the last word out.
 const TAIL_PADDING_SECS: f32 = 0.66;
-/// Moonshine writes long recordings less well; they are cut at a quiet
-/// moment into parts of at most this many seconds.
-const MOONSHINE_PART_SECS: usize = 20;
+/// Models that write whole recordings do less well on long ones (Moonshine
+/// and Omnilingual were trained on short clips), so recordings are cut at a
+/// quiet moment into parts of at most this many seconds.
+const OFFLINE_PART_SECS: usize = 20;
 
 /// A zeroed configuration block, aligned for the pointers written into it.
 #[repr(C, align(8))]
@@ -113,6 +119,15 @@ pub enum Model<'a> {
         joiner: &'a Path,
         tokens: &'a Path,
     },
+    /// A NeMo transducer that writes whole recordings (Parakeet).
+    NemoTransducer {
+        encoder: &'a Path,
+        decoder: &'a Path,
+        joiner: &'a Path,
+        tokens: &'a Path,
+    },
+    /// Omnilingual ASR CTC: one model, tokens.
+    Omnilingual { model: &'a Path, tokens: &'a Path },
 }
 
 pub struct Sherpa {
@@ -171,22 +186,35 @@ impl Sherpa {
                 decoder,
                 tokens,
             } => {
-                let (e, d, t) = (c_path(encoder)?, c_path(decoder)?, c_path(tokens)?);
-                let mut b = Block::<OFFLINE_CONFIG_SIZE>::new();
-                b.int(offline::SAMPLE_RATE, RATE);
-                b.int(offline::FEATURE_DIM, 80);
-                b.ptr(offline::MOONSHINE_ENCODER, e.as_ptr());
-                b.ptr(offline::MOONSHINE_MERGED_DECODER, d.as_ptr());
-                b.ptr(offline::TOKENS, t.as_ptr());
-                b.int(offline::NUM_THREADS, threads);
-                b.ptr(offline::PROVIDER, cpu.as_ptr());
-                b.ptr(offline::DECODING_METHOD, greedy.as_ptr());
-                b.int(offline::MAX_ACTIVE_PATHS, 4);
-                // The strings are copied while the recognizer is created.
-                (
-                    unsafe { (api.offline_create)(b.0.as_ptr() as *const c_void) },
-                    false,
-                )
+                let (e, d) = (c_path(encoder)?, c_path(decoder)?);
+                let r = offline_recognizer(&api, tokens, threads, |b| {
+                    b.ptr(offline::MOONSHINE_ENCODER, e.as_ptr());
+                    b.ptr(offline::MOONSHINE_MERGED_DECODER, d.as_ptr());
+                })?;
+                (r, false)
+            }
+            Model::NemoTransducer {
+                encoder,
+                decoder,
+                joiner,
+                tokens,
+            } => {
+                let (e, d, j) = (c_path(encoder)?, c_path(decoder)?, c_path(joiner)?);
+                let kind = CString::new("nemo_transducer").unwrap_or_default();
+                let r = offline_recognizer(&api, tokens, threads, |b| {
+                    b.ptr(offline::TRANSDUCER_ENCODER, e.as_ptr());
+                    b.ptr(offline::TRANSDUCER_DECODER, d.as_ptr());
+                    b.ptr(offline::TRANSDUCER_JOINER, j.as_ptr());
+                    b.ptr(offline::MODEL_TYPE, kind.as_ptr());
+                })?;
+                (r, false)
+            }
+            Model::Omnilingual { model, tokens } => {
+                let m = c_path(model)?;
+                let r = offline_recognizer(&api, tokens, threads, |b| {
+                    b.ptr(offline::OMNILINGUAL_MODEL, m.as_ptr());
+                })?;
+                (r, false)
             }
             Model::Transducer {
                 encoder,
@@ -239,7 +267,7 @@ impl Sherpa {
             self.stream(&pcm, cancel)?
         } else {
             let mut parts = Vec::new();
-            for range in parts_of(samples, MOONSHINE_PART_SECS * RATE as usize) {
+            for range in parts_of(samples, OFFLINE_PART_SECS * RATE as usize) {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
                 }
@@ -304,6 +332,32 @@ impl Sherpa {
         }
         Ok(text)
     }
+}
+
+/// Creates an offline recognizer: the settings every model shares, then the
+/// model's own fields. The strings only need to live until it is created,
+/// which copies them.
+fn offline_recognizer(
+    api: &Api,
+    tokens: &Path,
+    threads: i32,
+    model: impl FnOnce(&mut Block<OFFLINE_CONFIG_SIZE>),
+) -> Result<P, String> {
+    let t = c_path(tokens)?;
+    let cpu = CString::new("cpu").unwrap_or_default();
+    let greedy = CString::new("greedy_search").unwrap_or_default();
+    let mut b = Block::<OFFLINE_CONFIG_SIZE>::new();
+    b.int(offline::SAMPLE_RATE, RATE);
+    b.int(offline::FEATURE_DIM, 80);
+    b.ptr(offline::TOKENS, t.as_ptr());
+    b.int(offline::NUM_THREADS, threads);
+    b.ptr(offline::PROVIDER, cpu.as_ptr());
+    b.ptr(offline::DECODING_METHOD, greedy.as_ptr());
+    b.int(offline::MAX_ACTIVE_PATHS, 4);
+    model(&mut b);
+    // SAFETY: a zeroed config with the fields above, laid out as c-api.h
+    // 2.0.4 declares (checked by the layout test).
+    Ok(unsafe { (api.offline_create)(b.0.as_ptr() as *const c_void) })
 }
 
 /// The text of a recognizer result: its first field, `const char *text`.
@@ -412,6 +466,11 @@ mod tests {
             assert!(at.is_multiple_of(4) && at + 4 <= ONLINE_CONFIG_SIZE);
         }
         for at in [
+            offline::TRANSDUCER_ENCODER,
+            offline::TRANSDUCER_DECODER,
+            offline::TRANSDUCER_JOINER,
+            offline::MODEL_TYPE,
+            offline::OMNILINGUAL_MODEL,
             offline::MOONSHINE_ENCODER,
             offline::MOONSHINE_MERGED_DECODER,
             offline::TOKENS,
@@ -466,8 +525,8 @@ mod tests {
     }
 
     /// Writes recordings with the real library and a real model, given by
-    /// VOCALIS_SHERPA_DIR (the two DLLs), VOCALIS_SHERPA_MODEL (moonshine or
-    /// bn), VOCALIS_SHERPA_FILES (the model folder) and VOCALIS_SHERPA_WAV.
+    /// VOCALIS_SHERPA_DIR (the two DLLs), VOCALIS_SHERPA_MODEL (moonshine, bn,
+    /// parakeet or omnilingual), VOCALIS_SHERPA_FILES (the model folder) and VOCALIS_SHERPA_WAV.
     #[test]
     #[ignore]
     fn writes_a_real_recording_with_a_specialist() {
@@ -475,34 +534,55 @@ mod tests {
         let files = std::path::PathBuf::from(std::env::var("VOCALIS_SHERPA_FILES").unwrap());
         let kind = std::env::var("VOCALIS_SHERPA_MODEL").unwrap();
         let wav = std::env::var("VOCALIS_SHERPA_WAV").unwrap();
-        let (e, d, j, t) = if kind == "moonshine" {
-            (
-                files.join("moonshine-tiny-en-encoder.ort"),
-                files.join("moonshine-tiny-en-decoder.ort"),
-                Default::default(),
-                files.join("moonshine-tiny-en-tokens.txt"),
-            )
-        } else {
-            (
-                files.join("bn-vosk-encoder.int8.onnx"),
-                files.join("bn-vosk-decoder.onnx"),
-                files.join("bn-vosk-joiner.onnx"),
-                files.join("bn-vosk-tokens.txt"),
-            )
+        let f = |n: &str| files.join(n);
+        let (a, b, c, d) = match kind.as_str() {
+            "moonshine" => (
+                f("moonshine-tiny-en-encoder.ort"),
+                f("moonshine-tiny-en-decoder.ort"),
+                f(""),
+                f("moonshine-tiny-en-tokens.txt"),
+            ),
+            "bn" => (
+                f("bn-vosk-encoder.int8.onnx"),
+                f("bn-vosk-decoder.onnx"),
+                f("bn-vosk-joiner.onnx"),
+                f("bn-vosk-tokens.txt"),
+            ),
+            "parakeet" => (
+                f("parakeet-v3-encoder.int8.onnx"),
+                f("parakeet-v3-decoder.int8.onnx"),
+                f("parakeet-v3-joiner.int8.onnx"),
+                f("parakeet-v3-tokens.txt"),
+            ),
+            _ => (
+                f("omnilingual-300m.int8.onnx"),
+                f(""),
+                f(""),
+                f("omnilingual-300m-tokens.txt"),
+            ),
         };
-        let model = if kind == "moonshine" {
-            Model::Moonshine {
-                encoder: &e,
-                decoder: &d,
-                tokens: &t,
-            }
-        } else {
-            Model::Transducer {
-                encoder: &e,
-                decoder: &d,
-                joiner: &j,
-                tokens: &t,
-            }
+        let model = match kind.as_str() {
+            "moonshine" => Model::Moonshine {
+                encoder: &a,
+                decoder: &b,
+                tokens: &d,
+            },
+            "bn" => Model::Transducer {
+                encoder: &a,
+                decoder: &b,
+                joiner: &c,
+                tokens: &d,
+            },
+            "parakeet" => Model::NemoTransducer {
+                encoder: &a,
+                decoder: &b,
+                joiner: &c,
+                tokens: &d,
+            },
+            _ => Model::Omnilingual {
+                model: &a,
+                tokens: &d,
+            },
         };
         let t0 = std::time::Instant::now();
         let mut s = Sherpa::load(

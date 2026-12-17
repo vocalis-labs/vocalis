@@ -8,6 +8,22 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Larger local models, optional:** Parakeet v3 (641 MB) writes English and
+  24 European languages, the most accurately of all (0.0% word error, and the
+  best at question marks); Whisper turbo (547 MB) for languages other than
+  English on strong PCs; Omnilingual (349 MB) for 1,600 languages, including
+  those Whisper does not know. Automatic picks them by your
+  languages. A model that needs more memory than your PC has is not offered,
+  and none is loaded when free memory is short.
+- Bangla written by the local Bangla or Omnilingual model ends with "।", or
+  "?" after কি, কী or নাকি.
+
+### Not added
+- Offline clean-up with a small language model (Qwen3.5 0.8B and 2B): it
+  changed words or added little more than a full stop, at seconds per
+  dictation. The measurements are in docs/LOCAL-ENGINE.md.
+
 ## [1.22.0] - 2026-12-17
 
 ### Added
