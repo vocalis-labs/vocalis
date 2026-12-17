@@ -1,5 +1,6 @@
 //! Local speech-to-text with sherpa-onnx: the language specialists
-//! (Moonshine for English, a streaming Zipformer for Bangla).
+//! (Moonshine for English, a streaming Zipformer for Bangla), and Silero
+//! VAD, which tells speech from noise for hands-free pauses.
 //!
 //! The library is the official sherpa-onnx 2.0.4 build that links the C
 //! runtime statically (`shared-MT-MinSizeRel-no-tts-lib`):
@@ -54,6 +55,19 @@ mod offline {
     pub const MAX_ACTIVE_PATHS: usize = 552;
 }
 
+const VAD_CONFIG_SIZE: usize = 88;
+mod vad {
+    pub const MODEL: usize = 0;
+    pub const THRESHOLD: usize = 8;
+    pub const MIN_SILENCE: usize = 12;
+    pub const MIN_SPEECH: usize = 16;
+    pub const WINDOW: usize = 20;
+    pub const MAX_SPEECH: usize = 24;
+    pub const SAMPLE_RATE: usize = 32;
+    pub const NUM_THREADS: usize = 36;
+    pub const PROVIDER: usize = 40;
+}
+
 const RATE: i32 = 16000;
 /// Silence after the speech, so a streaming model hears the last word out.
 const TAIL_PADDING_SECS: f32 = 0.66;
@@ -75,6 +89,10 @@ impl<const N: usize> Block<N> {
         self.0[at..at + 8].copy_from_slice(&(p as usize).to_ne_bytes());
     }
     fn int(&mut self, at: usize, v: i32) {
+        assert!(at.is_multiple_of(4) && at + 4 <= N);
+        self.0[at..at + 4].copy_from_slice(&v.to_ne_bytes());
+    }
+    fn float(&mut self, at: usize, v: f32) {
         assert!(at.is_multiple_of(4) && at + 4 <= N);
         self.0[at..at + 4].copy_from_slice(&v.to_ne_bytes());
     }
@@ -102,6 +120,95 @@ struct Api {
     offline_decode: unsafe extern "C" fn(P, P),
     offline_result: unsafe extern "C" fn(P) -> *const *const c_char,
     offline_result_destroy: unsafe extern "C" fn(*const *const c_char),
+}
+
+struct VadApi {
+    version: unsafe extern "C" fn() -> *const c_char,
+    create: unsafe extern "C" fn(*const c_void, f32) -> P,
+    destroy: unsafe extern "C" fn(P),
+    accept: unsafe extern "C" fn(P, *const f32, i32),
+    empty: unsafe extern "C" fn(P) -> i32,
+    detected: unsafe extern "C" fn(P) -> i32,
+    pop: unsafe extern "C" fn(P),
+}
+
+/// Silero VAD: is someone speaking, frame by frame.
+pub struct Vad {
+    vad: P,
+    api: VadApi,
+    // Dropped last: the detector is freed before the libraries.
+    _lib: Library,
+    _ort: Library,
+}
+
+// SAFETY: one detector per recording, used under that recording's lock; a
+// sherpa-onnx detector may move between threads.
+unsafe impl Send for Vad {}
+
+impl Vad {
+    /// Loads the runtime (as [`Sherpa::load`] does) and the Silero model.
+    pub fn load(ort: &Path, api_dll: &Path, model: &Path) -> Result<Self, String> {
+        let ort = load_lib(ort)?;
+        let lib = load_lib(api_dll)?;
+        // SAFETY: the signatures are the ones c-api.h declares at v2.0.4.
+        let api = unsafe { resolve_vad(&lib) }
+            .map_err(|_| "The local engine is not the version Vocalis expects".to_string())?;
+        let v = unsafe { (api.version)() };
+        if v.is_null() || unsafe { CStr::from_ptr(v) }.to_bytes() != VERSION.as_bytes() {
+            return Err("The local engine is not the version Vocalis expects".into());
+        }
+        let m = c_path(model)?;
+        let cpu = CString::new("cpu").unwrap_or_default();
+        let mut b = Block::<VAD_CONFIG_SIZE>::new();
+        b.ptr(vad::MODEL, m.as_ptr());
+        b.float(vad::THRESHOLD, 0.5);
+        // Short, so the flag follows the speech closely: the pauses that
+        // matter (700 ms and more) are timed by the caller.
+        b.float(vad::MIN_SILENCE, 0.1);
+        b.float(vad::MIN_SPEECH, 0.1);
+        b.int(vad::WINDOW, 512);
+        b.float(vad::MAX_SPEECH, 30.0);
+        b.int(vad::SAMPLE_RATE, RATE);
+        b.int(vad::NUM_THREADS, 1);
+        b.ptr(vad::PROVIDER, cpu.as_ptr());
+        // SAFETY: a zeroed config with the fields above, laid out as c-api.h
+        // 2.0.4 declares (checked by the layout test); the strings are copied.
+        let vad = unsafe { (api.create)(b.0.as_ptr() as *const c_void, 60.0) };
+        if vad.is_null() {
+            return Err("The pause detector could not be loaded".into());
+        }
+        Ok(Vad {
+            vad,
+            api,
+            _lib: lib,
+            _ort: ort,
+        })
+    }
+
+    /// Takes the next 16 kHz mono samples; true while speech is heard.
+    pub fn push(&mut self, samples: &[i16]) -> bool {
+        if samples.is_empty() {
+            return false;
+        }
+        let pcm: Vec<f32> = samples.iter().map(|&s| s as f32 / 32768.0).collect();
+        unsafe {
+            (self.api.accept)(self.vad, pcm.as_ptr(), pcm.len() as i32);
+            // Finished speech segments are not needed: dropped so they do
+            // not pile up over a long recording.
+            while (self.api.empty)(self.vad) == 0 {
+                (self.api.pop)(self.vad);
+            }
+            (self.api.detected)(self.vad) == 1
+        }
+    }
+}
+
+impl Drop for Vad {
+    fn drop(&mut self) {
+        if !self.vad.is_null() {
+            unsafe { (self.api.destroy)(self.vad) };
+        }
+    }
 }
 
 /// Which kind of specialist, and its files.
@@ -441,9 +548,72 @@ unsafe fn resolve(lib: &Library) -> Result<Api, libloading::Error> {
     })
 }
 
+unsafe fn resolve_vad(lib: &Library) -> Result<VadApi, libloading::Error> {
+    macro_rules! f {
+        ($name:literal) => {
+            // SAFETY: the signature is the one c-api.h declares at v2.0.4.
+            *unsafe { lib.get(concat!($name, "\0").as_bytes())? }
+        };
+    }
+    Ok(VadApi {
+        version: f!("SherpaOnnxGetVersionStr"),
+        create: f!("SherpaOnnxCreateVoiceActivityDetector"),
+        destroy: f!("SherpaOnnxDestroyVoiceActivityDetector"),
+        accept: f!("SherpaOnnxVoiceActivityDetectorAcceptWaveform"),
+        empty: f!("SherpaOnnxVoiceActivityDetectorEmpty"),
+        detected: f!("SherpaOnnxVoiceActivityDetectorDetected"),
+        pop: f!("SherpaOnnxVoiceActivityDetectorPop"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vad_fields_fit_their_block() {
+        for at in [vad::MODEL, vad::PROVIDER] {
+            assert!(at.is_multiple_of(8) && at + 8 <= VAD_CONFIG_SIZE);
+        }
+        for at in [
+            vad::THRESHOLD,
+            vad::MIN_SILENCE,
+            vad::MIN_SPEECH,
+            vad::WINDOW,
+            vad::MAX_SPEECH,
+            vad::SAMPLE_RATE,
+            vad::NUM_THREADS,
+        ] {
+            assert!(at.is_multiple_of(4) && at + 4 <= VAD_CONFIG_SIZE);
+        }
+    }
+
+    /// Runs Silero over a recording when VOCALIS_SHERPA_DIR (the two DLLs),
+    /// VOCALIS_VAD_MODEL and VOCALIS_SHERPA_WAV are set: one 0/1 per 50 ms.
+    #[test]
+    #[ignore]
+    fn detects_speech_in_a_real_recording() {
+        let dir = std::path::PathBuf::from(std::env::var("VOCALIS_SHERPA_DIR").unwrap());
+        let model = std::env::var("VOCALIS_VAD_MODEL").unwrap();
+        let wav = std::fs::read(std::env::var("VOCALIS_SHERPA_WAV").unwrap()).unwrap();
+        let mut v = Vad::load(
+            &dir.join("onnxruntime.dll"),
+            &dir.join("sherpa-onnx-c-api.dll"),
+            Path::new(&model),
+        )
+        .unwrap();
+        let samples: Vec<i16> = wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| i16::from_le_bytes(b))
+            .collect();
+        let flags: String = samples
+            .chunks(800)
+            .map(|f| if v.push(f) { '1' } else { '0' })
+            .collect();
+        eprintln!("{flags}");
+    }
 
     #[test]
     fn every_field_fits_its_block_and_keeps_its_alignment() {

@@ -877,5 +877,13 @@
   "{n} local models, {size}. Not used while Gemini writes your voice.": "{n}টি লোকাল মডেল, {size}। Gemini আপনার কথা লেখার সময় এগুলো ব্যবহার হয় না।",
   "Delete them": "মুছে ফেলুন",
   "Delete the local models?": "লোকাল মডেলগুলো মুছবেন?",
-  "{size} of downloaded models go. On this PC and Automatic need a model again before they can write.": "{size} ডাউনলোড করা মডেল মুছে যাবে। \"এই পিসিতে\" আর \"স্বয়ংক্রিয়\" আবার লিখতে হলে আগে একটি মডেল লাগবে।"
+  "{size} of downloaded models go. On this PC and Automatic need a model again before they can write.": "{size} ডাউনলোড করা মডেল মুছে যাবে। \"এই পিসিতে\" আর \"স্বয়ংক্রিয়\" আবার লিখতে হলে আগে একটি মডেল লাগবে।",
+  "By loudness: works everywhere, but a fan, typing or music can keep a recording going.": "আওয়াজের জোর দিয়ে: সব জায়গায় চলে, তবে ফ্যান, টাইপিং বা গান রেকর্ডিং চালু রেখে দিতে পারে।",
+  "Loudness": "আওয়াজের জোর",
+  "Speech detector ({size} MB)": "কথা-শনাক্তকারী ({size} MB)",
+  "Speech detector": "কথা-শনাক্তকারী",
+  "Downloading…": "ডাউনলোড হচ্ছে…",
+  "Downloading… {done} of {total} MB": "ডাউনলোড হচ্ছে… {total} MB-র মধ্যে {done}",
+  "Hear pauses by": "বিরতি বোঝা হবে",
+  "Silero, a small speech detector on this PC, tells your voice from fans, typing and music. Measured with noise: 59% fewer early, missed or misplaced stops.": "Silero, এই পিসির একটি ছোট কথা-শনাক্তকারী, ফ্যান, টাইপিং আর গান থেকে আপনার কণ্ঠ আলাদা করে। শব্দসহ মাপা হয়েছে: আগেভাগে, দেরিতে বা ভুল জায়গায় থামা ৫৯% কম।"
 }

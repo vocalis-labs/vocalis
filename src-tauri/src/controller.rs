@@ -139,13 +139,24 @@ pub fn speech_threshold(frames: &[f64]) -> f64 {
 /// Hands-free recording has been quiet long enough to stop. `seconds` of
 /// quiet after the last speech; a recording where nothing was said gets
 /// twice that (at least 8 s) so there is time to begin.
+#[cfg(test)]
 pub fn silence_stop_due(frames: &[f64], seconds: i64) -> bool {
-    if seconds <= 0 || frames.is_empty() {
+    quiet_too_long(&loud_frames(frames), seconds)
+}
+
+/// Frames louder than the recording's quiet floor ([`speech_threshold`]).
+pub fn loud_frames(frames: &[f64]) -> Vec<bool> {
+    let threshold = speech_threshold(frames);
+    frames.iter().map(|&f| f >= threshold).collect()
+}
+
+/// [`silence_stop_due`] on frames already marked as speech or not.
+pub fn quiet_too_long(speech: &[bool], seconds: i64) -> bool {
+    if seconds <= 0 || speech.is_empty() {
         return false;
     }
-    let threshold = speech_threshold(frames);
-    let quiet = frames.iter().rev().take_while(|&&f| f < threshold).count();
-    let heard = quiet < frames.len();
+    let quiet = speech.iter().rev().take_while(|&&v| !v).count();
+    let heard = quiet < speech.len();
     let secs = if heard { seconds } else { (seconds * 2).max(8) };
     quiet as i64 >= secs * 20
 }
@@ -160,12 +171,21 @@ const PHRASE_MAX: usize = 400;
 /// Where the sentence that starts at frame `from` ends: the frame to cut at,
 /// once a pause has followed enough speech, or None while it goes on. The
 /// cut keeps 200 ms after the last word.
+#[cfg(test)]
 pub fn phrase_end(frames: &[f64], from: usize, threshold: f64) -> Option<usize> {
+    let speech: Vec<bool> = frames.iter().map(|&f| f >= threshold).collect();
+    phrase_end_in(&speech, frames, from)
+}
+
+/// [`phrase_end`] on frames already marked as speech or not; `frames` (the
+/// loudness) picks the cut in a sentence that has no pause.
+pub fn phrase_end_in(speech: &[bool], frames: &[f64], from: usize) -> Option<usize> {
     let mut first = None;
     let mut voiced = 0;
     let mut quiet = 0;
-    for i in from..frames.len() {
-        if frames[i] >= threshold {
+    let n = speech.len().min(frames.len());
+    for (i, &is_speech) in speech.iter().enumerate().take(n).skip(from) {
+        if is_speech {
             first.get_or_insert(i);
             voiced += 1;
             quiet = 0;
@@ -455,7 +475,28 @@ pub struct LocalJob {
     pub words: Vec<String>,
 }
 
+/// Tells speech from noise, one 50 ms frame of 16-bit PCM at a time.
+pub trait PauseDetector: Send {
+    fn push(&mut self, frame: &[u8]) -> bool;
+}
+
+impl PauseDetector for crate::sherpa::Vad {
+    fn push(&mut self, frame: &[u8]) -> bool {
+        let samples: Vec<i16> = frame
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| i16::from_le_bytes(b))
+            .collect();
+        crate::sherpa::Vad::push(self, &samples)
+    }
+}
+
 pub trait Ai: Send + Sync {
+    /// Silero for one recording, when it is downloaded. Blocking.
+    fn pause_detector(&self) -> Option<Box<dyn PauseDetector>> {
+        None
+    }
     /// Writes a recording on this PC with the local engine.
     fn local_transcribe(&self, job: LocalJob, cancel: Cancel) -> BoxFut<Result<String, String>> {
         let _ = (job, cancel);
@@ -513,6 +554,12 @@ pub trait Ai: Send + Sync {
 pub struct GeminiAi;
 
 impl Ai for GeminiAi {
+    fn pause_detector(&self) -> Option<Box<dyn PauseDetector>> {
+        crate::local::load_vad()
+            .ok()
+            .map(|v| Box::new(v) as Box<dyn PauseDetector>)
+    }
+
     fn local_transcribe(&self, job: LocalJob, cancel: Cancel) -> BoxFut<Result<String, String>> {
         Box::pin(async move {
             let text = rt::spawn_blocking(move || {
@@ -756,6 +803,10 @@ struct Session {
 
 #[derive(Default)]
 struct Stream {
+    /// Silero, once loaded (Settings: pause detection), and its verdict for
+    /// each frame so far.
+    vad: Option<Box<dyn PauseDetector>>,
+    voiced: Vec<bool>,
     /// Bytes of the recording already written as phrases.
     cursor: usize,
     /// Frame to look for the next pause from (past `cursor` when a stretch
@@ -790,6 +841,26 @@ fn add_frames(chunks: &[u8], st: &mut Stream) {
     if full > have {
         let more = st.levels.push(&chunks[have..full]);
         st.frames.extend(more);
+    }
+    // A detector that arrived late catches up on the frames before it.
+    if let Some(v) = st.vad.as_mut() {
+        for i in st.voiced.len()..st.frames.len() {
+            st.voiced
+                .push(v.push(&chunks[i * FRAME_BYTES..(i + 1) * FRAME_BYTES]));
+        }
+    }
+}
+
+/// Which frames so far are speech: Silero's verdict once it has heard
+/// speech in this recording, else loudness. A voice that reaches the
+/// microphone below the room's noise can go unheard by Silero (seen in a
+/// real room), and taking its silence for the speaker's would stop them
+/// early; loudness keeps such a recording going as it always has.
+fn speech_frames(st: &Stream) -> Vec<bool> {
+    if st.vad.is_some() && st.voiced.len() == st.frames.len() && st.voiced.contains(&true) {
+        st.voiced.clone()
+    } else {
+        loud_frames(&st.frames)
     }
 }
 
@@ -1564,6 +1635,9 @@ impl Controller {
                 c.stop().await;
             }
         }));
+        if settings.pause_detection == "neural" && (silence_seconds > 0 || settings.stream_typing) {
+            self.load_pause_detector(&s);
+        }
         if silence_seconds > 0 {
             self.spawn_silence_watch(&s, silence_seconds);
         }
@@ -1572,6 +1646,23 @@ impl Controller {
 
     /// Ends a hands-free recording that has gone quiet. Measured in the
     /// audio itself, so a stalled microphone is not mistaken for silence.
+    /// Loads Silero off the async threads; frames already recorded are
+    /// caught up on as soon as it is there. Without it, loudness decides.
+    fn load_pause_detector(&self, s: &Arc<Session>) {
+        let ai = self.ai.clone();
+        let weak = Arc::downgrade(s);
+        rt::spawn(async move {
+            let Ok(Some(d)) = rt::spawn_blocking(move || ai.pause_detector()).await else {
+                return;
+            };
+            if let Some(s) = weak.upgrade()
+                && !s.audio_done.load(Ordering::SeqCst)
+            {
+                s.stream.lock().unwrap().vad = Some(d);
+            }
+        });
+    }
+
     fn spawn_silence_watch(&self, s: &Arc<Session>, seconds: i64) {
         let me = self.me.clone();
         let weak = Arc::downgrade(s);
@@ -1594,7 +1685,7 @@ impl Controller {
                     let chunks = s.chunks.lock().unwrap();
                     let mut st = s.stream.lock().unwrap();
                     add_frames(&chunks, &mut st);
-                    silence_stop_due(&st.frames, seconds)
+                    quiet_too_long(&speech_frames(&st), seconds)
                 };
                 if due {
                     c.stop().await;
@@ -2510,9 +2601,8 @@ impl Controller {
                     let chunks = s.chunks.lock().unwrap();
                     let mut st = s.stream.lock().unwrap();
                     add_frames(&chunks, &mut st);
-                    let threshold = speech_threshold(&st.frames);
                     let from = st.scan.max(st.cursor / FRAME_BYTES);
-                    phrase_end(&st.frames, from, threshold)
+                    phrase_end_in(&speech_frames(&st), &st.frames, from)
                         .map(|end| (end, chunks[st.cursor..end * FRAME_BYTES].to_vec()))
                 };
                 let Some((end, clip)) = found else { continue };

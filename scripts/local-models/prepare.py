@@ -1,4 +1,4 @@
-"""Rebuilds the files of Vocalis's `local-models-1` and `local-models-2` releases
+"""Rebuilds the files of Vocalis's `local-models-1` to `local-models-3` releases
 from their sources.
 
     pip install onnxruntime==1.31.1 onnx==1.23.2
@@ -20,6 +20,10 @@ What it does:
 local-models-2 (in a subfolder of that name): Parakeet TDT 0.6B v3 (NVIDIA,
 CC-BY-4.0) and Omnilingual ASR 300M CTC v2 (Meta, Apache-2.0), as sherpa-onnx
 exported and quantized them, renamed, with their model cards and licence.
+
+local-models-3 (in a subfolder of that name): Silero VAD v4 (MIT), as
+sherpa-onnx exported it, with its licence: the speech detector for
+hands-free pauses.
 """
 
 import hashlib
@@ -75,6 +79,20 @@ LICENCES = {
         "https://huggingface.co/alphacep/vosk-model-small-streaming-bn/raw/"
         "501097ae5257e5859d7956b50e4ba53a3f2be106/README.md",
         "345822b8a857633df1d73eab322e05fa074bec4eb769c2e624053d949665922e",
+    ),
+}
+# local-models-3: single files, pinned the same way.
+VAD = {
+    "silero_vad.onnx": (
+        ASR + "silero_vad.onnx",
+        643_854,
+        "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    ),
+    "silero-vad-LICENSE.txt": (
+        "https://raw.githubusercontent.com/snakers4/silero-vad/"
+        "caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE",
+        None,
+        "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
     ),
 }
 # What local.rs expects.
@@ -180,9 +198,15 @@ def main():
     for name, (url, digest) in LICENCES.items():
         fetch(url, out / name, None, digest)
 
+    out3 = out / "local-models-3"
+    out3.mkdir(exist_ok=True)
+    for name, (url, size, digest) in VAD.items():
+        fetch(url, out3 / name, size, digest)
+
     shutil.rmtree(work)
     files = [(out / n, d) for n, d in EXPECTED.items()]
     files += [(out2 / n, d) for n, d in EXPECTED_2.items()]
+    files += [(out3 / n, d) for n, (_, _, d) in VAD.items()]
     bad = [f.name for f, d in files if sha256(f) != d]
     for f, _ in files:
         print(sha256(f), f.stat().st_size, f.relative_to(out))

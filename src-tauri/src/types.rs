@@ -168,6 +168,10 @@ pub struct Settings {
     /// on this PC, where the recording never leaves it (see `local`).
     #[serde(default = "default_speech_engine")]
     pub speech_engine: String,
+    /// How a hands-free pause is told apart: "level" (loudness, default) or
+    /// "neural" (Silero VAD, downloaded on request; see `local`).
+    #[serde(default = "default_pause_detection")]
+    pub pause_detection: String,
     /// The local model ("whisper-base"), or "" for the one suggested for this PC.
     #[serde(default)]
     pub local_model: String,
@@ -279,6 +283,10 @@ pub const INJECTED_TAG: usize = 0x564F_4341; // "VOCA"
 
 fn default_speech_engine() -> String {
     "gemini".into()
+}
+
+fn default_pause_detection() -> String {
+    "level".into()
 }
 
 fn default_ui_language() -> String {

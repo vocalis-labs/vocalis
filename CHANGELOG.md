@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Speech detector for pauses** (Settings > Hear pauses by): Silero VAD
+  tells your voice from fans, typing and music. It decides when a hands-free
+  recording stops and where a sentence ends. Measured with noise: 59% fewer
+  early, missed or misplaced stops than loudness. Optional: a 20 MB download
+  (0.6 MB with a specialist model's runtime). Loudness stays the default.
+
+### Changed
+- Vocalis started in the tray no longer loads its main window until it is
+  opened, and a closed main window frees its memory after two minutes.
+
 ## [1.24.0] - 2026-12-17
 
 ### Added

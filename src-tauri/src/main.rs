@@ -221,6 +221,31 @@ fn open_app_window(app: &AppHandle, show: bool) -> Option<WebviewWindow> {
     Some(w)
 }
 
+/// How long a closed main window stays ready to reopen at once.
+const KEEP_CLOSED_WINDOW: Duration = Duration::from_secs(120);
+/// Counts closes, so a timer from an earlier close leaves a window that was
+/// opened and closed again since.
+static WINDOW_CLOSES: AtomicU64 = AtomicU64::new(0);
+
+/// Frees the closed main window's page (its WebView renderer) once it has
+/// stayed closed for [`KEEP_CLOSED_WINDOW`]; [`open_app_window`] builds it
+/// again when it is next opened.
+fn release_hidden_window(app: &AppHandle) {
+    let close = WINDOW_CLOSES.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(KEEP_CLOSED_WINDOW).await;
+        if WINDOW_CLOSES.load(Ordering::SeqCst) != close {
+            return;
+        }
+        if let Some(w) = app.get_webview_window("app")
+            && !w.is_visible().unwrap_or(true)
+        {
+            let _ = w.destroy();
+        }
+    });
+}
+
 fn open_setup_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("setup") {
         let _ = w.show();
@@ -2078,10 +2103,16 @@ async fn local_state(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> 
 #[tauri::command]
 async fn local_download(app: AppHandle, window: WebviewWindow, model: String) -> CmdResult<Value> {
     guard(&window, &["app"])?;
-    let Some(m) = local::model(&model) else {
-        return Ok(json!({ "ok": false, "error": "Unknown model" }));
+    // A model, or the pause detector.
+    let (id, files) = if model == local::VAD_ID {
+        (local::VAD_ID, local::vad_files())
+    } else {
+        let Some(m) = local::model(&model) else {
+            return Ok(json!({ "ok": false, "error": "Unknown model" }));
+        };
+        (m.id, local::files_for(m))
     };
-    let Some(files) = local::files_for(m) else {
+    let Some(files) = files else {
         return Ok(
             json!({ "ok": false, "error": "This computer's processor is too old for the local engine" }),
         );
@@ -2099,7 +2130,6 @@ async fn local_download(app: AppHandle, window: WebviewWindow, model: String) ->
     let mut before = 0;
     for a in files {
         let app2 = app.clone();
-        let id = m.id;
         let progress = move |done: u64, _: u64| {
             let p = json!({ "model": id, "done": before + done, "total": total });
             LOCAL_DL.lock().unwrap().progress = p.clone();
@@ -2785,8 +2815,10 @@ fn main() {
                     Some(m) => !m.show,
                     None => hidden,
                 };
+                // Started in the tray: the window is built when it is first
+                // opened, so its page takes no memory until then.
                 let show = !hidden || !has_key;
-                if open_app_window(&handle, show).is_none() {
+                if show && open_app_window(&handle, true).is_none() {
                     win::error_box("Vocalis could not open its window. Check that Microsoft Edge WebView2 is installed.");
                 }
             }
@@ -2835,6 +2867,7 @@ fn main() {
             {
                 api.prevent_close();
                 let _ = window.hide();
+                release_hidden_window(window.app_handle());
             }
             if let tauri::WindowEvent::DragDrop(drop) = event
                 && window.label() == "app"
