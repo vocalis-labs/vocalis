@@ -28,7 +28,7 @@ const ICONS = [
   'house', 'history', 'book-open', 'quote', 'app-window', 'sliders-horizontal', 'copy', 'trash-2', 'search', 'mic',
   'rotate-ccw', 'check', 'x', 'plus', 'key-round', 'shield-check', 'arrow-up-right', 'keyboard', 'circle-alert',
   'languages', 'pause', 'play', 'lock', 'info', 'chevron-down', 'audio-lines', 'clipboard-paste', 'eye', 'eye-off',
-  'pencil', 'notebook-pen', 'arrow-right', 'undo-2', 'git-compare', 'arrow-left', 'maximize-2', 'pin', 'pin-off',
+  'pencil', 'notebook-pen', 'arrow-right', 'undo-2', 'git-compare', 'arrow-left', 'maximize-2', 'pin', 'pin-off', 'file-audio', 'file-up',
 ];
 const map = {};
 for (const name of ICONS) {
