@@ -63,8 +63,13 @@ release.
 
 - The model loads when you start talking (so writing starts at once when you
   stop) and leaves memory 5 minutes after the last dictation.
-- It uses half your processor threads, at most 4, so other programs stay
-  responsive. A PC with 2 cores and 4 threads uses 2.
+- It uses half the processor threads Windows lets Vocalis run on, at most 4.
+  A PC with 2 cores and 4 threads uses 2; one with 2 threads uses 1. This is
+  measured, not only polite: whisper.cpp's threads wait for each other by
+  spinning, and when they fill every processor any other work stalls them
+  all. Limited to 2 processors, 2 threads took over 60 seconds for what 1
+  thread wrote in 2.2; with half the processors free, 2 threads on 4 took
+  1.2 seconds and 4 on 12 took 0.6.
 - Whisper listens in 30-second windows. For a short dictation Vocalis gives it
   a shorter window (at least about 10 seconds), which made base and small
   about three times faster with the same accuracy in our measurements. Tiny
