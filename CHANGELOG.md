@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-17
+
 ### Added
 - **Take back by voice** (Settings): say only "scratch that" or "মুছে দাও"
   to remove your last dictation. It works like Fix last: only in the same
@@ -540,7 +542,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.26.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.27.0...HEAD
+[1.27.0]: https://github.com/vocalis-labs/vocalis/compare/v1.26.0...v1.27.0
 [1.26.0]: https://github.com/vocalis-labs/vocalis/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/vocalis-labs/vocalis/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/vocalis-labs/vocalis/compare/v1.23.0...v1.24.0
