@@ -866,6 +866,7 @@ function insightsCard() {
 // ---------- Transcribe a file ----------
 let fileReload = null;
 let fileProgressSink = null;
+let localProgressSink = null;
 let fileDragSink = null;
 let fileNote = '';
 let fileTimes = false;
@@ -1625,6 +1626,15 @@ const ENGINES = [
   ['audio', tl('Audio to Gemini'), tl('Sends the whole recording to Gemini after you stop. Slower, sometimes better with heavy accents or mixed languages.')],
   ['live-raw', tl('Real-time only'), tl('Inserts the live transcript as is. Lowest delay, no cleanup or translation.')],
 ];
+const SPEECH_ENGINES = [
+  ['gemini', tl('Gemini'), tl('Your voice goes to Gemini, which writes it as you speak. Needs an API key and the internet. Recommended.')],
+  ['local', tl('On this PC'), tl('Whisper writes your voice on this computer after you stop: the recording never leaves it, and it works without the internet or a key. With a key, only the text goes to the writing model for clean-up and translation.')],
+];
+const LOCAL_MODELS = {
+  'whisper-tiny': [tl('Whisper tiny'), tl('The fastest, for very old PCs. Makes more mistakes.')],
+  'whisper-base': [tl('Whisper base'), tl('Fast on most PCs, good with clear speech.')],
+  'whisper-small': [tl('Whisper small'), tl('The most accurate. Needs a recent PC.')],
+};
 const OUTPUTS = [
   ['as-spoken', tl('As spoken')],
   ['en', 'English'],
@@ -1636,6 +1646,151 @@ const OUTPUTS = [
 const BN_ADDRESS = [['apni', 'আপনি'], ['tumi', 'তুমি'], ['tui', 'তুই']];
 const BN_FORMS = [['cholito', 'চলিত'], ['sadhu', 'সাধু']];
 const ENGLISH_WORDS = [['native', tl('In Bangla or Hindi letters')], ['translate', tl('Translated when there is a common word')]];
+
+// Where speech becomes text: Gemini, or Whisper on this PC with its files.
+function speechSection() {
+  const s = S.settings;
+  const local = s.speechEngine === 'local';
+  const desc = h('p', { class: 'engine-desc', text: t(SPEECH_ENGINES.find((e) => e[0] === (local ? 'local' : 'gemini'))[2]) });
+  const body = h('div', { class: 'local-body' });
+  const section = h(
+    'section',
+    { class: 'section' },
+    h('div', { class: 'section-head' }, h('h2', { text: t('Speech to text') })),
+    h(
+      'div',
+      { class: 'card rows' },
+      setRow(
+        t('Who writes your voice'),
+        null,
+        h(
+          'div',
+          {},
+          seg(
+            SPEECH_ENGINES.map(([v, l]) => [v, t(l)]),
+            local ? 'local' : 'gemini',
+            async (v) => {
+              await save({ speechEngine: v });
+              desc.textContent = t(SPEECH_ENGINES.find((e) => e[0] === v)[2]);
+              drawLocal();
+            }
+          ),
+          desc
+        ),
+        true
+      ),
+      body
+    )
+  );
+  let info = null;
+  const mb = (n) => `${Math.round(n / 1048576)} MB`;
+  const drawLocal = async () => {
+    localProgressSink = null;
+    if (S.settings.speechEngine !== 'local') {
+      body.replaceChildren();
+      return;
+    }
+    try {
+      info = await api.localState();
+    } catch (e) {
+      body.replaceChildren(h('p', { class: 'error-text', text: String(e) }));
+      return;
+    }
+    if (!info.supported) {
+      body.replaceChildren(setRow(t('This PC'), t('This processor is too old for the local engine. Gemini still works.'), null));
+      return;
+    }
+    const chosen = S.settings.localModel || info.recommended;
+    const rows = [
+      setRow(
+        t('This PC'),
+        t('{threads} of {cores} threads, {gb} GB memory. Suggested for it: {model}.', {
+          threads: info.threads,
+          cores: info.cores,
+          gb: info.memoryGb,
+          model: t(LOCAL_MODELS[info.recommended][0]),
+        }),
+        null
+      ),
+    ];
+    for (const m of info.models) {
+      const [name, about] = LOCAL_MODELS[m.id] || [m.id, ''];
+      const use = m.id === chosen;
+      const ctl = h('div', { class: 'local-ctl' });
+      const status = h('span', { class: 'hint local-status', role: 'status' });
+      if (info.progress && info.progress.model === m.id) {
+        const bar = h('span', { class: 'meter-bar' });
+        const label = h('span', { class: 'mono hint' });
+        const set = (p) => {
+          if (!p) return;
+          bar.style.width = `${Math.floor((p.done / p.total) * 100)}%`;
+          label.textContent = `${mb(p.done)} / ${mb(p.total)}`;
+        };
+        set(info.progress);
+        localProgressSink = set;
+        ctl.append(h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() }));
+      } else if (!m.installed) {
+        const size = m.size + (info.runtime && !info.runtime.installed ? info.runtime.size : 0);
+        ctl.append(
+          h('button', {
+            class: 'btn' + (use ? ' primary' : ''),
+            type: 'button',
+            text: t('Download {size}', { size: mb(size) }),
+            onclick: async () => {
+              const job = api.localDownload(m.id);
+              await save({ localModel: m.id });
+              setTimeout(drawLocal, 150);
+              const r = await job.catch((e) => ({ ok: false, error: String(e) }));
+              if (!r.ok && !r.cancelled) note(tm(r.error));
+              drawLocal();
+            },
+          })
+        );
+      } else {
+        ctl.append(
+          use
+            ? h('span', { class: 'pill-on', text: t('In use') })
+            : h('button', { class: 'btn', type: 'button', text: t('Use'), onclick: () => save({ localModel: m.id }).then(drawLocal) }),
+          h('button', {
+            class: 'btn',
+            type: 'button',
+            text: t('Test speed'),
+            onclick: async (e) => {
+              e.target.disabled = true;
+              status.textContent = t('Testing…');
+              const r = await api.localSpeed(m.id).catch((x) => ({ ok: false, error: String(x) }));
+              e.target.disabled = false;
+              status.textContent = r.ok ? t('10 seconds of speech in {s} s', { s: r.seconds }) : tm(r.error);
+            },
+          }),
+          h('button', {
+            class: 'ghost icon-btn',
+            type: 'button',
+            title: t('Delete'),
+            'aria-label': t('Delete {name}', { name: t(name) }),
+            html: window.icon('trash', 14),
+            onclick: async () => {
+              const r = await api.localDelete(m.id);
+              if (!r.ok) note(tm(r.error));
+              drawLocal();
+            },
+          })
+        );
+      }
+      rows.push(setRow(`${t(name)} · ${mb(m.size)}`, t(about), h('div', { class: 'local-cell' }, ctl, status), false));
+    }
+    rows.push(
+      h(
+        'p',
+        { class: 'hint local-note' },
+        t('Downloaded once from GitHub and Hugging Face, and checked before each use. Writes 99 languages; accuracy differs by language, so try it with your voice. File transcription, Ask Mode and commands still use Gemini.')
+      )
+    );
+    body.replaceChildren(...rows);
+  };
+  drawLocal();
+  return section;
+}
 
 function setRow(title, sub, control, stack) {
   return h('div', { class: 'set' + (stack ? ' stack' : '') }, h('div', {}, h('div', { class: 'row-title', text: title }), sub ? h('div', { class: 'row-sub', text: sub }) : null), h('div', { class: 'ctl' + (stack ? ' left' : '') }, control));
@@ -2170,6 +2325,7 @@ function settings() {
       )
     )
   );
+  out.push(speechSection());
   out.push(providerSection());
 
   // Language: every language Gemini knows, searchable. Up to 8 can be
@@ -3211,6 +3367,8 @@ api.onEvent(async (ev) => {
     labProgressSink?.(ev.data);
   } else if (ev.type === 'navigate') {
     go(ev.data);
+  } else if (ev.type === 'localprogress') {
+    localProgressSink?.(ev.data);
   } else if (ev.type === 'fileprogress') {
     fileProgressSink?.(ev.data);
   } else if (ev.type === 'filedrag') {

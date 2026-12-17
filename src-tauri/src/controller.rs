@@ -447,7 +447,24 @@ pub struct AiRequest {
     pub detail: bool,
 }
 
+/// A recording for the local engine.
+pub struct LocalJob {
+    pub model: String,
+    pub pcm: Arc<Vec<u8>>,
+    pub languages: Vec<String>,
+    pub words: Vec<String>,
+}
+
 pub trait Ai: Send + Sync {
+    /// Writes a recording on this PC with the local engine.
+    fn local_transcribe(&self, job: LocalJob, cancel: Cancel) -> BoxFut<Result<String, String>> {
+        let _ = (job, cancel);
+        Box::pin(async { Err("The local engine is not available".to_string()) })
+    }
+    /// Loads the local model while the person talks, so writing starts at once.
+    fn local_prepare(&self, model: String) {
+        let _ = model;
+    }
     fn generate(
         &self,
         key: String,
@@ -492,6 +509,33 @@ pub trait Ai: Send + Sync {
 pub struct GeminiAi;
 
 impl Ai for GeminiAi {
+    fn local_transcribe(&self, job: LocalJob, cancel: Cancel) -> BoxFut<Result<String, String>> {
+        Box::pin(async move {
+            let text = rt::spawn_blocking(move || {
+                crate::local::transcribe(&crate::local::Job {
+                    model: &job.model,
+                    pcm: &job.pcm,
+                    languages: &job.languages,
+                    words: &job.words,
+                    cancel: cancel.flag(),
+                })
+                .map(|o| o.text)
+            })
+            .await
+            .map_err(|_| "The local engine stopped".to_string())?;
+            // The model is freed once it has not been used for a while.
+            rt::spawn(async {
+                tokio::time::sleep(crate::local::IDLE_UNLOAD + Duration::from_secs(1)).await;
+                let _ = rt::spawn_blocking(crate::local::unload_if_idle).await;
+            });
+            text
+        })
+    }
+
+    fn local_prepare(&self, model: String) {
+        rt::spawn_blocking(move || crate::local::prepare(&model));
+    }
+
     fn generate(
         &self,
         key: String,
@@ -967,6 +1011,11 @@ fn sleep(ms: u64) -> tokio::time::Sleep {
 }
 
 /// Audio for the text model, with quiet or distant speech brought up.
+/// True when speech is written on this PC: the recording is never sent.
+fn is_local(settings: &Settings) -> bool {
+    settings.speech_engine == "local"
+}
+
 fn wav_part(pcm: &[u8]) -> Value {
     let wav = wav::pcm16_to_wav(&voice::enhance(pcm));
     json!({ "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(wav) } })
@@ -1272,7 +1321,7 @@ impl Controller {
         if settings.paused {
             return Err("Vocalis is paused".into());
         }
-        if self.api_key().is_empty() {
+        if self.api_key().is_empty() && !is_local(&settings) {
             return Err("Add your Gemini API key in Vocalis first".into());
         }
         if !l.style.is_empty() && !crate::store::STYLES.contains(&l.style.as_str()) {
@@ -1320,15 +1369,21 @@ impl Controller {
             return;
         }
         let key = self.api_key();
-        if key.is_empty() {
+        let local = is_local(&settings);
+        if key.is_empty() && !local {
             self.native.reset_hotkeys();
             self.ui
                 .flash("error", "Add your Gemini API key to start dictating");
             self.ui.event(UiEvent::NeedKey);
             return;
         }
+        if local {
+            self.ai
+                .local_prepare(crate::local::chosen(&settings.local_model).to_string());
+        }
         let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let live = (settings.engine != "audio").then(|| {
+        // The local engine writes after the recording: nothing is streamed.
+        let live = (settings.engine != "audio" && !local).then(|| {
             let me = self.me.clone();
             let preview = settings.live_preview;
             let vocab: Vec<String> = settings
@@ -1396,7 +1451,7 @@ impl Controller {
         self.ui.show();
         self.ui.send(
             "ov:start",
-            json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" }),
+            json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" && !local }),
         );
         match self.open_mic(&s, &settings) {
             Ok(m) => *s.mic.lock().unwrap() = Some(m),
@@ -1408,6 +1463,7 @@ impl Controller {
         // the whole dictation at once.
         if mode == "dictate"
             && settings.stream_typing
+            && !local
             && !s.captured()
             && !asks_first(&s)
             && !asks_card(&s)
@@ -1899,8 +1955,30 @@ impl Controller {
             }
             _ => String::new(),
         };
+        let settings_at_stop = self.settings_in(s);
+        let live_text = if is_local(&settings_at_stop) {
+            let job = LocalJob {
+                model: crate::local::chosen(&settings_at_stop.local_model).to_string(),
+                pcm: Arc::new(pcm.to_vec()),
+                languages: settings_at_stop.languages.clone(),
+                words: settings_at_stop.dictionary.clone(),
+            };
+            match self.ai.local_transcribe(job, s.cancel.clone()).await {
+                Ok(t) => t,
+                Err(_) if s.cancelled() => return Ok(()),
+                Err(e) => return Err(GeminiError::new(&e, Kind::Api)),
+            }
+        } else {
+            live_text
+        };
         *s.live_text.lock().unwrap() = live_text.clone();
         if s.cancelled() {
+            return Ok(());
+        }
+        if is_local(&settings_at_stop) && live_text.is_empty() {
+            // Nothing for the local engine means nothing to send anywhere:
+            // the recording itself never leaves this PC.
+            self.show_result("info", "No speech detected");
             return Ok(());
         }
         if streamed {
@@ -2785,6 +2863,34 @@ impl Controller {
             l.error().is_some() || unheard_speech_ms(pcm, &l.activity()) >= UNHEARD_SPEECH_MS
         });
 
+        if is_local(settings) {
+            let writer = {
+                let st = self.store.lock().unwrap();
+                !st.api_key().is_empty()
+                    || providers::route(st.settings(), |p| st.provider_key(p).to_string(), false)
+                        .is_some()
+            };
+            let raw = Outcome {
+                text: live_text.to_string(),
+                language: String::new(),
+                engine: "local",
+                warning: None,
+                style: String::new(),
+            };
+            if !needs_ai || !writer {
+                return Ok(raw);
+            }
+            return match cleanup().await {
+                Ok(d) => Ok(out(d, "local")),
+                Err(e) => {
+                    let e = rethrow(e)?;
+                    Ok(Outcome {
+                        warning: Some(format!("{}. Inserted the raw transcript", e.message)),
+                        ..raw
+                    })
+                }
+            };
+        }
         if !force_audio
             && !live_text.is_empty()
             && !live_broken

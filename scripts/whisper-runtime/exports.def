@@ -1,0 +1,19 @@
+LIBRARY whisper
+EXPORTS
+    whisper_version
+    whisper_print_system_info
+    whisper_log_set
+    whisper_context_default_params_by_ref
+    whisper_free_context_params
+    whisper_init_from_file_with_params
+    whisper_free
+    whisper_full_default_params_by_ref
+    whisper_free_params
+    whisper_full
+    whisper_full_n_segments
+    whisper_full_get_segment_text
+    whisper_full_get_segment_no_speech_prob
+    whisper_full_lang_id
+    whisper_lang_id
+    whisper_lang_str
+    whisper_lang_max_id

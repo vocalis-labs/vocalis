@@ -55,6 +55,8 @@ pub const INSERT_METHODS: &[&str] = &["type", "paste"];
 /// A Mode can also answer what is said as a question, in a card ("ask").
 pub const MODE_INSERT_METHODS: &[&str] = &["type", "paste", "ask"];
 pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
+pub const SPEECH_ENGINES: &[&str] = &["gemini", "local"];
+pub const LOCAL_MODELS: &[&str] = &["whisper-tiny", "whisper-base", "whisper-small"];
 /// Providers other than Gemini, each with one key of its own.
 pub const OTHER_PROVIDERS: &[&str] = &["openai", "anthropic"];
 pub const MAX_HISTORY: usize = 5000;
@@ -156,6 +158,8 @@ pub fn defaults() -> Settings {
         inline_commands: false,
         question_tone: false,
         local_api: false,
+        speech_engine: "gemini".into(),
+        local_model: String::new(),
         trailing_space: true,
         sounds: true,
         live_preview: true,
@@ -451,6 +455,12 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
     }
     if let Some(v) = one_of(i.get("provider"), PROVIDERS) {
         s.provider = v;
+    }
+    if let Some(v) = one_of(i.get("speechEngine"), SPEECH_ENGINES) {
+        s.speech_engine = v;
+    }
+    if let Some(v) = one_of(i.get("localModel"), LOCAL_MODELS) {
+        s.local_model = v;
     }
     if let Some(u) = js_str(i.get("openaiBaseUrl"), 300).and_then(clean_base_url) {
         s.openai_base_url = u;

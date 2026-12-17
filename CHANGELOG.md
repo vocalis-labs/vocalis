@@ -8,6 +8,22 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Speech to text on this PC** (Settings > Speech to text > On this PC;
+  Gemini stays the default). Whisper writes your voice on your computer after
+  you stop: the recording never leaves it, and dictation works without the
+  internet or an API key. With a key, only the text goes to the writing model
+  for clean-up and translation; without one, the words are typed as heard.
+  Settings suggests a model for your PC (Whisper base, 57 MB, or Whisper
+  small, 181 MB, on a recent PC; Whisper tiny, 31 MB, for very old ones),
+  downloads it once with the 2 MB engine for your processor, continues a
+  download that was cut off, checks every file against a pinned SHA-256
+  before it is used, measures how fast your PC writes, and deletes the files
+  on request. The model loads when you start talking and leaves memory after
+  5 minutes unused; it uses at most half your processor threads (up to 4).
+  Writes 99 languages. File transcription, Ask Mode and commands still use
+  Gemini. docs/LOCAL-ENGINE.md explains how it works and was measured.
+
 ## [1.20.0] - 2026-12-17
 
 ### Added

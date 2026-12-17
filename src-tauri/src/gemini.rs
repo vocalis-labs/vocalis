@@ -64,6 +64,10 @@ impl Cancel {
     pub fn is_cancelled(&self) -> bool {
         self.0.0.load(Ordering::SeqCst)
     }
+    /// The switch itself, for code that polls it from another thread.
+    pub fn flag(&self) -> &AtomicBool {
+        &self.0.0
+    }
     pub async fn cancelled(&self) {
         loop {
             let n = self.0.1.notified();

@@ -49,6 +49,11 @@ struct FakeAi {
     asks: Mutex<Vec<(String, bool)>>,
     /// Keys whose Google Search limit is used up.
     search_spent: Mutex<Vec<String>>,
+    /// What the local engine writes next, the recordings it was given
+    /// (model, bytes, languages, words) and the models loaded ahead.
+    local_next: Mutex<VecDeque<Result<String, String>>>,
+    local_jobs: Mutex<Vec<(String, usize, Vec<String>, Vec<String>)>>,
+    prepared: Mutex<Vec<String>>,
 }
 
 impl FakeAi {
@@ -73,6 +78,22 @@ impl FakeAi {
 }
 
 impl Ai for FakeAi {
+    fn local_transcribe(&self, job: LocalJob, _cancel: Cancel) -> BoxFut<Result<String, String>> {
+        self.local_jobs
+            .lock()
+            .unwrap()
+            .push((job.model, job.pcm.len(), job.languages, job.words));
+        let next = self
+            .local_next
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Ok(String::new()));
+        Box::pin(async move { next })
+    }
+    fn local_prepare(&self, model: String) {
+        self.prepared.lock().unwrap().push(model);
+    }
     fn generate(
         &self,
         key: String,
@@ -484,6 +505,128 @@ async fn no_api_key_asks_for_one() {
     assert!(!r.c.is_recording());
     assert!(r.ui.has("need-key"));
     assert!(r.ui.last_flash().starts_with("flash:error"));
+}
+
+fn local_rig(settings: Value, writes: Result<&str, &str>) -> Rig {
+    let mut v = json!({ "speechEngine": "local", "localModel": "whisper-base" });
+    for (k, x) in settings.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    let r = rig(v);
+    r.ai.local_next
+        .lock()
+        .unwrap()
+        .push_back(writes.map(str::to_string).map_err(str::to_string));
+    r
+}
+
+fn sent_audio(r: &Rig) -> bool {
+    r.calls()
+        .iter()
+        .any(|(_, parts)| parts.iter().any(is_audio))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_local_engine_needs_no_key_and_sends_nothing() {
+    let r = local_rig(json!({}), Ok("hello from this pc"));
+    r.store.lock().unwrap().clear_api_key();
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["hello from this pc "]);
+    assert!(r.calls().is_empty(), "nothing goes to an AI without a key");
+    assert!(r.ai.lives.lock().unwrap().is_empty(), "no live stream");
+    assert!(!r.ui.has("need-key"));
+    assert_eq!(*r.ai.prepared.lock().unwrap(), vec!["whisper-base"]);
+    let jobs = r.ai.local_jobs.lock().unwrap().clone();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!((jobs[0].0.as_str(), jobs[0].1), ("whisper-base", SECOND));
+    assert_eq!(r.history()[0].status, "ok");
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_local_engine_is_cleaned_up_as_text_only_with_a_key() {
+    let r = local_rig(json!({}), Ok("um so hello world"));
+    r.queue(text("So, hello world."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["So, hello world. "]);
+    assert_eq!(r.calls().len(), 1);
+    assert!(!sent_audio(&r), "the recording never leaves the PC");
+    assert!(
+        r.calls()[0].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("um so hello world")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_cleanup_types_the_local_text_and_never_the_recording() {
+    let r = local_rig(json!({}), Ok("hello there"));
+    r.queue(err("Free-tier limit reached", Kind::Quota));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["hello there "]);
+    assert_eq!(r.calls().len(), 1);
+    assert!(!sent_audio(&r));
+    assert_eq!(r.history()[0].status, "partial");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn verbatim_local_text_needs_no_ai_at_all() {
+    let r = local_rig(json!({ "cleanup": false }), Ok("exactly this"));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["exactly this "]);
+    assert!(r.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_heard_locally_sends_nothing() {
+    let r = local_rig(json!({}), Ok(""));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty());
+    assert!(r.calls().is_empty());
+    assert_eq!(r.ui.last_flash(), "flash:info:No speech detected");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_local_model_fails_without_falling_back_to_gemini() {
+    let r = local_rig(
+        json!({}),
+        Err("The local engine is not downloaded yet. Download it in Settings"),
+    );
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty());
+    assert!(r.calls().is_empty(), "no silent switch to Gemini");
+    let f = r.ui.failed.lock().unwrap()[0].clone();
+    assert!(f.2.contains("not downloaded"), "{}", f.2);
+    assert_eq!(r.c.status(), "idle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_local_engine_gets_the_languages_and_the_dictionary() {
+    let r = local_rig(
+        json!({ "languages": ["bn-BD"], "dictionary": ["Vocalis"], "cleanup": false }),
+        Ok("ok"),
+    );
+    r.dictate("dictate").await;
+    let jobs = r.ai.local_jobs.lock().unwrap().clone();
+    assert_eq!(jobs[0].2, vec!["bn-BD"]);
+    assert_eq!(jobs[0].3, vec!["Vocalis"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_spoken_command_is_written_locally_and_sent_as_text() {
+    let r = local_rig(json!({}), Ok("make it formal"));
+    *r.n.selection.lock().unwrap() = "hey there".into();
+    r.queue(text("Good day."));
+    r.dictate("command").await;
+    assert_eq!(r.calls().len(), 1);
+    assert!(!sent_audio(&r));
+    assert!(
+        r.calls()[0].1[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("make it formal")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
