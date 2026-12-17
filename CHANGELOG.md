@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-17
+
 ### Added
 - **Command line and MCP server** for scripts and AI agents (Settings >
   Scripts and AI agents, off by default). `vocalis listen` records once with
@@ -439,7 +441,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/vocalis-labs/vocalis/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/vocalis-labs/vocalis/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/vocalis-labs/vocalis/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/vocalis-labs/vocalis/compare/v1.16.0...v1.17.0
