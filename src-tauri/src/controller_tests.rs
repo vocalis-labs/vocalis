@@ -31,6 +31,9 @@ fn err(msg: &str, kind: Kind) -> Reply {
     Reply::Err(GeminiError::new(msg, kind))
 }
 
+/// A recording the local engine got: model, bytes, languages, words.
+type LocalSeen = (String, usize, Vec<String>, Vec<String>);
+
 #[derive(Default)]
 struct FakeAi {
     queue: Mutex<VecDeque<Reply>>,
@@ -52,7 +55,7 @@ struct FakeAi {
     /// What the local engine writes next, the recordings it was given
     /// (model, bytes, languages, words) and the models loaded ahead.
     local_next: Mutex<VecDeque<Result<String, String>>>,
-    local_jobs: Mutex<Vec<(String, usize, Vec<String>, Vec<String>)>>,
+    local_jobs: Mutex<Vec<LocalSeen>>,
     prepared: Mutex<Vec<String>>,
 }
 

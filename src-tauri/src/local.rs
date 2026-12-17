@@ -139,14 +139,32 @@ fn memory_gb() -> f64 {
     m.ullTotalPhys as f64 / (1024.0 * 1024.0 * 1024.0)
 }
 
+/// Logical processors this process may run on: the processor mask when
+/// Windows gives one (a PC with up to 64), else what Rust reports.
 fn logical_cores() -> usize {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask};
+    let (mut mine, mut system) = (0usize, 0usize);
+    let ok = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut mine, &mut system) };
+    if ok != 0 && mine != 0 {
+        return mine.count_ones() as usize;
+    }
     std::thread::available_parallelism().map_or(2, |n| n.get())
 }
 
-/// Threads for a dictation: half the logical cores, 1 to 4, so the PC stays
-/// usable while it writes. On 2 cores/4 threads that is 2.
+/// Threads for a dictation: half the logical processors, 1 to 4.
+///
+/// Measured: whisper.cpp's threads wait for each other by spinning, so when
+/// they fill every processor the process may use, any other work there stalls
+/// them all; 2 threads on 2 processors took 60x longer than 1 thread. With
+/// half the processors left free they speed up as expected. Half also keeps
+/// the PC responsive: a PC with 2 cores and 4 threads uses 2, one with 2
+/// processors uses 1.
 pub fn threads() -> usize {
-    (logical_cores() / 2).clamp(1, 4)
+    threads_for(logical_cores())
+}
+
+fn threads_for(logical: usize) -> usize {
+    (logical / 2).clamp(1, 4)
 }
 
 /// The model to suggest: small on a PC that writes it in a few seconds
@@ -605,6 +623,19 @@ mod tests {
         assert_eq!(recommended(Some("avx2"), 16, 4.0), "whisper-base");
         assert_eq!(recommended(Some("avx"), 16, 16.0), "whisper-base");
         assert_eq!(recommended(None, 2, 2.0), "whisper-base");
+    }
+
+    #[test]
+    fn threads_never_fill_the_processors() {
+        assert_eq!(threads_for(1), 1);
+        assert_eq!(threads_for(2), 1);
+        assert_eq!(threads_for(3), 1);
+        assert_eq!(threads_for(4), 2);
+        assert_eq!(threads_for(8), 4);
+        assert_eq!(threads_for(64), 4);
+        for n in 2..=64 {
+            assert!(threads_for(n) * 2 <= n);
+        }
     }
 
     #[test]
