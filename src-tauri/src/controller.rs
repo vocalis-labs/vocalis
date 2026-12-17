@@ -761,6 +761,8 @@ pub trait Ui: Send + Sync {
 // ---------- sessions ----------
 
 struct Session {
+    /// When the recording started (ms since the epoch).
+    started_ms: i64,
     id: u64,
     mode: Mutex<String>,
     hands_free: AtomicBool,
@@ -830,6 +832,9 @@ struct Stream {
     lead: usize,
     /// Phrases written but not typed: focus moved away or typing was blocked.
     pending: Vec<String>,
+    /// A first sentence that is a voice command ("Scratch that."), kept
+    /// back: if nothing follows, the end of the dictation carries it out.
+    held: Option<String>,
     /// Leave the screen alone from here on.
     frozen: bool,
     /// The typing safety guard has looked at the field for this dictation.
@@ -914,6 +919,7 @@ impl Session {
             release: Mutex::new(None),
             reserved: AtomicBool::new(false),
             timer: Mutex::new(None),
+            started_ms: now_ms(),
         }
     }
     /// The space the first text typed in this dictation needs in front of
@@ -2096,7 +2102,7 @@ impl Controller {
         }
         let streamed = !force_audio && {
             let st = s.stream.lock().unwrap();
-            !st.typed.is_empty() || !st.pending.is_empty()
+            !st.typed.is_empty() || !st.pending.is_empty() || st.held.is_some()
         };
         let live_text = match (&s.live, force_audio) {
             (Some(l), false) => {
@@ -2158,6 +2164,10 @@ impl Controller {
             app: s.app.clone(),
         });
 
+        // "Scratch that": decided on the words heard, before any writing.
+        if self.voice_command(s, &live_text).await {
+            return Ok(());
+        }
         // "Vocalis, …": what follows the name is the command.
         let settings_now = self.settings_in(s);
         // Already a command: the live typer saw the name in the first words.
@@ -2209,6 +2219,10 @@ impl Controller {
         }
         if text.is_empty() {
             self.show_result("info", "No speech detected");
+            return Ok(());
+        }
+        // Without a live transcript the command shows only in the written text.
+        if live_text.trim().is_empty() && self.voice_command(s, &text).await {
             return Ok(());
         }
         let settings = self.settings_in(s);
@@ -2539,6 +2553,24 @@ impl Controller {
     /// Types a written sentence at the cursor, or keeps it for the end when
     /// the app the dictation started in is no longer in front.
     async fn type_phrase(&self, s: &Session, text: String) {
+        let commands = self.settings().voice_commands && s.mode() == "dictate";
+        let text = {
+            let mut st = s.stream.lock().unwrap();
+            if commands
+                && st.typed.is_empty()
+                && st.pending.is_empty()
+                && st.held.is_none()
+                && crate::voice_commands::parse(&text).is_some()
+            {
+                st.held = Some(text);
+                return;
+            }
+            // More followed: the held sentence was words after all.
+            match st.held.take() {
+                Some(h) => format!("{h} {text}"),
+                None => text,
+            }
+        };
         if s.stream.lock().unwrap().frozen || !self.back_in_window(s) {
             let mut st = s.stream.lock().unwrap();
             st.frozen = true;
@@ -2668,7 +2700,11 @@ impl Controller {
             (
                 st.cursor,
                 st.typed.clone(),
-                st.pending.clone(),
+                st.held
+                    .iter()
+                    .chain(&st.pending)
+                    .cloned()
+                    .collect::<Vec<_>>(),
                 st.frozen,
                 st.lead,
             )
@@ -2715,6 +2751,10 @@ impl Controller {
         } else {
             as_inserted(&s.mode(), &settings, &end_text)
         };
+        // Only a command, and nothing of it typed while talking.
+        if typed.is_empty() && self.voice_command(s, &end_text).await {
+            return Ok(());
+        }
         let mut end_risky = false;
         let how = if end_text.is_empty() {
             s.release();
@@ -3780,6 +3820,7 @@ impl Controller {
 }
 
 mod fix;
+mod spoken;
 pub use fix::save_edit;
 mod lab;
 

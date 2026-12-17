@@ -161,6 +161,10 @@ pub struct Settings {
     /// A dictation that starts with "Vocalis," is a command (off by default).
     #[serde(default)]
     pub inline_commands: bool,
+    /// A whole dictation of "scratch that" takes the last one back (on by
+    /// default; see `voice_commands`).
+    #[serde(default = "yes")]
+    pub voice_commands: bool,
     /// A voice rising at the end may make a question mark (off by default).
     #[serde(default)]
     pub question_tone: bool,
@@ -295,6 +299,10 @@ fn default_pause_detection() -> String {
 
 fn default_ui_language() -> String {
     "en".into()
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_bn_numbers() -> String {
