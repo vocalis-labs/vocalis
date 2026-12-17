@@ -139,6 +139,8 @@ colours, size, shape and place at the top or bottom of the screen.
 - Transcribe a file: drop an audio or video file (MP3, M4A, WAV, MP4, MOV and more, up to
   2 GB) and get the text, with times, speaker labels if you like, and SRT subtitles. The file
   goes to Gemini with your key and is deleted there when the transcript is done.
+- Question marks from your tone (off by default): a voice rising at the end turns a
+  sentence that can be a question into one, even without a question word.
 - Commands inside dictation (off by default): start with "Vocalis," and the rest is a
   command on the selected text, as with the Command shortcut.
 - Ask Mode: hold its shortcut, ask a question, and Gemini answers with Google Search in a

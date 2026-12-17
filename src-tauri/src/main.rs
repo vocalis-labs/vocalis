@@ -23,6 +23,7 @@ mod mics;
 mod people;
 mod pill;
 mod prompts;
+mod prosody;
 mod providers;
 mod speaker;
 mod startup;

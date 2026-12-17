@@ -1907,6 +1907,7 @@ impl Controller {
             bn_address: settings.bn_address.clone(),
             bn_form: settings.bn_form.clone(),
             english_words: settings.english_words.clone(),
+            rising_end: false,
         };
         let expected = if settings.languages.is_empty() {
             usual
@@ -2032,6 +2033,8 @@ impl Controller {
             from_audio: true,
             with_hint: false,
             near_cursor: near.is_some(),
+            // Each phrase is heard on its own: its own end says question or not.
+            rising_end: settings.question_tone && crate::prosody::rises_at_end(clip),
             ..opts
         };
         // Only a note, not the text before: given that text, the model
@@ -2503,6 +2506,7 @@ impl Controller {
             bn_address: settings.bn_address.clone(),
             bn_form: settings.bn_form.clone(),
             english_words: settings.english_words.clone(),
+            rising_end: settings.question_tone && crate::prosody::rises_at_end(pcm),
         };
         let ask = |o: prompts::DictationOpts, parts: Vec<Value>, timeout_ms: u64| {
             let req = AiRequest {

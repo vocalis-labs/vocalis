@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Question marks from your tone** (Settings, off by default): when your
+  voice rises at the end, as in "You're coming tomorrow?", a sentence that
+  can be a question gets a question mark even without a question word. The
+  live transcript has no tone, so Vocalis now hears the end of each phrase
+  on your PC (a pitch track, no extra request) and tells the writing model.
+  On clean recordings of Windows voices it caught 35 of 40 such questions
+  and flagged 1 of 40 statements. Played through a laptop speaker into its
+  microphone it caught far fewer, so it stays off by default: in that test
+  it added one correct question mark in 20 sentences and no wrong ones.
+
 ## [1.17.0] - 2026-12-17
 
 ### Added
