@@ -799,5 +799,14 @@
   "Question marks from your tone": "কণ্ঠস্বর থেকে প্রশ্নচিহ্ন",
   "When your voice rises at the end, as in “You’re coming tomorrow?”, a sentence that can be a question gets a question mark, even without a question word. Worked out on your PC from the recording. Off by default.": "বাক্যের শেষে আপনার কণ্ঠ উঁচু হলে, যেমন “তুমি কাল আসছ?”, প্রশ্ন হতে পারে এমন বাক্যে প্রশ্নবোধক শব্দ ছাড়াও প্রশ্নচিহ্ন বসবে। রেকর্ডিং থেকে আপনার পিসিতেই এটি বোঝা হয়। ডিফল্টভাবে বন্ধ।",
   "Agent brief": "এজেন্ট ব্রিফ",
-  "For AI assistants: thinking out loud becomes a clear prompt, goal first, then details and requirements. Keeps every fact and file name, adds nothing. Not typed while you talk.": "AI সহকারীর জন্য: ভেবে ভেবে বলা কথা গুছিয়ে একটি পরিষ্কার prompt হয়, আগে লক্ষ্য, তারপর বিস্তারিত ও শর্ত। প্রতিটি তথ্য ও ফাইলের নাম থাকে, কিছু যোগ হয় না। বলার সময় টাইপ হয় না।"
+  "For AI assistants: thinking out loud becomes a clear prompt, goal first, then details and requirements. Keeps every fact and file name, adds nothing. Not typed while you talk.": "AI সহকারীর জন্য: ভেবে ভেবে বলা কথা গুছিয়ে একটি পরিষ্কার prompt হয়, আগে লক্ষ্য, তারপর বিস্তারিত ও শর্ত। প্রতিটি তথ্য ও ফাইলের নাম থাকে, কিছু যোগ হয় না। বলার সময় টাইপ হয় না।",
+  "Scripts and AI agents": "স্ক্রিপ্ট ও AI এজেন্ট",
+  "Local access for scripts and AI agents": "স্ক্রিপ্ট ও AI এজেন্টের জন্য লোকাল অ্যাক্সেস",
+  "Lets the Vocalis command line and AI agents on this PC ask for one dictation or a file’s transcript. Only programs on this PC can use it, with a key that changes every time Vocalis starts; web pages cannot. Your history and settings are never shared. Off by default.": "এই পিসির Vocalis কমান্ড লাইন ও AI এজেন্ট একবারের ডিক্টেশন বা কোনো ফাইলের ট্রান্সক্রিপ্ট চাইতে পারে। শুধু এই পিসির প্রোগ্রাম এটি ব্যবহার করতে পারে, এমন একটি কী দিয়ে যা Vocalis প্রতিবার চালু হলে বদলায়; ওয়েব পেজ পারে না। আপনার History ও সেটিংস কখনও শেয়ার হয় না। ডিফল্টভাবে বন্ধ।",
+  "Command line": "কমান্ড লাইন",
+  "Records once with the pill showing and prints the text. vocalis help lists the options.": "পিল দেখিয়ে একবার রেকর্ড করে লেখাটি প্রিন্ট করে। vocalis help সব অপশন দেখায়।",
+  "Adds Vocalis as an MCP server, with the tools dictate_once and transcribe_file.": "Vocalis-কে MCP সার্ভার হিসেবে যোগ করে, dictate_once ও transcribe_file টুলসহ।",
+  "Other MCP apps": "অন্যান্য MCP অ্যাপ",
+  "For Claude Desktop, Cursor and others: add this to their MCP settings.": "Claude Desktop, Cursor ও অন্যদের জন্য: এটি তাদের MCP সেটিংসে যোগ করুন।",
+  "Local access could not start": "লোকাল অ্যাক্সেস চালু করা গেল না"
 }

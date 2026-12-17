@@ -160,6 +160,10 @@ pub struct Settings {
     /// A voice rising at the end may make a question mark (off by default).
     #[serde(default)]
     pub question_tone: bool,
+    /// Scripts and AI agents may ask for a dictation or a transcript on
+    /// 127.0.0.1 (off by default, see `local_api`).
+    #[serde(default)]
+    pub local_api: bool,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,

@@ -2425,6 +2425,33 @@ function settings() {
   audioDays.value = String(s.audioRetentionDays);
   audioDays.onchange = () => save({ audioRetentionDays: Number(audioDays.value) });
 
+  // Scripts and AI agents
+  const la = S.localApi || {};
+  const q = (p) => `"${p}"`;
+  const snippet = (text) =>
+    h('div', { class: 'snippet-row' }, h('code', { class: 'snippet', text }), h('button', { class: 'ghost icon-btn', type: 'button', title: t('Copy'), 'aria-label': t('Copy'), html: window.icon('copy', 14), onclick: () => api.copy(text).then(() => note(t('Copied'))) }));
+  const agentRows = [];
+  if (s.localApi && la.exe) {
+    agentRows.push(
+      setRow(t('Command line'), t('Records once with the pill showing and prints the text. vocalis help lists the options.'), snippet(`& ${q(la.cmd || la.exe)} listen --until-silence`), true),
+      setRow('Claude Code', t('Adds Vocalis as an MCP server, with the tools dictate_once and transcribe_file.'), snippet(`claude mcp add vocalis -- ${q(la.exe)} mcp`), true),
+      setRow(t('Other MCP apps'), t('For Claude Desktop, Cursor and others: add this to their MCP settings.'), snippet(JSON.stringify({ mcpServers: { vocalis: { command: la.exe, args: ['mcp'] } } })), true)
+    );
+  }
+  out.push(
+    h(
+      'section',
+      { class: 'section' },
+      h('div', { class: 'section-head' }, h('h2', { text: t('Scripts and AI agents') })),
+      h(
+        'div',
+        { class: 'card rows' },
+        setRow(t('Local access for scripts and AI agents'), t('Lets the Vocalis command line and AI agents on this PC ask for one dictation or a file’s transcript. Only programs on this PC can use it, with a key that changes every time Vocalis starts; web pages cannot. Your history and settings are never shared. Off by default.'), sw(!!s.localApi, (v) => save({ localApi: v }).then(() => api.state()).then((st) => { S.localApi = st.localApi; render(); }), t('Local access for scripts and AI agents'))),
+        ...agentRows
+      )
+    )
+  );
+
   out.push(
     h(
       'section',

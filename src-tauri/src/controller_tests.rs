@@ -3493,3 +3493,127 @@ async fn with_cleanup_off_a_brief_style_is_typed_word_for_word() {
     r.dictate("dictate").await;
     assert!(r.calls().iter().all(|c| !c.0.contains("Agent brief")));
 }
+
+fn listen_for(max_seconds: u64, until_silence: bool, style: &str) -> crate::controller::Listen {
+    crate::controller::Listen {
+        max_seconds,
+        until_silence,
+        style: style.into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_dictation_hands_the_text_back_and_types_nothing() {
+    // A Mode, typing while talking and the text around the cursor are all
+    // on: none of them is for a script's dictation.
+    let r = rig(json!({
+        "modes": [mail_mode(json!({}))], "streamTyping": true, "fieldContext": true,
+        "silenceStopSeconds": 3
+    }));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 7.0));
+    r.live("hello there");
+    r.queue(text("Hello there."));
+    let got = r.c.listen(listen_for(30, true, "")).await;
+    assert_eq!(got, Ok("Hello there.".to_string()));
+    assert!(r.inserted().is_empty());
+    assert_eq!(r.screen(), "");
+    let calls = r.calls();
+    assert!(!calls[0].0.contains("Sign every email as Sam"), "no Mode");
+    let h = r.history();
+    assert_eq!(
+        (h.len(), h[0].app.as_str()),
+        (1, crate::controller::CAPTURE_APP)
+    );
+    assert!(!r.c.is_recording());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_may_ask_for_a_style_and_stops_on_silence_even_with_the_setting_off() {
+    let r = rig(json!({ "streamTyping": false }));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 7.0));
+    r.live("so fix the login bug");
+    r.queue(text("Fix the login bug."));
+    let got = r.c.listen(listen_for(30, true, "brief")).await;
+    assert_eq!(got, Ok("Fix the login bug.".to_string()));
+    assert!(r.calls()[0].0.contains("Agent brief"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_until_silence_a_script_dictation_ends_at_its_time_limit() {
+    let r = rig(json!({ "silenceStopSeconds": 3 }));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 7.0));
+    r.live("hello");
+    r.queue(text("Hello."));
+    let t0 = std::time::Instant::now();
+    let got = r.c.listen(listen_for(1, false, "")).await;
+    assert_eq!(got, Ok("Hello.".to_string()));
+    assert!(
+        t0.elapsed() >= Duration::from_millis(900),
+        "not stopped by the silence"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_dictation_says_why_it_could_not_run() {
+    let r = rig(json!({ "paused": true }));
+    assert_eq!(
+        r.c.listen(listen_for(5, true, "")).await,
+        Err("Vocalis is paused".to_string())
+    );
+    let r = rig(json!({}));
+    assert!(
+        r.c.listen(listen_for(5, true, "loud"))
+            .await
+            .unwrap_err()
+            .contains("Unknown style")
+    );
+    // Busy with the person's own dictation.
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    assert!(
+        r.c.listen(listen_for(5, true, ""))
+            .await
+            .unwrap_err()
+            .contains("busy")
+    );
+    r.c.cancel(true);
+    // Cancelled with Esc while recording.
+    let r = rig(json!({}));
+    r.arm_speech(pcm_pattern(&[(0.5, 7.0)], 7.0));
+    let c = r.c.clone();
+    let job = tokio::spawn(async move { c.listen(listen_for(30, false, "")).await });
+    while !r.c.is_recording() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    r.c.cancel(true);
+    assert!(job.await.unwrap().unwrap_err().contains("cancelled"));
+    // A failed request: its message goes back.
+    let r = rig(json!({ "silenceStopSeconds": 3 }));
+    r.arm_speech(pcm_pattern(&[(0.5, 2.0)], 7.0));
+    r.live("hello");
+    r.queue(err("Your API key was rejected", Kind::Auth));
+    r.queue(err("Your API key was rejected", Kind::Auth));
+    // As in any dictation, the live words come back, marked partial.
+    assert_eq!(
+        r.c.listen(listen_for(30, true, "")).await,
+        Ok("hello".to_string())
+    );
+    assert_eq!(r.history()[0].status, "partial");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_time_limit_itself_ends_a_dictation_and_it_is_written() {
+    // The timer stops the recording; stopping used to abort the timer, which
+    // was the very task doing the stop, and the dictation was lost.
+    let r = rig(json!({}));
+    r.arm_speech(pcm_pattern(&[(0.5, 7.0)], 7.0));
+    r.live("long talk");
+    r.queue(text("Long talk."));
+    let got = tokio::time::timeout(
+        Duration::from_secs(10),
+        r.c.listen(listen_for(1, false, "")),
+    )
+    .await;
+    assert_eq!(got.expect("not stuck"), Ok("Long talk.".to_string()));
+    assert_eq!(r.history().len(), 1);
+}

@@ -155,6 +155,7 @@ pub fn defaults() -> Settings {
         field_context: false,
         inline_commands: false,
         question_tone: false,
+        local_api: false,
         trailing_space: true,
         sounds: true,
         live_preview: true,
@@ -475,7 +476,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 18] = [
+    let bools: [(&str, &mut bool); 19] = [
         ("cleanup", &mut s.cleanup),
         ("openaiAudio", &mut s.openai_audio),
         ("restoreClipboard", &mut s.restore_clipboard),
@@ -483,6 +484,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
         ("fieldContext", &mut s.field_context),
         ("inlineCommands", &mut s.inline_commands),
         ("questionTone", &mut s.question_tone),
+        ("localApi", &mut s.local_api),
         ("trailingSpace", &mut s.trailing_space),
         ("sounds", &mut s.sounds),
         ("livePreview", &mut s.live_preview),

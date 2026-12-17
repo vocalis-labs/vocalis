@@ -12,6 +12,8 @@ Run Vocalis.exe. No installation is needed.
 - If you turn on "Start with Windows", keep Vocalis.exe in a folder that
   will not move. New versions are not installed automatically; download
   them from the Releases page.
+- vocalis.cmd runs the command line (vocalis.cmd help) for scripts and
+  AI agents; turn on Settings > Local access for scripts and AI agents.
 
 Source code, documentation and help: https://github.com/vocalis-labs/vocalis
 License: MIT (see LICENSE.txt)

@@ -5,6 +5,7 @@ mod active_app;
 mod audio;
 mod backup;
 mod bn_itn;
+mod cli;
 mod compat;
 mod context;
 mod controller;
@@ -18,6 +19,7 @@ mod i18n;
 mod input;
 mod lang;
 mod live;
+mod local_api;
 mod memory;
 mod mics;
 mod people;
@@ -86,6 +88,84 @@ struct AppState {
     hotkeys: Option<Hotkeys>,
     data_dir: PathBuf,
     setup_rec: Mutex<Option<SetupRec>>,
+    /// Local access for scripts and AI agents, while it is on.
+    local_api: Mutex<Option<local_api::Server>>,
+}
+
+/// What the local access answers with: the controller, and file
+/// transcription without the window.
+struct ApiBackend {
+    app: AppHandle,
+}
+
+impl local_api::Backend for ApiBackend {
+    fn listen(&self, l: controller::Listen) -> local_api::BoxFuture<Result<String, String>> {
+        let c = state(&self.app).controller.clone();
+        Box::pin(async move { c.listen(l).await })
+    }
+
+    fn transcribe(
+        &self,
+        path: PathBuf,
+        times: bool,
+        speakers: bool,
+    ) -> local_api::BoxFuture<Result<String, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let file = transcribe::check(&path)?;
+            let (key, model, system) = transcribe_setup(&app, speakers);
+            if key.is_empty() {
+                return Err("Add your Gemini API key in Vocalis first".into());
+            }
+            let cancel = gemini::Cancel::default();
+            let raw = transcribe::run(&key, &model, &file, &system, &cancel, |_| {})
+                .await
+                .map_err(|e| e.message)?;
+            Ok(transcribe::text(&transcribe::parse(&raw), times))
+        })
+    }
+}
+
+/// Turns local access on or off to match the setting.
+async fn apply_local_api(app: &AppHandle, on: bool) {
+    let st = state(app);
+    let running = st.local_api.lock().unwrap().is_some();
+    if on && !running {
+        let backend = Arc::new(ApiBackend { app: app.clone() });
+        match local_api::Server::start(&st.data_dir, backend).await {
+            Ok(server) => {
+                let mut slot = st.local_api.lock().unwrap();
+                match slot.as_ref() {
+                    // Turned on twice at once: keep the first.
+                    Some(_) => server.stop(),
+                    None => *slot = Some(server),
+                }
+            }
+            Err(_) => TauriUi.flash("error", "Local access could not start"),
+        }
+    } else if !on && let Some(server) = st.local_api.lock().unwrap().take() {
+        server.stop();
+    }
+}
+
+/// The key, model and instructions for transcribing a file.
+fn transcribe_setup(app: &AppHandle, speakers: bool) -> (String, String, String) {
+    let app_state = state(app);
+    let st = app_state.store.lock().unwrap();
+    let s = st.settings();
+    let words: Vec<String> = s
+        .dictionary
+        .iter()
+        .take(200)
+        .cloned()
+        .chain(terms::pack_words(&s.dictionary, &s.term_packs))
+        .collect();
+    let names = lang::language_names(&s.languages);
+    (
+        st.api_key().to_string(),
+        s.text_model.clone(),
+        transcribe::system_prompt(&names, &words, speakers),
+    )
 }
 
 struct Shared {
@@ -776,6 +856,9 @@ fn before_exit(app: &AppHandle) {
         h.shutdown();
     }
     st.store.lock().unwrap().flush();
+    if let Some(server) = st.local_api.lock().unwrap().take() {
+        server.stop();
+    }
 }
 
 // ---------- commands ----------
@@ -806,7 +889,19 @@ fn app_state_json(app: &AppHandle) -> Value {
         "failedCount": store.failed_count(),
         "update": update::status(),
         "dataDir": st.data_dir.to_string_lossy(),
+        "localApi": local_api_json(&st),
         "uiLanguages": i18n::LANGUAGES.iter().map(|(code, _, name)| json!([code, name])).collect::<Vec<_>>(),
+    })
+}
+
+/// Whether local access is running, and how to call it from this install.
+fn local_api_json(st: &AppState) -> Value {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let cmd = exe.with_file_name("vocalis.cmd");
+    json!({
+        "running": st.local_api.lock().unwrap().is_some(),
+        "exe": exe.to_string_lossy(),
+        "cmd": if cmd.exists() { json!(cmd.to_string_lossy()) } else { Value::Null },
     })
 }
 
@@ -855,6 +950,9 @@ async fn save_settings(
         let look = pill::resolve(&s.pill);
         *shared().pill.lock().unwrap() = look.clone();
         let _ = app.emit_to("overlay", "ov:look", &look);
+    }
+    if partial.get("localApi").is_some() {
+        apply_local_api(&app, s.local_api).await;
     }
     if partial.get("launchAtLogin").is_some() {
         let (a, on) = (app.clone(), s.launch_at_login);
@@ -1892,24 +1990,7 @@ async fn file_transcribe(
     speakers: bool,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
-    let app_state = state(&app);
-    let (key, model, system) = {
-        let st = app_state.store.lock().unwrap();
-        let s = st.settings();
-        let words: Vec<String> = s
-            .dictionary
-            .iter()
-            .take(200)
-            .cloned()
-            .chain(terms::pack_words(&s.dictionary, &s.term_packs))
-            .collect();
-        let names = lang::language_names(&s.languages);
-        (
-            st.api_key().to_string(),
-            s.text_model.clone(),
-            transcribe::system_prompt(&names, &words, speakers),
-        )
-    };
+    let (key, model, system) = transcribe_setup(&app, speakers);
     if key.is_empty() {
         return Ok(json!({ "ok": false, "error": "Add your Gemini API key in Settings" }));
     }
@@ -2446,6 +2527,15 @@ fn apply_startup(app: &AppHandle, on: bool) {
 }
 
 fn main() {
+    // `vocalis listen`, `vocalis transcribe`, `vocalis mcp`: a command-line
+    // tool that asks the running app, never a second app.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| cli::is_command(a)) {
+        if args[0] != "mcp" {
+            cli::attach_console();
+        }
+        std::process::exit(cli::run(&args));
+    }
     let hidden = std::env::args().any(|a| a == "--hidden");
     tauri::Builder::default()
         // No raw keyboard input for the windows: Windows does not call the
@@ -2510,7 +2600,14 @@ fn main() {
                 }
             };
             let controller = Controller::new(store.clone(), Arc::new(RealNative { hotkeys: hk.clone() }), Arc::new(GeminiAi), Arc::new(TauriUi));
-            app.manage(AppState { store: store.clone(), controller: controller.clone(), hotkeys: hk, data_dir: data_dir.clone(), setup_rec: Mutex::new(None) });
+            app.manage(AppState { store: store.clone(), controller: controller.clone(), hotkeys: hk, data_dir: data_dir.clone(), setup_rec: Mutex::new(None), local_api: Mutex::new(None) });
+            // Local access for scripts and AI agents; a token file left by a
+            // crash goes either way.
+            let _ = std::fs::remove_file(data_dir.join(local_api::INFO_FILE));
+            if settings.local_api {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move { apply_local_api(&h, true).await });
+            }
 
             // Hotkeys drive the controller.
             let c = controller.clone();
@@ -2629,7 +2726,11 @@ fn main() {
                 api.prevent_exit();
             }
             if let tauri::RunEvent::Exit = event {
-                state(app).store.lock().unwrap().flush();
+                let st = state(app);
+                st.store.lock().unwrap().flush();
+                if let Some(server) = st.local_api.lock().unwrap().take() {
+                    server.stop();
+                }
             }
         });
 }

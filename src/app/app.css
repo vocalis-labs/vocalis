@@ -1275,6 +1275,8 @@ p {
 }
 
 .head-actions { display: flex; gap: 8px; }
+.snippet-row { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-width: 0; }
+.snippet { flex: 1; min-width: 0; font-family: var(--mono, monospace); font-size: 12px; padding: 6px 8px; border: 1px solid var(--line, #ddd); border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
 .kbd-static { font-family: var(--mono, monospace); font-size: 12px; padding: 4px 8px; border: 1px solid var(--line, #ddd); border-radius: 6px; color: var(--muted, #666); white-space: nowrap; }
 
 /* Updates: status text beside its button */
