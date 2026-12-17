@@ -157,6 +157,9 @@ pub struct Settings {
     /// A dictation that starts with "Vocalis," is a command (off by default).
     #[serde(default)]
     pub inline_commands: bool,
+    /// A voice rising at the end may make a question mark (off by default).
+    #[serde(default)]
+    pub question_tone: bool,
     pub trailing_space: bool,
     pub sounds: bool,
     pub live_preview: bool,

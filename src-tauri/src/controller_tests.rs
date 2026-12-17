@@ -3396,3 +3396,70 @@ async fn with_inline_commands_on_the_name_is_in_the_vocabulary() {
     off.dictate("dictate").await;
     assert!(!off.ai.lives.lock().unwrap()[0].contains(&"Vocalis".to_string()));
 }
+
+/// A voice that holds around 140 Hz, then glides to `to` Hz over its last
+/// 0.4 s, followed by a short silence (see `prosody`).
+fn tone(to: f32) -> Vec<u8> {
+    let rate = 16_000.0f32;
+    let mut phase = 0.0f32;
+    let mut out = Vec::new();
+    for i in 0..32_000 {
+        let t = i as f32 / rate;
+        let base = 140.0 + 8.0 * (t * 5.0).sin();
+        let hz = if t < 1.6 {
+            base
+        } else {
+            base + (to - base) * (t - 1.6) / 0.4
+        };
+        phase += std::f32::consts::TAU * hz / rate;
+        let v = 6000.0 * phase.sin() + 3000.0 * (2.0 * phase).sin() + 1500.0 * (3.0 * phase).sin();
+        out.extend_from_slice(&(v as i16).to_le_bytes());
+    }
+    out.extend(std::iter::repeat_n(0u8, 16_000));
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rising_voice_asks_for_a_question_mark_only_with_the_setting_on() {
+    for (settings, pcm, want) in [
+        (
+            json!({ "streamTyping": false, "questionTone": true }),
+            tone(210.0),
+            true,
+        ),
+        (
+            json!({ "streamTyping": false, "questionTone": true }),
+            tone(100.0),
+            false,
+        ),
+        (json!({ "streamTyping": false }), tone(210.0), false),
+    ] {
+        let r = rig(settings);
+        r.arm_speech(pcm);
+        r.live("you are coming tomorrow");
+        r.queue(text("You are coming tomorrow?"));
+        r.c.start("dictate", false);
+        r.c.stop().await;
+        let calls = r.calls();
+        assert_eq!(calls[0].0.contains("TONE:"), want, "{}", calls[0].0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_phrase_typed_while_talking_is_heard_for_its_own_tone() {
+    // Hands-free: a phrase that rises, a pause, then one that falls.
+    let mut pcm = tone(210.0);
+    // A pause long enough to end the phrase (more than 0.7 s).
+    pcm.extend(std::iter::repeat_n(0u8, 32_000));
+    pcm.extend(tone(100.0));
+    let r = rig(json!({ "questionTone": true }));
+    r.arm_speech(pcm);
+    r.queue(text("You are coming?"));
+    r.queue(text("We leave at six."));
+    r.c.start("dictate", true);
+    r.wait_screen("You are coming? ").await;
+    r.c.stop().await;
+    let calls = r.calls();
+    assert!(calls[0].0.contains("TONE:"), "the first phrase rose");
+    assert!(!calls[1].0.contains("TONE:"), "the second fell");
+}
