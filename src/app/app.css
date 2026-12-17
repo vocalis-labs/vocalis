@@ -400,6 +400,8 @@ p {
 /* Segmented control */
 .seg {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   padding: 3px;
   gap: 2px;
   border-radius: 10px;
@@ -880,6 +882,24 @@ p {
 }
 .set .ctl.left {
   justify-content: flex-start;
+}
+/* A row with a choice group: the choices sit beside the text when they fit
+   and move under it when they don't (a 300px column made them spill over
+   the text). */
+.set:not(.stack):has(> .ctl > .seg) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 24px;
+  row-gap: 10px;
+}
+.set:not(.stack):has(> .ctl > .seg) > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.set:not(.stack):has(> .ctl > .seg) > .ctl {
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 .key-state {
   display: flex;
