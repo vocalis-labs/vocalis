@@ -8,6 +8,12 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- Settings rows with many choices (Write the result in, Bangla address and
+  form, English words inside Bangla or Hindi) no longer draw their buttons
+  over the row's text. The choices sit beside the text when they fit and
+  move under it when they don't, at every window size (#164).
+
 ## [1.14.0] - 2026-12-16
 
 ### Added
