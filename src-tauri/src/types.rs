@@ -77,6 +77,10 @@ pub struct AppMode {
     pub bn_form: String,
     #[serde(default)]
     pub english_words: String,
+    /// Words to spell right in this Mode, added to the Dictionary while it
+    /// applies (from a recipe, or typed in).
+    #[serde(default)]
+    pub words: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

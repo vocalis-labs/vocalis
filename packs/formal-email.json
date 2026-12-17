@@ -1,0 +1,27 @@
+{
+  "vocalisRecipe": 1,
+  "name": "Formal email",
+  "description": "Emails in a polite, professional tone: a greeting, short paragraphs and a closing line.",
+  "style": "formal",
+  "instructions": "Write it as an email body: a greeting line, then short paragraphs, then a polite closing line when one fits. Keep every fact, name, date and number exactly as said. Never add a signature, a name or a promise that was not said.",
+  "examples": [
+    {
+      "said": "hi rahim just checking if you got the invoice i sent on monday let me know",
+      "written": "Dear Rahim,\n\nI am writing to check whether you received the invoice I sent on Monday. Please let me know.\n\nKind regards,"
+    }
+  ],
+  "apps": [
+    {
+      "match": "OUTLOOK.EXE",
+      "field": "process"
+    },
+    {
+      "match": "olk.exe",
+      "field": "process"
+    },
+    {
+      "match": "Gmail",
+      "field": "title"
+    }
+  ]
+}

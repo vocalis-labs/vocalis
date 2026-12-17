@@ -1,0 +1,22 @@
+{
+  "vocalisRecipe": 1,
+  "name": "Commit messages",
+  "description": "Git commit messages: what you said, with the first verb in the imperative and a body if you said more.",
+  "instructions": "Turn what was said into a git commit message with as few changes as possible. Put the first verb in the imperative (\"fixed\" becomes \"Fix\", \"added\" becomes \"Add\") and leave out the full stop at the end of the first line. If more than one sentence was said, the first is the summary and the rest go after a blank line. Keep every other word as said and add nothing: no reason, cause or detail of your own. If the speech stops in the middle of a sentence, stop there too. Keep code names, file names and numbers exactly as said.",
+  "examples": [
+    {
+      "said": "added a retry to the upload because the server drops large files sometimes",
+      "written": "Add a retry to the upload because the server drops large files sometimes"
+    }
+  ],
+  "apps": [
+    {
+      "match": "COMMIT_EDITMSG",
+      "field": "title"
+    },
+    {
+      "match": "GitHub Desktop",
+      "field": "title"
+    }
+  ]
+}

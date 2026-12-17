@@ -320,6 +320,14 @@ fn apply_mode(st: &mut Settings, m: &AppMode) {
         // "hello " would be sent with its space.
         st.trailing_space = false;
     }
+    // First, so a long Dictionary does not push them out of the prompt.
+    let fresh: Vec<String> = m
+        .words
+        .iter()
+        .filter(|w| !st.dictionary.iter().any(|d| d.eq_ignore_ascii_case(w)))
+        .cloned()
+        .collect();
+    st.dictionary.splice(0..0, fresh);
 }
 
 /// Whether the dictation's Mode is an Ask Mode: what is said is a question,
@@ -373,6 +381,7 @@ fn style_only(style: &str) -> AppMode {
         bn_address: String::new(),
         bn_form: String::new(),
         english_words: String::new(),
+        words: Vec::new(),
     }
 }
 

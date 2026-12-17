@@ -75,6 +75,11 @@ files and keeps one model loaded at a time. See
 - The only network destinations are the Gemini API, the writing provider
   the person chose in Settings (if not Gemini; `providers.rs`), and, for
   updates, the project's GitHub Releases.
+- `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
+  no code. It becomes a Mode only through `store::clean_mode`, the check every
+  saved Mode passes, after the person has seen what it sets. Its text has the
+  data-block tags removed (`prompts::fence`), and it cannot set the model,
+  the shortcut or the insert method.
 
 ## Updates
 

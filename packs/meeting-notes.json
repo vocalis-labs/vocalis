@@ -1,0 +1,26 @@
+{
+  "vocalisRecipe": 1,
+  "name": "Meeting notes",
+  "description": "Rambling meeting talk turned into short bullet points, with action items last.",
+  "instructions": "Write notes as short bullet points, one idea per point, starting each with \"- \". Keep names, numbers and dates exactly as said. If tasks were mentioned, put them last under the line \"Action items:\", each starting with the person's name when one was said. Leave out filler and repetition, but never add anything that was not said.",
+  "examples": [
+    {
+      "said": "okay so we agreed the launch moves to the fifteenth and uh nadia will update the slides and i'll email the client",
+      "written": "- The launch moves to the 15th.\nAction items:\n- Nadia: update the slides.\n- Email the client."
+    }
+  ],
+  "apps": [
+    {
+      "match": "Notion.exe",
+      "field": "process"
+    },
+    {
+      "match": "ONENOTE.EXE",
+      "field": "process"
+    },
+    {
+      "match": "Obsidian.exe",
+      "field": "process"
+    }
+  ]
+}

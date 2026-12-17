@@ -1,0 +1,22 @@
+{
+  "vocalisRecipe": 1,
+  "name": "Casual chat (Banglish)",
+  "description": "Short, friendly chat messages in Banglish, for WhatsApp, Messenger and Telegram.",
+  "style": "casual",
+  "outputLanguage": "banglish",
+  "instructions": "Keep it short and friendly, like a chat message. No greeting or sign-off unless one was said. Keep English words in English. Never add anything that was not said.",
+  "apps": [
+    {
+      "match": "WhatsApp",
+      "field": "title"
+    },
+    {
+      "match": "Messenger",
+      "field": "title"
+    },
+    {
+      "match": "Telegram.exe",
+      "field": "process"
+    }
+  ]
+}

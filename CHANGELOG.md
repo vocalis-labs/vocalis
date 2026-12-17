@@ -8,6 +8,17 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Recipes** (Settings > Modes > Recipes): ready-made Modes for email,
+  Bangla office letters, meeting notes, commit messages, Banglish chat and
+  clinical notes, or a Mode someone shared as a file. A recipe holds no
+  code. You see everything it sets before it is added, and it never picks
+  the model, the shortcut or how text goes in.
+- **Save as recipe** on every Mode, to share it as a small file. Its
+  shortcut and model stay on your PC.
+- **Words to spell right** in a Mode: names and terms that join the
+  Dictionary while that Mode is used.
+
 ## [1.25.0] - 2026-12-17
 
 ### Added
