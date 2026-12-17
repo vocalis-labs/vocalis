@@ -176,6 +176,8 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
   key and clean-up or translation is on. The engine and models are downloaded once from
   GitHub (vocalis-labs/vocalis) and Hugging Face, pinned to fixed versions and checked
   against SHA-256 hashes built into Vocalis.
+- With Automatic, the recording goes to Gemini first, as below; when Gemini fails, the same
+  recording is written on your PC and sent nowhere else.
 - Otherwise, audio and text go only to Google's Gemini API, using your API key, under
   [Google's terms](https://ai.google.dev/gemini-api/terms). With a free key Google may use
   the data to improve its products; use a paid key if that matters to you.

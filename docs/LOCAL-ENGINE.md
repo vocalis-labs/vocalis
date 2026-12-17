@@ -19,6 +19,28 @@ recording to stay on their PC, who are offline, or who have no API key.
 | Languages | 100+ | 99 (Whisper's list); measured good for English and Bangla |
 | File transcription, Ask Mode, commands | Gemini | Gemini |
 
+## Automatic
+
+**Settings > Speech to text > Automatic** uses Gemini as usual, live caption
+included. The same recording is written on this PC instead when Gemini:
+
+- cannot be reached (no internet),
+- is out of quota or refuses the key,
+- fails on its side, or
+- has not answered 10 seconds after you stop.
+
+The recording still went to Gemini first; once Gemini fails, it goes nowhere
+else. History marks such a dictation with the engine `local-fallback`. When
+Gemini could not be reached at all, the text is typed as heard; otherwise the
+writing model tidies the local text as in a local dictation. Without a Gemini
+key, Automatic writes everything on this PC. It needs a downloaded model; with
+none, a failure is reported as it is with Gemini. Spoken commands still need
+Gemini. The local model is loaded only when it is needed, so Automatic costs no
+memory while Gemini works.
+
+Leaving On this PC or Automatic for Gemini keeps the downloaded files;
+Settings then shows how much space they take and a button that deletes them.
+
 A spoken command is written on your PC first; only its text goes to the
 writing model. If the local engine cannot write a dictation (the model is not
 downloaded, say), Vocalis shows the error. It never sends the recording to

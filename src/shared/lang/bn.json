@@ -812,7 +812,6 @@
   "Gemini": "Gemini",
   "Your voice goes to Gemini, which writes it as you speak. Needs an API key and the internet. Recommended.": "আপনার কণ্ঠ Gemini-তে যায়, যা বলার সঙ্গে সঙ্গে লিখে দেয়। API কী আর ইন্টারনেট লাগে। প্রস্তাবিত।",
   "On this PC": "এই পিসিতে",
-  "Whisper writes your voice on this computer after you stop: the recording never leaves it, and it works without the internet or a key. With a key, only the text goes to the writing model for clean-up and translation.": "থামার পর Whisper এই কম্পিউটারেই আপনার কণ্ঠ লেখে: রেকর্ডিং কখনো বাইরে যায় না, আর ইন্টারনেট বা কী ছাড়াই চলে। কী থাকলে শুধু লেখাটা গোছানো আর অনুবাদের জন্য লেখার মডেলে যায়।",
   "Whisper tiny": "Whisper tiny",
   "The fastest, for very old PCs. Makes more mistakes.": "সবচেয়ে দ্রুত, খুব পুরোনো পিসির জন্য। ভুল বেশি হয়।",
   "Whisper base": "Whisper base",
@@ -870,5 +869,13 @@
   "Most accurate, for strong PCs": "সবচেয়ে নির্ভুল, শক্তিশালী পিসির জন্য",
   "More languages": "আরও ভাষা",
   "Needs more memory than this PC has.": "এই পিসির চেয়ে বেশি মেমরি লাগে।",
-  "1,600 languages, for languages Whisper does not know. Slower, and weak for Bangla.": "১,৬০০ ভাষা, Whisper যেসব ভাষা জানে না সেগুলোর জন্য। ধীর, বাংলায় দুর্বল।"
+  "1,600 languages, for languages Whisper does not know. Slower, and weak for Bangla.": "১,৬০০ ভাষা, Whisper যেসব ভাষা জানে না সেগুলোর জন্য। ধীর, বাংলায় দুর্বল।",
+  "A model on this computer writes your voice after you stop: the recording never leaves it, and it works without the internet or a key. With a key, only the text goes to the writing model for clean-up and translation.": "আপনি থামার পর এই কম্পিউটারের একটি মডেল আপনার কথা লেখে: রেকর্ডিং কখনো এর বাইরে যায় না, আর ইন্টারনেট বা কী ছাড়াই চলে। কী থাকলে শুধু লেখাটি গোছানো ও অনুবাদের জন্য লেখার মডেলে যায়।",
+  "Automatic": "স্বয়ংক্রিয়",
+  "Gemini first. When Gemini is offline, out of quota, refuses the key or takes over 10 seconds, the same recording is written on this PC instead, and History marks it. Without a key, everything is written on this PC. Needs a downloaded model.": "প্রথমে Gemini। Gemini অফলাইন থাকলে, কোটা শেষ হলে, কী গ্রহণ না করলে বা ১০ সেকেন্ডের বেশি লাগলে একই রেকর্ডিং এই পিসিতে লেখা হয়, আর History তা চিহ্নিত করে। কী না থাকলে সবকিছু এই পিসিতে লেখা হয়। একটি ডাউনলোড করা মডেল লাগে।",
+  "Files on this PC": "এই পিসিতে থাকা ফাইল",
+  "{n} local models, {size}. Not used while Gemini writes your voice.": "{n}টি লোকাল মডেল, {size}। Gemini আপনার কথা লেখার সময় এগুলো ব্যবহার হয় না।",
+  "Delete them": "মুছে ফেলুন",
+  "Delete the local models?": "লোকাল মডেলগুলো মুছবেন?",
+  "{size} of downloaded models go. On this PC and Automatic need a model again before they can write.": "{size} ডাউনলোড করা মডেল মুছে যাবে। \"এই পিসিতে\" আর \"স্বয়ংক্রিয়\" আবার লিখতে হলে আগে একটি মডেল লাগবে।"
 }

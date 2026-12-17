@@ -8,6 +8,16 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Automatic speech to text** (Settings > Speech to text > Automatic):
+  Gemini first, with the live caption. When Gemini is offline, out of quota,
+  refuses the key, fails or takes over 10 seconds after you stop, the same
+  recording is written on this PC instead, and History marks it
+  `local-fallback`. Without a key, everything is written on this PC. Needs a
+  downloaded local model.
+- Back on Gemini, Settings shows the space the downloaded local models take
+  and deletes them on request.
+
 ## [1.23.0] - 2026-12-17
 
 ### Added

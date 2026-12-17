@@ -55,7 +55,8 @@ pub const INSERT_METHODS: &[&str] = &["type", "paste"];
 /// A Mode can also answer what is said as a question, in a card ("ask").
 pub const MODE_INSERT_METHODS: &[&str] = &["type", "paste", "ask"];
 pub const PROVIDERS: &[&str] = &["gemini", "openai", "anthropic"];
-pub const SPEECH_ENGINES: &[&str] = &["gemini", "local"];
+/// "auto": Gemini first, this PC when Gemini fails or there is no key.
+pub const SPEECH_ENGINES: &[&str] = &["gemini", "local", "auto"];
 /// The local models one can choose; "" is Automatic (see `local::route`).
 pub const LOCAL_MODELS: &[&str] = &[
     "",

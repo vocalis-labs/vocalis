@@ -607,6 +607,114 @@ async fn a_missing_local_model_fails_without_falling_back_to_gemini() {
     assert_eq!(r.c.status(), "idle");
 }
 
+// ---------- Automatic: Gemini first, this PC when it fails ----------
+
+fn auto_rig(local: Option<&str>) -> Rig {
+    let r = rig(json!({ "speechEngine": "auto", "localModel": "whisper-base" }));
+    if let Some(t) = local {
+        r.ai.local_next.lock().unwrap().push_back(Ok(t.to_string()));
+    }
+    r
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_uses_gemini_while_it_works() {
+    let r = auto_rig(Some("from this pc"));
+    r.live("");
+    r.queue(text("From Gemini."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["From Gemini. "]);
+    assert!(r.ai.local_jobs.lock().unwrap().is_empty());
+    assert_ne!(r.history()[0].engine, "local-fallback");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_writes_on_this_pc_when_gemini_is_offline() {
+    let r = auto_rig(Some("written here"));
+    r.live("");
+    r.queue(err("No internet connection", Kind::Network));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["written here "]);
+    assert_eq!(r.ai.local_jobs.lock().unwrap().len(), 1);
+    // Offline: the text is typed as heard, without asking Gemini again.
+    assert_eq!(r.calls().len(), 1);
+    let h = &r.history()[0];
+    assert_eq!(h.engine, "local-fallback");
+    assert_eq!(h.status, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_writes_on_this_pc_when_only_the_cleanup_cannot_reach_gemini() {
+    let r = auto_rig(Some("the meeting moved to three"));
+    r.live("the meating moved to tree");
+    r.queue(err("No internet connection", Kind::Network));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["the meeting moved to three "]);
+    let h = &r.history()[0];
+    assert_eq!(h.engine, "local-fallback");
+    assert_eq!(h.status, "ok");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_still_tidies_the_local_text_when_only_the_audio_failed() {
+    let r = auto_rig(Some("um send it today"));
+    r.live("");
+    r.queue(err("Free-tier limit reached", Kind::Quota));
+    r.queue(text("Send it today."));
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["Send it today. "]);
+    let calls = r.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(
+        !calls[1].1.iter().any(is_audio),
+        "the second request has the text only"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_does_not_wait_long_for_a_slow_gemini() {
+    let r = auto_rig(Some("not waiting"));
+    r.live("");
+    let (_hold, gate) = oneshot::channel();
+    r.queue(Reply::Gate(gate));
+    let t = Instant::now();
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["not waiting "]);
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(r.history()[0].engine, "local-fallback");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_without_a_key_starts_on_this_pc() {
+    let r = auto_rig(Some("no key needed"));
+    r.store.lock().unwrap().clear_api_key();
+    r.dictate("dictate").await;
+    assert_eq!(r.inserted(), vec!["no key needed "]);
+    assert!(r.calls().is_empty());
+    assert!(r.ai.lives.lock().unwrap().is_empty(), "no live stream");
+    assert!(!r.ui.has("need-key"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_without_a_local_model_fails_as_gemini_does() {
+    let r = auto_rig(None);
+    r.live("");
+    r.queue(err("No internet connection", Kind::Network));
+    r.dictate("dictate").await;
+    assert!(r.inserted().is_empty());
+    assert_eq!(r.history()[0].status, "failed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_does_not_retry_a_blocked_answer_on_this_pc() {
+    let r = auto_rig(Some("should not be used"));
+    r.live("");
+    r.queue(err("Blocked", Kind::Blocked));
+    r.dictate("dictate").await;
+    assert!(r.ai.local_jobs.lock().unwrap().is_empty());
+    assert!(r.inserted().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_local_engine_gets_the_languages_and_the_dictionary() {
     let r = local_rig(
