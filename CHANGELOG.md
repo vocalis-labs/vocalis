@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-17
+
 ### Fixed
 - Settings rows with many choices (Write the result in, Bangla address and
   form, English words inside Bangla or Hindi) no longer draw their buttons
@@ -357,7 +359,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.14.1...HEAD
+[1.14.1]: https://github.com/vocalis-labs/vocalis/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/vocalis-labs/vocalis/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/vocalis-labs/vocalis/compare/v1.11.0...v1.12.0
