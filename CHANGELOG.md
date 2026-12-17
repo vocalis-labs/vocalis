@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-17
+
 ### Added
 - **Ask Mode**: a Mode whose shortcut answers a spoken question instead of
   typing it. Gemini answers with Google Search in a small card near the
@@ -383,7 +385,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/vocalis-labs/vocalis/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/vocalis-labs/vocalis/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/vocalis-labs/vocalis/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/vocalis-labs/vocalis/compare/v1.13.0...v1.14.0
