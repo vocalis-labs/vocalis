@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-17
+
 ### Added
 - **Question marks from your tone** (Settings, off by default): when your
   voice rises at the end, as in "You're coming tomorrow?", a sentence that
@@ -408,7 +410,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.17.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/vocalis-labs/vocalis/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/vocalis-labs/vocalis/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/vocalis-labs/vocalis/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/vocalis-labs/vocalis/compare/v1.14.1...v1.15.0
