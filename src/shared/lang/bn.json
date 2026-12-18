@@ -992,5 +992,9 @@
   "Shortcuts that switch away from the app are not allowed.": "অ্যাপ থেকে সরিয়ে নেয় এমন শর্টকাট চলবে না।",
   "A text step is empty.": "একটা লেখার ধাপ ফাঁকা।",
   "A text step can have up to 500 characters.": "একটা লেখার ধাপে সর্বোচ্চ ৫০০ অক্ষর থাকতে পারে।",
-  "A wait is between 0.05 and 5 seconds.": "অপেক্ষা ০.০৫ থেকে ৫ সেকেন্ডের মধ্যে হবে।"
+  "A wait is between 0.05 and 5 seconds.": "অপেক্ষা ০.০৫ থেকে ৫ সেকেন্ডের মধ্যে হবে।",
+  "Save report": "রিপোর্ট সেভ করুন",
+  "Report saved. Attach it to your bug report.": "রিপোর্ট সেভ হয়েছে। বাগ রিপোর্টের সঙ্গে এটি যুক্ত করুন।",
+  "Save diagnostic report": "ডায়াগনস্টিক রিপোর্ট সেভ করুন",
+  "Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.": "\"রিপোর্ট সেভ করুন\" চেকগুলো চালিয়ে সেগুলো সময়ের হিসাব, আপনার পিসি ও সেটিংসসহ একটি ফাইলে রাখে, যা আপনি নিজে বাগ রিপোর্টে যুক্ত করবেন। এতে কখনো বলা লেখা, key, শব্দতালিকা, snippet, Mode, অ্যাপের নাম বা উইন্ডোর শিরোনাম থাকে না।"
 }

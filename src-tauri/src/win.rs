@@ -236,3 +236,24 @@ pub fn error_box(text: &str) {
         )
     };
 }
+
+/// The Windows version and build, such as "10.0.26100", for a bug report.
+/// `RtlGetVersion` reports the real version; `GetVersionExW` reports 6.2 to
+/// a program whose manifest does not list Windows 10.
+pub fn windows_version() -> String {
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut v = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `v` is a valid OSVERSIONINFOW with its size set, which is all
+    // the call reads; it only writes inside it.
+    if unsafe { RtlGetVersion(&mut v) } != 0 {
+        return String::new();
+    }
+    format!(
+        "{}.{}.{}",
+        v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber
+    )
+}

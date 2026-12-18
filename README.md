@@ -144,7 +144,7 @@ colours, size, shape and place at the top or bottom of the screen.
 - Every recording is kept (encrypted) until it is typed; a failed dictation can be retried.
 - Works in browsers, Office, chat apps, terminals and code editors; pastes where an app mishandles typed keys.
 - Optional: mute music and videos while you dictate.
-- If Windows drops the keyboard hook (after sleep, say), Vocalis installs it again by itself. Settings > Diagnostics checks your key, models, microphone and shortcut.
+- If Windows drops the keyboard hook (after sleep, say), Vocalis installs it again by itself. Settings > Diagnostics checks your key, models, microphone and shortcut. Save report there writes those checks and your setup, with nothing personal, to a file to attach to a bug report.
 - Settings > Quality Lab compares the ways Vocalis can write your words, using dictations you corrected in History (with recordings kept), and shows each dictation beside your correction with the differences marked. It asks first, because the recordings are sent to Gemini again. The results show only on that page while Vocalis is open; nothing is saved.
 - In History, **Run again** writes one dictation again with another style or model and shows it beside the text it has now. It shows the rough cost and asks first; nothing is typed or saved.
 

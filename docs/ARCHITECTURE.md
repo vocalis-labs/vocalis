@@ -92,6 +92,11 @@ files and keeps one model loaded at a time. See
   Windows key, text, waits) and finds one by the whole dictation. They live
   in `macros.bin`, set only by the editor's `macros_save`, never by settings,
   backup, sync or the local API. `controller/spoken.rs` runs them.
+- `diagnostics.rs` builds the Diagnostics page and the saved report
+  (`diagnostics_save`). Settings enter the report only through the
+  `REPORT_SETTINGS` allowlist, so a new setting stays out until it is added;
+  lists are counted, never copied. The report is written where the person
+  picks and is never sent.
 - `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
   no code. It becomes a Mode only through `store::clean_mode`, the check every
   saved Mode passes, after the person has seen what it sets. Its text has the

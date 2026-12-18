@@ -469,7 +469,7 @@ fn memory() -> Option<(u64, u64)> {
 }
 
 /// Installed memory in GB, or 0 when Windows does not say.
-fn memory_gb() -> f64 {
+pub(crate) fn memory_gb() -> f64 {
     memory().map_or(0.0, |(total, _)| total as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
@@ -482,7 +482,7 @@ fn fits_in_memory(model_bytes: u64, free: u64) -> bool {
 
 /// Logical processors this process may run on: the processor mask when
 /// Windows gives one (a PC with up to 64), else what Rust reports.
-fn logical_cores() -> usize {
+pub(crate) fn logical_cores() -> usize {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask};
     let (mut mine, mut system) = (0usize, 0usize);
     let ok = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut mine, &mut system) };

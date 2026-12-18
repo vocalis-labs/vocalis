@@ -182,6 +182,79 @@ pub fn report(checks: [(&str, Value); 4], timings: &[Timing]) -> Value {
     Value::Object(out)
 }
 
+// ---------------------------------------------------------------- the saved report
+
+/// Settings that say how Vocalis is set up and hold nothing personal. An
+/// allowlist: a new setting stays out of the report until it is added here.
+/// Never the word lists, Modes and their text, keys, server addresses,
+/// microphone names or anything with a path.
+const REPORT_SETTINGS: &[&str] = &[
+    "engine",
+    "liveModel",
+    "textModel",
+    "provider",
+    "openaiModel",
+    "openaiAudio",
+    "anthropicModel",
+    "languages",
+    "outputLanguage",
+    "englishWords",
+    "cleanup",
+    "defaultStyle",
+    "termPacks",
+    "banglaDates",
+    "bnNumbers",
+    "learnFromEdits",
+    "historyEnabled",
+    "historyRetentionDays",
+    "keepAudio",
+    "audioRetentionDays",
+    "insertMethod",
+    "restoreClipboard",
+    "typingGuard",
+    "fieldContext",
+    "inlineCommands",
+    "historyLock",
+    "voiceCommands",
+    "questionTone",
+    "localApi",
+    "speechEngine",
+    "pauseDetection",
+    "localModel",
+    "trailingSpace",
+    "sounds",
+    "livePreview",
+    "streamTyping",
+    "muteAudio",
+    "launchAtLogin",
+    "uiLanguage",
+    "autoUpdate",
+    "maxRecordSeconds",
+    "silenceStopSeconds",
+    "toggleMode",
+    "paused",
+    "hotkeys",
+];
+
+/// A report the person saves and attaches to a bug report themselves.
+/// `settings` is the whole settings object; only `REPORT_SETTINGS` are kept.
+pub fn bundle(settings: &Value, facts: Value, checks: Value, timings: &[Timing]) -> Value {
+    let kept: serde_json::Map<String, Value> = REPORT_SETTINGS
+        .iter()
+        .filter_map(|k| settings.get(*k).map(|v| (k.to_string(), v.clone())))
+        .collect();
+    json!({
+        "kind": "vocalis-diagnostics",
+        "version": 1,
+        "about": "Made by Vocalis for a bug report. No dictated text, keys, word lists, snippets, Modes, app names, window titles or paths.",
+        "facts": facts,
+        "settings": kept,
+        "checks": checks,
+        "timings": timings,
+        "medianWaitMs": median_wait(timings),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +267,46 @@ mod tests {
             wait_ms: wait,
             engine: "hybrid".into(),
         }
+    }
+
+    #[test]
+    fn the_windows_version_is_the_real_one() {
+        let v = crate::win::windows_version();
+        let major: u32 = v.split('.').next().unwrap().parse().unwrap();
+        assert!(major >= 10, "{v}");
+    }
+
+    #[test]
+    fn the_report_keeps_only_harmless_settings() {
+        let mut settings = serde_json::to_value(crate::store::defaults()).unwrap();
+        settings["dictionary"] = json!(["Zentrix"]);
+        settings["snippets"] = json!([{ "trigger": "addr", "text": "House 7" }]);
+        settings["openaiBaseUrl"] = json!("http://10.0.0.5:8080/v1");
+        settings["micDeviceId"] = json!("Studio mic of Rahim");
+        let r = bundle(&settings, json!({ "app": "1.0" }), json!({}), &[t(500)]);
+        let text = r.to_string();
+        for secret in ["Zentrix", "House 7", "10.0.0.5", "Rahim"] {
+            assert!(!text.contains(secret), "{secret}");
+        }
+        let kept = r["settings"].as_object().unwrap();
+        assert!(kept.contains_key("speechEngine") && kept.contains_key("hotkeys"));
+        for gone in [
+            "dictionary",
+            "snippets",
+            "corrections",
+            "modes",
+            "appStyles",
+            "micDeviceId",
+            "openaiBaseUrl",
+            "pill",
+        ] {
+            assert!(!kept.contains_key(gone), "{gone}");
+        }
+        // Every name in the list is a real setting, so none is silently lost.
+        for k in REPORT_SETTINGS {
+            assert!(settings.get(*k).is_some(), "{k}");
+        }
+        assert_eq!(r["medianWaitMs"], 500);
     }
 
     fn state(v: &Value) -> &str {

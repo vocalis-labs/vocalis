@@ -1708,6 +1708,12 @@ async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdRes
         // Opening the page asks nothing from the network.
         return Ok(diagnostics::timings_only(&st.controller.timings()));
     }
+    Ok(run_checks(&app).await)
+}
+
+/// Runs the four checks; the model check asks Gemini for its list of models.
+async fn run_checks(app: &AppHandle) -> Value {
+    let st = state(app);
     let (key, has_key, text_model, live_model, mic) = {
         let s = st.store.lock().unwrap();
         let cfg = s.settings();
@@ -1735,7 +1741,7 @@ async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdRes
         Some((c, h)) => (Some(c), Some(h)),
         None => (None, None),
     };
-    Ok(diagnostics::report(
+    diagnostics::report(
         [
             ("key", diagnostics::key_check(has_key, &models)),
             (
@@ -1749,7 +1755,7 @@ async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdRes
             ("hook", diagnostics::hook_check(check, health)),
         ],
         &st.controller.timings(),
-    ))
+    )
 }
 
 // ---------- backup and restore ----------
@@ -1906,6 +1912,62 @@ async fn macros_save(app: AppHandle, window: WebviewWindow, list: Value) -> CmdR
         );
     }
     Ok(json!({ "ok": true, "macros": list }))
+}
+
+/// Saves a diagnostic report for a bug report: the checks (one request to
+/// Gemini for its models), the timings, the PC and how Vocalis is set up,
+/// with nothing personal. Nothing is sent anywhere.
+#[tauri::command]
+async fn diagnostics_save(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let checks = run_checks(&app).await;
+    let st = state(&app);
+    let (settings, facts) = {
+        let s = st.store.lock().unwrap();
+        let cfg = s.settings();
+        let facts = json!({
+            "app": env!("CARGO_PKG_VERSION"),
+            "windows": win::windows_version(),
+            "ramGb": (local::memory_gb() * 10.0).round() / 10.0,
+            "logicalCores": local::logical_cores(),
+            "encryption": s.encryption(),
+            "localModels": local::MODELS.iter().filter(|m| local::installed(m)).map(|m| m.id).collect::<Vec<_>>(),
+            "counts": {
+                "history": s.query_history("", usize::MAX).len(),
+                "failed": s.failed_count(),
+                "dictionary": cfg.dictionary.len(),
+                "snippets": cfg.snippets.len(),
+                "corrections": cfg.corrections.len(),
+                "modes": cfg.modes.len(),
+                "macros": s.macros().len(),
+            },
+            "createdAt": types::now_ms(),
+        });
+        (serde_json::to_value(cfg).unwrap_or_default(), facts)
+    };
+    let report = diagnostics::bundle(&settings, facts, checks, &st.controller.timings());
+    let body = serde_json::to_vec_pretty(&report).unwrap_or_default();
+    let dir = documents(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let title = i18n::tr(&ui_language(&app), "Save diagnostic report");
+    let picked = tokio::task::spawn_blocking(move || {
+        win::save_as(
+            owner as _,
+            &title,
+            &dir,
+            "Vocalis diagnostic report.json",
+            &[("JSON (*.json)", "*.json")],
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    Ok(match std::fs::write(&path, body) {
+        Ok(()) => json!({ "ok": true, "path": path.display().to_string() }),
+        Err(_) => json!({ "ok": false, "error": "The file could not be saved." }),
+    })
 }
 
 const SYNC_FILTER: [(&str, &str); 1] = [("Vocalis sync (*.vocalis-sync)", "*.vocalis-sync")];
@@ -3047,7 +3109,7 @@ fn main() {
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
             local_state, local_download, local_cancel, local_delete, local_speed,
-            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop, macros_get, macros_save
+            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop, macros_get, macros_save, diagnostics_save
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

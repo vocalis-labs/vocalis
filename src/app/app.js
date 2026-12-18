@@ -3367,7 +3367,7 @@ function lab() {
 
 function diagnosticsSection() {
   const body = h('div', { class: 'card rows' });
-  const times = h('div', { class: 'card rows' });
+  const times = h('div', { class: 'card rows gap-top' });
   const button = h('button', { class: 'btn', type: 'button', text: t('Run checks') });
   const paintTimes = (r) => {
     const list = r ? r.timings : [];
@@ -3410,12 +3410,27 @@ function diagnosticsSection() {
   button.onclick = run;
   paint(null);
   api.diagnostics(false).then(paint, () => {});
+  const saveReport = h('button', { class: 'btn ghost', type: 'button', text: t('Save report') });
+  saveReport.onclick = async () => {
+    saveReport.disabled = true;
+    saveReport.textContent = t('Checking');
+    try {
+      const r = await api.diagnosticsSave();
+      if (r.ok) note(t('Report saved. Attach it to your bug report.'));
+      else if (!r.cancelled) note(tm(r.error || 'The file could not be saved.'));
+    } catch (e) {
+      note(t('The file could not be saved.'));
+    }
+    saveReport.disabled = false;
+    saveReport.textContent = t('Save report');
+  };
   return h(
     'section',
     { class: 'section' },
-    h('div', { class: 'section-head' }, h('h2', { text: t('Diagnostics') }), button),
+    h('div', { class: 'section-head' }, h('h2', { text: t('Diagnostics') }), saveReport, button),
     body,
     h('p', { class: 'hint gap-top', text: t('The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.') }),
+    h('p', { class: 'hint', text: t('Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.') }),
     times
   );
 }
