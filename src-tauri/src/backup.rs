@@ -104,6 +104,17 @@ pub fn seal(payload: &Value, password: &str) -> Result<Vec<u8>, BackupError> {
     seal_with(payload, password, KDF)
 }
 
+/// `seal` with a cheap key, for other modules' tests.
+#[cfg(test)]
+pub fn seal_cheap(payload: &Value, password: &str) -> Result<Vec<u8>, BackupError> {
+    let kdf = Kdf {
+        memory_kib: 64,
+        passes: 1,
+        lanes: 1,
+    };
+    seal_with(payload, password, kdf)
+}
+
 fn seal_with(payload: &Value, password: &str, kdf: Kdf) -> Result<Vec<u8>, BackupError> {
     if password.chars().count() < MIN_PASSWORD {
         return Err(BackupError::ShortPassword);
@@ -134,6 +145,12 @@ fn seal_with(payload: &Value, password: &str, kdf: Kdf) -> Result<Vec<u8>, Backu
 
 /// Decrypts a backup file and checks that it is one.
 pub fn open(file: &[u8], password: &str) -> Result<Value, BackupError> {
+    open_kind(file, password, KIND)
+}
+
+/// Decrypts a file in the backup format holding `kind` (a backup, or the
+/// sync file of `sync.rs`).
+pub fn open_kind(file: &[u8], password: &str, kind: &str) -> Result<Value, BackupError> {
     if file.len() > MAX_FILE {
         return Err(BackupError::TooBig);
     }
@@ -174,7 +191,7 @@ pub fn open(file: &[u8], password: &str) -> Result<Value, BackupError> {
         .decrypt_inout_detached(&nonce, &file[..HEADER], body.as_mut_slice().into(), &tag)
         .map_err(|_| BackupError::WrongPassword)?;
     let payload: Value = serde_json::from_slice(&body).map_err(|_| BackupError::Damaged)?;
-    if payload["kind"] != KIND {
+    if payload["kind"] != kind {
         return Err(BackupError::NotBackup);
     }
     match payload["version"].as_u64() {

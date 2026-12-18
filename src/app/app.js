@@ -2923,6 +2923,7 @@ function settings() {
         }, t('Lock History with Windows Hello'))),
         setRow(t('Delete history after'), null, retention),
         ...backupRows(),
+        ...syncRows(),
         setRow(
           t('Erase all data'),
           t('API key, history, recordings, dictionary, snippets and settings.'),
@@ -3425,6 +3426,86 @@ function backupRows() {
   ];
 }
 
+// ---------- sync between PCs ----------
+let syncSink = null;
+
+function syncRows() {
+  const status = h('div', { class: 'row-sub', role: 'status' });
+  const ctl = h('div', { class: 'btn-line' });
+  const panel = h('div', { class: 'backup-panel', hidden: true });
+  const msg = h('p', { class: 'hint', role: 'status' });
+  const btn = (text, onclick) => h('button', { class: 'btn', type: 'button', text, onclick });
+  const field = (placeholder) => h('input', { class: 'input', type: 'password', placeholder, autocomplete: 'off', spellcheck: 'false' });
+  const closePanel = () => {
+    panel.hidden = true;
+    panel.replaceChildren();
+    msg.textContent = '';
+  };
+  const show = (st) => {
+    if (!st?.on) {
+      status.textContent = t('Keeps your dictionary, snippets and corrections the same on your PCs, through a folder that OneDrive, Google Drive or Dropbox already syncs. Encrypted with your password. Never your API key, History or recordings.');
+      ctl.replaceChildren(btn(t('Start sync…'), () => openPanel(false)), btn(t('Join from another PC…'), () => openPanel(true)));
+      return;
+    }
+    const when = st.lastOk ? new Date(st.lastOk).toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    status.textContent = st.busy
+      ? t('Syncing…')
+      : st.error
+        ? tm(st.error)
+        : t('Synced {when} with {name} in {folder}.', { when, name: st.name || '', folder: st.folder || '' }) + (st.conflicts ? ' ' + t('{n} entries were changed on both PCs; the version on this PC was kept.', { n: st.conflicts }) : '');
+    ctl.replaceChildren(
+      btn(t('Sync now'), async () => {
+        await api.syncNow();
+        status.textContent = t('Syncing…');
+      }),
+      btn(t('Stop sync'), async () => {
+        if (!(await ask({ title: t('Stop sync on this PC?'), text: t('Your lists stay as they are here. The sync file stays in the cloud folder for your other PCs.'), ok: t('Stop sync') }))) return;
+        show(await api.syncStop());
+      })
+    );
+  };
+  const openPanel = (existing) => {
+    const pw = field(existing ? t('Sync password') : t('Password (8 or more characters)'));
+    const again = existing ? null : field(t('Type it again'));
+    const go = h('button', { class: 'btn primary', type: 'button', text: existing ? t('Choose the sync file…') : t('Save the sync file…') });
+    go.onclick = async () => {
+      if (pw.value.length < 8) return void (msg.textContent = t('Use a password of at least 8 characters.'));
+      if (again && pw.value !== again.value) return void (msg.textContent = t('The two passwords are different.'));
+      go.disabled = true;
+      msg.textContent = t('Syncing…');
+      try {
+        const r = await api.syncStart(pw.value, existing);
+        if (r.ok) {
+          closePanel();
+          show(r.status);
+          note(t('Sync is on'));
+        } else msg.textContent = r.cancelled ? '' : tm(r.error);
+      } catch (e) {
+        msg.textContent = String(e);
+      }
+      go.disabled = false;
+    };
+    pw.onkeydown = (e) => e.key === 'Enter' && go.click();
+    panel.replaceChildren(
+      h('p', {
+        class: 'hint',
+        text: existing
+          ? t('Choose the sync file your other PC saved and type its password. Nothing is lost: each PC keeps what it has and gets what the other has.')
+          : t('Save the file in a folder that OneDrive, Google Drive or Dropbox syncs. On your other PC, use Join from another PC with the same password. If you forget the password, nobody can open the file.'),
+      }),
+      pw,
+      again,
+      h('div', { class: 'btn-line' }, go, btn(t('Close'), closePanel)),
+      msg
+    );
+    panel.hidden = false;
+    pw.focus();
+  };
+  syncSink = show;
+  api.syncStatus().then(show).catch(() => {});
+  return [h('div', { class: 'set' }, h('div', {}, h('div', { class: 'row-title', text: t('Sync between your PCs') }), status), h('div', { class: 'ctl' }, ctl)), panel];
+}
+
 // ---------- about ----------
 const REPO = 'https://github.com/vocalis-labs/vocalis';
 // all-contributors types (https://allcontributors.org/docs/en/emoji-key).
@@ -3652,6 +3733,10 @@ api.onEvent(async (ev) => {
   } else if (ev.type === 'settings') {
     S.settings = ev.data;
     renderChrome();
+    // Lists changed by sync: redraw them, unless the person is typing.
+    if (['dictionary', 'snippets', 'memory'].includes(current) && !document.querySelector('#view :focus')) render(true);
+  } else if (ev.type === 'sync') {
+    syncSink?.(ev.data);
   } else if (ev.type === 'incognito') {
     S.incognito = !!ev.data;
     renderChrome();

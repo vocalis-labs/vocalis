@@ -82,6 +82,12 @@ files and keeps one model loaded at a time. See
   reads, changes or exports History until it passes, for 15 minutes or until
   the window closes. A convenience against someone at an unlocked PC, not a
   security boundary: the data stays DPAPI-encrypted as before.
+- `sync.rs` keeps the dictionary, snippets and corrections the same on
+  several PCs through one file in a cloud folder (the backup format, kind
+  `vocalis-sync`). A three-way merge against the lists after the last sync
+  carries deletions; this PC wins when both changed the same entry. A
+  background thread looks at the lists every 5 s and at the file every 30 s,
+  and runs Argon2id only when there is something to sync.
 - `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
   no code. It becomes a Mode only through `store::clean_mode`, the check every
   saved Mode passes, after the person has seen what it sets. Its text has the
