@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-18
+
 ### Added
 - **Incognito** (tray, or the sidebar): nothing about your dictations is
   kept on this PC (no History, recordings, stats or learning) until you
@@ -555,7 +557,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.27.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.28.0...HEAD
+[1.28.0]: https://github.com/vocalis-labs/vocalis/compare/v1.27.0...v1.28.0
 [1.27.0]: https://github.com/vocalis-labs/vocalis/compare/v1.26.0...v1.27.0
 [1.26.0]: https://github.com/vocalis-labs/vocalis/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/vocalis-labs/vocalis/compare/v1.24.0...v1.25.0
