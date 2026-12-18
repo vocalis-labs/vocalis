@@ -56,6 +56,7 @@
       micInfo: () => invoke('mic_info'),
       micTest: () => invoke('mic_test'),
       diagnostics: (run) => invoke('diagnostics', { run: !!run }),
+      diagnosticsSave: () => invoke('diagnostics_save'),
       backupSave: (password, withHistory) => invoke('backup_save', { password, withHistory: !!withHistory }),
       backupChoose: () => invoke('backup_choose'),
       backupInspect: (password) => invoke('backup_inspect', { password }),

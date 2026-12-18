@@ -8,6 +8,23 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Diagnostic report** (Settings > Diagnostics > Save report): runs the
+  checks and saves them with the timings, the Windows version, memory,
+  processor count, downloaded local models, how many items each list holds
+  and how Vocalis is set up, to a file you attach to a bug report yourself.
+  Settings go in through a fixed list, so dictated text, keys, word lists,
+  snippets, Modes, app names, window titles, server addresses and paths
+  never do. Nothing is sent anywhere.
+- `scripts/winget-manifest.mjs` writes the winget manifests for a release.
+- CONTRIBUTING: a guide to adding a setting, and a pointer to the
+  `good first issue` list.
+
+### Changed
+- The roadmap's one-model trial: Gemma 4 E2B wrote the Bangla test set with
+  more errors than the Bangla model Vocalis uses, six times slower, from a
+  3.2 GB download, so it was not added (docs/LOCAL-ENGINE.md).
+
 ## [1.30.0] - 2026-12-18
 
 ### Added
