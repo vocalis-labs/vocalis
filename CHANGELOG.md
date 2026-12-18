@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-18
+
 ### Added
 - **Sync between your PCs** (Settings > Privacy): your dictionary,
   snippets and corrections stay the same on every PC, through a folder
@@ -565,7 +567,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.28.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.29.0...HEAD
+[1.29.0]: https://github.com/vocalis-labs/vocalis/compare/v1.28.0...v1.29.0
 [1.28.0]: https://github.com/vocalis-labs/vocalis/compare/v1.27.0...v1.28.0
 [1.27.0]: https://github.com/vocalis-labs/vocalis/compare/v1.26.0...v1.27.0
 [1.26.0]: https://github.com/vocalis-labs/vocalis/compare/v1.25.0...v1.26.0
