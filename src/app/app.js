@@ -1945,6 +1945,7 @@ const LOCAL_GROUPS = {
 };
 const LOCAL_QUALITY = {
   good: tl('good with {model}, measured'),
+  fair: tl('fair with {model}, measured: Gemini or a larger model writes it better'),
   poor: tl('poor with {model}, measured: download the model for it, or use Gemini'),
   other: tl('{model} writes it in its own letters: for mixed speech choose a Whisper model'),
   untested: tl('not measured with {model}: try it with your voice'),
@@ -2109,24 +2110,31 @@ function speechSection() {
     pick.value = installed.some((m) => m.id === info.setting) ? info.setting : '';
     pick.onchange = () => save({ localModel: pick.value }).then(drawLocal);
     const langs = info.languages.length
-      ? info.languages.map((l) => `${langName(l.code)}: ${t(LOCAL_QUALITY[l.quality], { model: name(info.inUse) })}`).join('\n')
+      ? info.languages.map((l) => `${langName(l.code)}: ${t(LOCAL_QUALITY[l.quality], { model: name(l.model || info.inUse) })}`).join('\n')
       : t('Choose your languages under Language, and the best model for them is used.');
-    const best = info.models.find((m) => m.id === info.best);
+    // Everything Automatic needs for these languages: one model, or with
+    // Bangla among others the Bangla model and Whisper, which hears the
+    // language and writes the rest.
+    const need = (info.needs || [info.best]).map((id) => info.models.find((m) => m.id === id)).filter(Boolean);
+    const missing = need.filter((m) => !m.installed);
+    const names = (list) => [...new Set(list)].map(name).join(' + ');
     const langList = info.languages.map((l) => langName(l.code)).join(', ');
-    const getBest = async () => {
-      if (S.settings.localModel) await save({ localModel: '' });
-      if (best && !best.installed) {
-        const job = api.localDownload(best.id);
+    const getAll = async () => {
+      for (const m of missing) {
+        const job = api.localDownload(m.id);
         setTimeout(drawLocal, 150);
         const r = await job.catch((e) => ({ ok: false, error: String(e) }));
-        if (!r.ok && !r.cancelled) note(tm(r.error));
+        if (!r.ok) {
+          if (!r.cancelled) note(tm(r.error));
+          break;
+        }
       }
       drawLocal();
     };
-    const downloading = info.progress && best && info.progress.model === best.id;
+    const fetching = info.progress && need.find((m) => m.id === info.progress.model);
     const auto = !info.setting;
     let simple;
-    if (downloading) {
+    if (fetching) {
       const bar = h('span', { class: 'meter-bar' });
       const label = h('span', { class: 'mono hint' });
       const set = (p) => {
@@ -2136,28 +2144,32 @@ function speechSection() {
       };
       set(info.progress);
       localProgressSink = set;
-      simple = setRow(t('Getting ready'), t('Downloading {model}, chosen for your languages and this PC.', { model: name(best.id) }), h('div', { class: 'local-ctl' }, h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() })));
-    } else if (best && !best.installed && best.fits) {
+      simple = setRow(t('Getting ready'), t('Downloading {model}, chosen for your languages and this PC.', { model: name(fetching.id) }), h('div', { class: 'local-ctl' }, h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() })));
+    } else if (missing.length && missing.every((m) => m.fits)) {
+      const size = missing.reduce((a, m) => a + m.size + m.runtime, 0);
+      const picked = names(need.map((m) => m.id));
       simple = setRow(
-        t('One download needed'),
-        langList ? t('Vocalis picked {model} for {langs} on this PC. It is all you need.', { model: name(best.id), langs: langList }) : t('Vocalis picked {model} for this PC. It is all you need.', { model: name(best.id) }),
-        h('button', { class: 'btn primary', type: 'button', text: t('Download {size}', { size: mb(best.size + best.runtime) }), onclick: getBest })
+        missing.length > 1 ? t('Downloads needed') : t('One download needed'),
+        langList ? t('Vocalis picked {model} for {langs} on this PC. It is all you need.', { model: picked, langs: langList }) : t('Vocalis picked {model} for this PC. It is all you need.', { model: picked }),
+        h('button', { class: 'btn primary', type: 'button', text: t('Download {size}', { size: mb(size) }), onclick: getAll })
       );
-    } else if (!auto && best && info.inUse !== best.id && info.languages.some((l) => l.quality === 'poor' || l.quality === 'none')) {
-      simple = setRow(
-        t('A better model for your languages'),
-        t('You chose {model}, which writes some of your languages poorly. {best} is made for them.', { model: name(info.inUse), best: name(best.id) }),
-        h('button', { class: 'btn primary', type: 'button', text: best.installed ? t('Use {model}', { model: name(best.id) }) : t('Get it ({size})', { size: mb(best.size + best.runtime) }), onclick: getBest })
-      );
+    } else if (missing.length) {
+      simple = setRow(t('One download needed'), `${names(missing.map((m) => m.id))}: ${t('Needs more memory than this PC has.')} ${t('Gemini still works.')}`, null);
     } else {
+      const used = [...new Set(info.languages.length ? info.languages.map((l) => l.model || info.inUse) : [info.inUse])];
+      const writers = names(used);
       simple = setRow(
         t('Ready'),
-        auto ? t('{model} writes your voice, chosen for your languages and this PC.', { model: name(info.inUse) }) : t('{model} writes your voice, as you chose under Advanced.', { model: name(info.inUse) }),
+        used.length > 1
+          ? t('{models} write your voice: each of your languages goes to the model that writes it best.', { models: writers })
+          : auto
+            ? t('{model} writes your voice, chosen for your languages and this PC.', { model: writers })
+            : t('{model} writes your voice, as you chose under Advanced.', { model: writers }),
         h('span', { class: 'pill-on', text: t('Ready') })
       );
     }
-    if (autostart && (auto || !installed.length) && best && !best.installed && best.fits && !downloading) {
-      getBest();
+    if (autostart && (auto || !installed.length) && missing.length && missing.every((m) => m.fits) && !fetching) {
+      getAll();
       return;
     }
     const rows = [
@@ -3245,7 +3257,7 @@ function settings() {
   out.push(diagnosticsSection());
   out.push(labSection());
   const other = providerName();
-  out.push(h('p', { class: 'hint footnote', text: other ? t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key, and text to {provider} with yours. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version, provider: other }) : t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version }) }));
+  out.push(h('p', { class: 'hint footnote', text: S.settings.speechEngine === 'local' ? t('Vocalis {v}. Your voice is written on this PC and never leaves it; only the text goes to {provider} with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version, provider: other || 'Gemini' }) : other ? t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key, and text to {provider} with yours. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version, provider: other }) : t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version }) }));
   foldSections(out);
   if (!out.some((x) => x instanceof HTMLElement && x.classList.contains('collapsed'))) allOpen.textContent = t('Close all');
   return out;
@@ -3627,7 +3639,7 @@ function diagnosticsSection() {
     h('div', { class: 'section-head' }, h('h2', { text: t('Diagnostics') }), saveReport, button),
     body,
     h('p', { class: 'hint gap-top', text: t('The checks ask Gemini for its list of models, the same request Settings makes. Nothing else leaves this PC.') }),
-    h('p', { class: 'hint', text: t('Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.') }),
+    h('p', { class: 'hint gap-top', text: t('Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.') }),
     times
   );
 }

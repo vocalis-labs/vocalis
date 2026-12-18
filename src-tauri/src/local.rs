@@ -18,12 +18,13 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// The whisper.cpp tag the runtime is built from (scripts/whisper-runtime).
+/// The "-2" build adds language detection to the exports.
 /// Changing it means rebuilding the runtime and updating the hashes below
 /// and the structs in whisper.rs.
 pub const WHISPER_TAG: &str = "b5907";
 
 const RUNTIME_URL: &str =
-    "https://github.com/vocalis-labs/vocalis/releases/download/whisper-runtime-b5907/";
+    "https://github.com/vocalis-labs/vocalis/releases/download/whisper-runtime-b5907-2/";
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/";
 /// The specialists and their runtime: sherpa-onnx 2.0.4 (static C runtime
 /// build) with onnxruntime 1.28.2, Moonshine tiny English, and Vosk's small
@@ -67,21 +68,21 @@ const RUNTIMES: [Asset; 3] = [
         file: "whisper-avx2.dll",
         base: RUNTIME_URL,
         size: 2_122_752,
-        sha256: "2ce0a9b83517196847e734a62ad9fe409ac9a2b19c8acf21c847686bafd37070",
+        sha256: "cb9471e521d3aef2688cb41b70faee4beb3341aef59b6d28f050c6cf849eae63",
     },
     Asset {
         id: "avx",
         file: "whisper-avx.dll",
         base: RUNTIME_URL,
         size: 2_142_208,
-        sha256: "c5c1876eb285491fd2662ff006320ef73a6c484c9baad75e4cbfe936744f4c14",
+        sha256: "0481fdd054356dedf56d6660b39fd746fc1b96ccdd8d6af4b2f7993b38708a0d",
     },
     Asset {
         id: "sse42",
         file: "whisper-sse42.dll",
         base: RUNTIME_URL,
         size: 1_978_880,
-        sha256: "5b37eec2f2fdf3fa39d44e43f97bc2cf2f3e17862a3b407bc72c163915267cfe",
+        sha256: "e68688adb4a6c82c0280a9e82a9a21082ca20d48bac439aaae967897d8a84c75",
     },
 ];
 
@@ -374,33 +375,89 @@ const WHISPER_LANGUAGES: [&str; 100] = [
     "ha", "ba", "jw", "su", "yue",
 ];
 
-/// How well `model` writes one of the person's languages. Only what was
-/// measured is called good or poor (docs/LOCAL-ENGINE.md).
+/// Word error (character error for Chinese and Japanese) measured on real
+/// FLEURS recordings, 8 per language, each person on their own microphone
+/// (docs/LOCAL-ENGINE.md, "Real voices"). Bangla and English were checked
+/// again on 40 each.
+const MEASURED: &[(&str, &str, u16)] = &[
+    ("whisper-small", "ar", 27),
+    ("whisper-small", "bn", 113),
+    ("whisper-small", "zh", 14),
+    ("whisper-small", "de", 6),
+    ("whisper-small", "en", 12),
+    ("whisper-small", "es", 3),
+    ("whisper-small", "fr", 11),
+    ("whisper-small", "hi", 56),
+    ("whisper-small", "id", 20),
+    ("whisper-small", "ja", 9),
+    ("whisper-small", "pt", 8),
+    ("whisper-small", "ru", 21),
+    ("whisper-small", "tr", 18),
+    ("whisper-small", "ur", 41),
+    ("whisper-base", "ar", 53),
+    ("whisper-base", "bn", 115),
+    ("whisper-base", "zh", 27),
+    ("whisper-base", "de", 16),
+    ("whisper-base", "en", 11),
+    ("whisper-base", "es", 9),
+    ("whisper-base", "fr", 31),
+    ("whisper-base", "hi", 102),
+    ("whisper-base", "id", 37),
+    ("whisper-base", "ja", 19),
+    ("whisper-base", "pt", 14),
+    ("whisper-base", "ru", 25),
+    ("whisper-base", "tr", 37),
+    ("whisper-base", "ur", 60),
+    ("whisper-tiny", "en", 15),
+    ("whisper-tiny", "bn", 110),
+    ("whisper-turbo", "en", 10),
+    ("whisper-turbo", "bn", 110),
+    ("omnilingual-300m", "ar", 18),
+    ("omnilingual-300m", "bn", 39),
+    ("omnilingual-300m", "zh", 20),
+    ("omnilingual-300m", "de", 22),
+    ("omnilingual-300m", "en", 18),
+    ("omnilingual-300m", "es", 5),
+    ("omnilingual-300m", "fr", 23),
+    ("omnilingual-300m", "hi", 34),
+    ("omnilingual-300m", "id", 17),
+    ("omnilingual-300m", "ja", 26),
+    ("omnilingual-300m", "pt", 18),
+    ("omnilingual-300m", "ru", 30),
+    ("omnilingual-300m", "tr", 27),
+    ("omnilingual-300m", "ur", 87),
+    ("parakeet-v3", "de", 4),
+    ("parakeet-v3", "en", 8),
+    ("parakeet-v3", "es", 16),
+    ("parakeet-v3", "fr", 6),
+    ("parakeet-v3", "pt", 8),
+    ("parakeet-v3", "ru", 12),
+    ("moonshine-tiny-en", "en", 12),
+    ("vosk-bn", "bn", 19),
+];
+
+/// How well `model` writes one of the person's languages: good up to 20%
+/// measured error, fair below 35%, poor from there. What was not measured
+/// is "untested"; a language the model cannot write is "other" or "none".
 pub fn quality(language: &str, model_id: &str) -> &'static str {
     let code = whisper::code_for(language);
     let c = code.as_str();
     let Some(m) = model(model_id) else {
         return "none";
     };
+    if let Some(&(_, _, err)) = MEASURED.iter().find(|(id, l, _)| *id == m.id && *l == c) {
+        return match err {
+            0..=20 => "good",
+            21..=34 => "fair",
+            _ => "poor",
+        };
+    }
     match m.kind {
-        // 36% word error on clean Bangla recordings, much worse through a
-        // microphone: poor next to the Bangla model.
-        Kind::Omnilingual => match c {
-            "bn" => "poor",
-            _ => "untested",
-        },
-        Kind::Whisper => match c {
-            "en" => "good",
-            "bn" => "poor",
-            c if WHISPER_LANGUAGES.contains(&c) => "untested",
-            _ => "none",
-        },
+        Kind::Omnilingual => "untested",
+        Kind::Whisper if WHISPER_LANGUAGES.contains(&c) => "untested",
+        Kind::Whisper => "none",
         _ if !m.languages.contains(&c) => "other",
-        _ => match (m.id, c) {
-            ("parakeet-v3", "en") | ("moonshine-tiny-en", "en") | ("vosk-bn", "bn") => "good",
-            ("parakeet-v3", _) => "untested",
-            _ => "good",
-        },
+        _ => "untested",
     }
 }
 
@@ -529,6 +586,25 @@ pub fn best(languages: &[String]) -> &'static str {
     route(languages, suggested(), |_| false)
 }
 
+/// Every download Automatic needs for `languages` on this PC: [`best`], and
+/// when that is not Whisper and several languages are chosen, Whisper too.
+/// It hears which language is spoken and writes those the first cannot.
+pub fn needs(languages: &[String]) -> Vec<&'static str> {
+    needs_for(languages, suggested())
+}
+
+fn needs_for(languages: &[String], suggested: &'static str) -> Vec<&'static str> {
+    let first = route(languages, suggested, |_| false);
+    let mut codes: Vec<String> = languages.iter().map(|l| whisper::code_for(l)).collect();
+    codes.sort();
+    codes.dedup();
+    let mut out = vec![first];
+    if codes.len() >= 2 && model(first).is_some_and(|m| m.kind != Kind::Whisper) {
+        out.push(suggested);
+    }
+    out
+}
+
 /// The model a setting names, or with "" (Automatic) the one for the
 /// person's languages among those downloaded (see [`route`]).
 pub fn chosen(setting: &str, languages: &[String]) -> &'static str {
@@ -587,7 +663,8 @@ pub fn route(
     if european && !bangla && has("parakeet-v3") {
         return "parakeet-v3";
     }
-    if unknown && has("omnilingual-300m") {
+    let omni_better = !codes.is_empty() && codes.iter().all(|c| OMNI_BETTER.contains(&c.as_str()));
+    if (unknown || omni_better) && has("omnilingual-300m") {
         return "omnilingual-300m";
     }
     // Turbo writes English no better than small and is slower on a
@@ -613,7 +690,7 @@ pub fn route(
         "vosk-bn"
     } else if english_only && suggested != "whisper-small" {
         "moonshine-tiny-en"
-    } else if unknown {
+    } else if unknown || omni_better {
         "omnilingual-300m"
     } else {
         suggested
@@ -706,6 +783,27 @@ pub fn ready(id: &str) -> bool {
 
 fn runtime_installed(kind: Kind) -> bool {
     runtime_for(kind).is_some_and(|r| r.into_iter().all(present))
+}
+
+/// Downloads again any runtime of a downloaded model that is on disk but
+/// not the pinned one (an update changed it), quietly and one at a time.
+pub async fn refresh_runtimes() {
+    let mut done: Vec<&str> = Vec::new();
+    for m in MODELS.iter().filter(|m| installed(m)) {
+        for a in runtime_for(m.kind).unwrap_or_default() {
+            if done.contains(&a.file) {
+                continue;
+            }
+            done.push(a.file);
+            let stale = present(a) && !verified(a);
+            if stale {
+                let cancel = AtomicBool::new(false);
+                if let Err(e) = download(a, &|_, _| {}, &cancel).await {
+                    eprintln!("vocalis local: could not refresh {}: {e}", a.file);
+                }
+            }
+        }
+    }
 }
 
 /// Removes a model, or everything when `id` is None (runtime included).
@@ -923,7 +1021,11 @@ struct Loaded {
     used: Instant,
 }
 
-static ENGINE: LazyLock<Mutex<Option<Loaded>>> = LazyLock::new(|| Mutex::new(None));
+/// The loaded models: with several languages a dictation can need the
+/// language detector and two writers (the Bangla model and Whisper), so up
+/// to [`MAX_LOADED`] stay loaded, the least recently used leaving first.
+static ENGINE: LazyLock<Mutex<Vec<Loaded>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+const MAX_LOADED: usize = 3;
 
 /// How long a loaded model stays in memory after its last dictation.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
@@ -996,17 +1098,26 @@ fn load(m: &Model) -> Result<Engine, String> {
 /// The engine for `model_id`, loading it first (runtime and model checked).
 fn with_engine<T>(model_id: &str, f: impl FnOnce(&mut Engine) -> T) -> Result<T, String> {
     let m = model(model_id).ok_or("Choose a local model in Settings")?;
-    let mut slot = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_none_or(|l| l.model != m.id) {
-        // The old model leaves memory before the new one loads.
-        *slot = None;
-        *slot = Some(Loaded {
-            engine: load(m)?,
-            model: m.id,
-            used: Instant::now(),
-        });
-    }
-    let l = slot.as_mut().expect("loaded above");
+    let mut slots = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+    let i = match slots.iter().position(|l| l.model == m.id) {
+        Some(i) => i,
+        None => {
+            // The least recently used model leaves memory before a new one
+            // loads.
+            if slots.len() >= MAX_LOADED
+                && let Some(old) = (0..slots.len()).min_by_key(|&i| slots[i].used)
+            {
+                slots.remove(old);
+            }
+            slots.push(Loaded {
+                engine: load(m)?,
+                model: m.id,
+                used: Instant::now(),
+            });
+            slots.len() - 1
+        }
+    };
+    let l = &mut slots[i];
     l.used = Instant::now();
     Ok(f(&mut l.engine))
 }
@@ -1018,17 +1129,13 @@ pub fn prepare(model_id: &str) {
 
 /// Frees the model if it has not been used for [`IDLE_UNLOAD`].
 pub fn unload_if_idle() {
-    if let Ok(mut slot) = ENGINE.try_lock()
-        && slot
-            .as_ref()
-            .is_some_and(|l| l.used.elapsed() >= IDLE_UNLOAD)
-    {
-        *slot = None;
+    if let Ok(mut slots) = ENGINE.try_lock() {
+        slots.retain(|l| l.used.elapsed() < IDLE_UNLOAD);
     }
 }
 
 pub fn unload() {
-    *ENGINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// What a local dictation needs to know.
@@ -1045,18 +1152,44 @@ pub struct Job<'a> {
 
 /// Writes a dictation on this PC. Blocking: call it off the async threads.
 pub fn transcribe(job: &Job) -> Result<whisper::Output, String> {
-    let samples = whisper::samples(job.pcm);
-    let language = match job.languages {
-        [one] => Some(whisper::code_for(one)),
-        _ => None,
+    // Hum filtered out and quiet speech brought up, as for Gemini. Measured
+    // on 40 real recordings each through a quiet phone-band microphone: the
+    // Bangla model's word error fell from 80% to 59%, Moonshine's in
+    // background talk from 43% to 36%; clean recordings were unchanged.
+    let samples = whisper::samples(&crate::voice::enhance(job.pcm));
+    let mut codes: Vec<String> = job.languages.iter().map(|l| whisper::code_for(l)).collect();
+    codes.sort();
+    codes.dedup();
+    let has = |id: &str| model(id).is_some_and(installed);
+    // With several languages, the one spoken picks the writer and is forced
+    // on Whisper: left to itself, Whisper picks from 99 languages.
+    let (writer, language) = match codes.as_slice() {
+        [one] => (job.model, Some(one.clone())),
+        [] => (job.model, None),
+        _ => match detector(&has) {
+            Some(d) => {
+                let among: Vec<&str> = codes.iter().map(String::as_str).collect();
+                let heard = with_engine(d, |e| match e {
+                    Engine::Whisper(w) => w.detect(&samples, &among, threads()),
+                    Engine::Sherpa(_) => Ok(None),
+                })??;
+                match heard {
+                    Some((code, _)) => (writer_for(&code, job.model, &has), Some(code)),
+                    None => (job.model, None),
+                }
+            }
+            None => (job.model, None),
+        },
     };
     let prompt = prompt_for(job.words);
-    let fit = job.model != "whisper-tiny";
-    // A one-language model says its language; others say none.
-    let spoken = model(job.model)
+    let fit = writer != "whisper-tiny";
+    // A one-language model says its language; others the one heard.
+    let spoken = model(writer)
         .filter(|m| m.languages.len() == 1)
-        .map_or(String::new(), |m| m.languages[0].to_string());
-    with_engine(job.model, |e| match e {
+        .map(|m| m.languages[0].to_string())
+        .or_else(|| language.clone())
+        .unwrap_or_default();
+    with_engine(writer, |e| match e {
         Engine::Whisper(w) => w.transcribe(&whisper::Request {
             samples: &samples,
             language: language.as_deref(),
@@ -1072,6 +1205,84 @@ pub fn transcribe(job: &Job) -> Result<whisper::Output, String> {
                 language: spoken,
             }),
     })?
+}
+
+/// The model that writes `language` for someone who chose `languages`,
+/// with `given` as the dictation's model (see [`transcribe`]).
+fn writer_of(language: &str, languages: &[String], given: &'static str) -> &'static str {
+    let has = |id: &str| model(id).is_some_and(installed);
+    let mut codes: Vec<String> = languages.iter().map(|l| whisper::code_for(l)).collect();
+    codes.sort();
+    codes.dedup();
+    if codes.len() >= 2 && detector(&has).is_some() {
+        writer_for(&whisper::code_for(language), given, &has)
+    } else {
+        given
+    }
+}
+
+/// Languages Omnilingual writes better than Whisper small, clean and noisy
+/// (Hindi 34% against 56%, Arabic 18% against 27%, measured).
+const OMNI_BETTER: &[&str] = &["hi", "ar"];
+
+/// The Whisper model that hears which language is spoken: the smallest
+/// downloaded (tiny hears it as well as small, measured, at a fraction of
+/// the time), or None without one.
+fn detector(has: &impl Fn(&str) -> bool) -> Option<&'static str> {
+    [
+        "whisper-tiny",
+        "whisper-base",
+        "whisper-small",
+        "whisper-turbo",
+    ]
+    .into_iter()
+    .find(|id| has(id))
+}
+
+/// The downloaded model that writes `code` best, starting from the one the
+/// dictation was given (`given`: the person's choice or Automatic's):
+/// - Bangla: the Bangla model, else Omnilingual. Whisper writes Bangla in
+///   other scripts (measured), so this holds even over a hand-picked one.
+/// - Another language `given` writes: `given`.
+/// - Else English: Moonshine; a Parakeet language: Parakeet; else Whisper,
+///   the suggestion for this PC first.
+fn writer_for<'a>(code: &str, given: &'a str, has: &impl Fn(&str) -> bool) -> &'a str {
+    if code == "bn" {
+        return ["vosk-bn", "omnilingual-300m"]
+            .into_iter()
+            .find(|id| has(id))
+            .unwrap_or(given);
+    }
+    // Omnilingual writes these better than Whisper small (measured).
+    if OMNI_BETTER.contains(&code) && has("omnilingual-300m") {
+        return "omnilingual-300m";
+    }
+    let writes = |id: &str| {
+        model(id).is_some_and(|m| match m.kind {
+            Kind::Whisper => WHISPER_LANGUAGES.contains(&code),
+            Kind::Omnilingual => true,
+            _ => m.languages.contains(&code),
+        })
+    };
+    if writes(given) {
+        return given;
+    }
+    if code == "en" && has("moonshine-tiny-en") {
+        return "moonshine-tiny-en";
+    }
+    if PARAKEET_LANGUAGES.contains(&code) && has("parakeet-v3") {
+        return "parakeet-v3";
+    }
+    [
+        suggested(),
+        "whisper-small",
+        "whisper-base",
+        "whisper-turbo",
+        "whisper-tiny",
+    ]
+    .into_iter()
+    .find(|id| has(id) && writes(id))
+    .unwrap_or(given)
 }
 
 /// The Bangla model and Omnilingual write no punctuation. Bangla text gets
@@ -1177,10 +1388,14 @@ pub fn status(setting: &str, languages: &[String]) -> Value {
         // What Automatic wants for these languages on this PC, downloaded
         // or not: the one model a person needs.
         "best": best(languages),
+        "needs": needs(languages),
+        // Each language with the model that writes it: with several
+        // languages and a Whisper model to hear them, the one for each.
         "languages": languages.iter().map(|l| {
-            json!({ "code": l, "quality": quality(l, in_use) })
+            let by = writer_of(l, languages, in_use);
+            json!({ "code": l, "quality": quality(l, by), "model": by })
         }).collect::<Vec<_>>(),
-        "loaded": ENGINE.try_lock().ok().and_then(|s| s.as_ref().map(|l| l.model)),
+        "loaded": ENGINE.try_lock().ok().and_then(|s| s.iter().max_by_key(|l| l.used).map(|l| l.model)),
         "vad": {
             "installed": vad_installed(),
             // What is still to download: the runtime may be here already.
@@ -1266,9 +1481,93 @@ mod tests {
         );
         assert_eq!(
             route(&langs(&["hi-IN"]), "whisper-base", none),
+            "omnilingual-300m"
+        );
+        assert_eq!(
+            route(&langs(&["ur-PK"]), "whisper-base", none),
             "whisper-base"
         );
         assert_eq!(route(&[], "whisper-small", none), "whisper-small");
+    }
+
+    /// The whole local path on real recordings, with the models in
+    /// LOCALAPPDATA: VOCALIS_E2E_WAV (a folder of 16 kHz mono WAV),
+    /// VOCALIS_E2E_LANGS ("bn-BD,en-US") and VOCALIS_E2E_MODEL (the
+    /// setting; empty for Automatic).
+    #[test]
+    #[ignore]
+    fn writes_real_recordings_end_to_end() {
+        let wav = std::env::var("VOCALIS_E2E_WAV").unwrap();
+        let langs: Vec<String> = std::env::var("VOCALIS_E2E_LANGS")
+            .unwrap()
+            .split(',')
+            .map(String::from)
+            .collect();
+        let setting = std::env::var("VOCALIS_E2E_MODEL").unwrap_or_default();
+        let mut files: Vec<_> = std::fs::read_dir(&wav)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        files.sort();
+        let cancel = AtomicBool::new(false);
+        for f in files {
+            let bytes = std::fs::read(&f).unwrap();
+            let t = Instant::now();
+            let out = transcribe(&Job {
+                model: chosen(&setting, &langs),
+                pcm: &bytes[44..],
+                languages: &langs,
+                words: &[],
+                cancel: &cancel,
+            })
+            .unwrap();
+            eprintln!(
+                "load 0ms, write {:?} for x s\t{}\t[{}] {}",
+                t.elapsed(),
+                f.file_name().unwrap().to_string_lossy(),
+                out.language,
+                out.text
+            );
+        }
+    }
+
+    #[test]
+    fn bangla_with_another_language_needs_whisper_too() {
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            needs_for(&langs(&["bn-BD", "en-US"]), "whisper-base"),
+            ["vosk-bn", "whisper-base"]
+        );
+        assert_eq!(needs_for(&langs(&["bn-BD"]), "whisper-base"), ["vosk-bn"]);
+        assert_eq!(
+            needs_for(&langs(&["en-US", "en-GB"]), "whisper-base"),
+            ["moonshine-tiny-en"]
+        );
+        assert_eq!(
+            needs_for(&langs(&["hi-IN", "en-US"]), "whisper-small"),
+            ["whisper-small"]
+        );
+    }
+
+    #[test]
+    fn each_dictation_goes_to_the_model_for_the_language_heard() {
+        let only = |ids: &'static [&'static str]| move |id: &str| ids.contains(&id);
+        let both = only(&["vosk-bn", "whisper-small", "whisper-tiny"]);
+        // Bangla goes to the Bangla model even over a hand-picked Whisper.
+        assert_eq!(writer_for("bn", "whisper-small", &both), "vosk-bn");
+        assert_eq!(writer_for("en", "whisper-small", &both), "whisper-small");
+        // Automatic gave the Bangla model; English goes to Whisper.
+        assert_eq!(writer_for("en", "vosk-bn", &both), "whisper-small");
+        let moon = only(&["vosk-bn", "moonshine-tiny-en", "whisper-tiny"]);
+        assert_eq!(writer_for("en", "vosk-bn", &moon), "moonshine-tiny-en");
+        // Without the Bangla model, the given one stays.
+        assert_eq!(
+            writer_for("bn", "whisper-small", &only(&["whisper-small"])),
+            "whisper-small"
+        );
+        // The smallest Whisper hears the language.
+        assert_eq!(detector(&both), Some("whisper-tiny"));
+        assert_eq!(detector(&only(&["vosk-bn"])), None);
     }
 
     #[test]
@@ -1352,7 +1651,12 @@ mod tests {
             "parakeet-v3"
         );
         assert_eq!(route(&langs(&["bn", "en"]), "whisper-base", big), "vosk-bn");
-        assert_eq!(route(&langs(&["hi"]), "whisper-base", big), "whisper-small");
+        // Hindi and Arabic: Omnilingual writes them better (measured).
+        assert_eq!(
+            route(&langs(&["hi"]), "whisper-base", big),
+            "omnilingual-300m"
+        );
+        assert_eq!(route(&langs(&["ur"]), "whisper-base", big), "whisper-small");
         // Omnilingual for languages Whisper does not know, and Bangla without
         // the Bangla model.
         assert_eq!(
@@ -1423,7 +1727,11 @@ mod tests {
         assert_eq!(quality("en-GB", "whisper-base"), "good");
         assert_eq!(quality("bn-BD", "vosk-bn"), "good");
         assert_eq!(quality("bn-BD", "whisper-small"), "poor");
-        assert_eq!(quality("es-ES", "whisper-base"), "untested");
+        assert_eq!(quality("es-ES", "whisper-base"), "good");
+        assert_eq!(quality("ru", "whisper-base"), "fair");
+        assert_eq!(quality("hi-IN", "whisper-small"), "poor");
+        assert_eq!(quality("hi-IN", "omnilingual-300m"), "fair");
+        assert_eq!(quality("sw", "whisper-base"), "untested");
         assert_eq!(quality("fil", "whisper-base"), "untested");
         assert_eq!(quality("zu", "whisper-base"), "none");
         // A one-language model writes the others in its own letters.
@@ -1431,7 +1739,8 @@ mod tests {
         assert_eq!(quality("bn", "moonshine-tiny-en"), "other");
         assert_eq!(quality("en", "nothing"), "none");
         assert_eq!(quality("en", "parakeet-v3"), "good");
-        assert_eq!(quality("de", "parakeet-v3"), "untested");
+        assert_eq!(quality("de", "parakeet-v3"), "good");
+        assert_eq!(quality("it", "parakeet-v3"), "untested");
         assert_eq!(quality("bn", "parakeet-v3"), "other");
         assert_eq!(quality("bn", "omnilingual-300m"), "poor");
         assert_eq!(quality("zu", "omnilingual-300m"), "untested");
