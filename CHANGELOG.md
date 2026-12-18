@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-18
+
 ### Added
 - Voice macros can press punctuation keys (- = , . / ; ' [ ] \\ `), for
   shortcuts such as Ctrl+/ to comment a line in a code editor.
@@ -638,7 +640,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.34.0...HEAD
+[1.34.0]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/vocalis-labs/vocalis/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/vocalis-labs/vocalis/compare/v1.30.0...v1.31.0
