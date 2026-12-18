@@ -8,6 +8,33 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- **Speaking more than one language on this PC works.** With several
+  languages chosen, Vocalis first hears which of *your* languages you are
+  speaking, then sends the dictation to the model that writes it best.
+  Bangla goes to the Bangla model even when a Whisper model is picked, and
+  Hindi and Arabic go to Omnilingual when it is downloaded. Before, Whisper
+  guessed among 99 languages and wrote Bangla in Hindi letters or English
+  letters. Measured on 40 real recordings for someone who speaks Bangla and
+  English: Bangla went from 113% wrong words to 19%, and from 8.3 s to 0.7 s
+  per dictation. English was 5%. Settings asks for every download this needs.
+- Quiet microphones and hum: the recording is filtered and brought to a steady
+  level before it is written on this PC, as it already was for Gemini. With a
+  quiet phone-band microphone, Bangla errors fell from 80% to 59%.
+- Settings rows no longer squeeze their text into a narrow strip beside a
+  small button, or beside nothing, in a narrow window.
+- The privacy line at the end of Settings no longer says your audio goes to
+  Gemini when your voice is written on this PC.
+
+### Changed
+- Each language now shows how well each model writes it, from tests on real
+  voices in 14 languages, clean, in background talk and through a bad
+  microphone (docs/LOCAL-ENGINE.md, "Real voices"). There is a new "fair"
+  grade between good and poor.
+- The local Whisper runtime is a new build that can detect the language.
+  Vocalis downloads it again by itself (2 MB) for anyone who already has a
+  Whisper model.
+
 ## [1.34.0] - 2026-12-18
 
 ### Added

@@ -1018,11 +1018,17 @@ p {
 .meter-bar { display: block; height: 100%; width: 0; background: var(--ok); transition: width 80ms linear; }
 .set {
   display: grid;
-  grid-template-columns: 1fr minmax(240px, 300px);
+  /* The control takes the room it needs, up to 300px; the text gets the
+     rest (a fixed 240px column squeezed it into a narrow strip beside a
+     small button, and beside nothing at all). */
+  grid-template-columns: minmax(0, 1fr) fit-content(300px);
   gap: 24px;
   align-items: center;
   padding: 16px 20px;
 }
+.set > .ctl:empty { display: none; }
+.set:has(> .ctl:empty) { grid-template-columns: minmax(0, 1fr); }
+.set .ctl > .select { min-width: 200px; }
 .set.diag-time { display: flex; align-items: baseline; gap: 12px; padding-block: 8px; }
 .set.stack {
   grid-template-columns: 1fr;
@@ -1150,6 +1156,9 @@ p {
   color: var(--text-3);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+.local-body > * + * {
+  border-top: 1px solid var(--line);
 }
 .local-body .row-sub {
   white-space: pre-line;
@@ -1427,8 +1436,8 @@ p {
 .about-name h2 {
   margin: 0 0 2px;
 }
-.person {
-  grid-template-columns: auto 1fr auto;
+.set.person {
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 16px;
 }
 .avatar {
