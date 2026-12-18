@@ -739,7 +739,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
 
 // ---------- file helpers ----------
 
-fn write_atomic(target: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(target: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }

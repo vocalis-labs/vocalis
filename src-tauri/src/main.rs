@@ -34,6 +34,7 @@ mod sherpa;
 mod speaker;
 mod startup;
 mod store;
+mod sync;
 mod terms;
 mod transcribe;
 mod types;
@@ -1596,6 +1597,7 @@ async fn erase_all(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
         s.erase_all();
         s.flush();
     }
+    sync::stop();
     let _ = std::fs::remove_file(st.data_dir.join(SETUP_MARK));
     if let Some(h) = &st.hotkeys {
         h.set_enabled(true);
@@ -1880,6 +1882,95 @@ async fn backup_restore(
         serde_json::to_value(&settings).unwrap_or_default(),
     );
     Ok(json!({ "ok": true, "done": done }))
+}
+
+const SYNC_FILTER: [(&str, &str); 1] = [("Vocalis sync (*.vocalis-sync)", "*.vocalis-sync")];
+
+/// Where the sync dialogs start: the OneDrive folder when there is one.
+fn sync_dir(app: &AppHandle) -> PathBuf {
+    std::env::var_os("OneDrive")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| documents(app))
+}
+
+/// Starts syncing: a new sync file (`existing` false) saved in a folder a
+/// cloud client syncs, or the file another PC made. The first sync adds
+/// what each side has and loses nothing.
+#[tauri::command]
+async fn sync_start(
+    app: AppHandle,
+    window: WebviewWindow,
+    password: String,
+    existing: bool,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    if password.chars().count() < backup::MIN_PASSWORD {
+        return Ok(backup_error(backup::BackupError::ShortPassword));
+    }
+    let dir = sync_dir(&app);
+    let owner = win::hwnd_of(&window) as isize;
+    let lang = ui_language(&app);
+    let picked = tokio::task::spawn_blocking(move || {
+        if existing {
+            let title = i18n::tr(&lang, "Choose the sync file");
+            filedialog::open(owner as _, &title, &dir, &SYNC_FILTER)
+        } else {
+            let title = i18n::tr(&lang, "Save the sync file in a folder your cloud syncs");
+            win::save_as(owner as _, &title, &dir, sync::FILE_NAME, &SYNC_FILTER)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked else {
+        return Ok(json!({ "ok": false, "cancelled": true }));
+    };
+    let store = state(&app).store.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        sync::check(&path, &password)?;
+        sync::start(&store, path, password)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match done {
+        Ok(r) => {
+            if r.changed_here {
+                send_settings(&app);
+            }
+            json!({ "ok": true, "conflicts": r.conflicts, "status": sync::status() })
+        }
+        Err(why) => json!({ "ok": false, "error": why }),
+    })
+}
+
+#[tauri::command]
+async fn sync_status(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(sync::status())
+}
+
+#[tauri::command]
+async fn sync_now(window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    sync::soon();
+    Ok(())
+}
+
+/// Stops syncing on this PC; the file in the cloud folder stays.
+#[tauri::command]
+async fn sync_stop(window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    sync::stop();
+    Ok(sync::status())
+}
+
+fn send_settings(app: &AppHandle) {
+    let settings = state(app).store.lock().unwrap().settings().clone();
+    send_app(
+        app,
+        "settings",
+        serde_json::to_value(&settings).unwrap_or_default(),
+    );
 }
 
 #[tauri::command]
@@ -2929,7 +3020,7 @@ fn main() {
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
             local_state, local_download, local_cancel, local_delete, local_speed,
-            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock
+            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2972,6 +3063,12 @@ fn main() {
             };
             let controller = Controller::new(store.clone(), Arc::new(RealNative { hotkeys: hk.clone() }), Arc::new(GeminiAi), Arc::new(TauriUi));
             app.manage(AppState { store: store.clone(), controller: controller.clone(), hotkeys: hk, data_dir: data_dir.clone(), setup_rec: Mutex::new(None), local_api: Mutex::new(None), history_unlocked: AtomicI64::new(0), hello_asking: AtomicBool::new(false) });
+            // Sync with the user's other PCs through a cloud folder, if on.
+            sync::init(&data_dir);
+            {
+                let (h1, h2) = (handle.clone(), handle.clone());
+                sync::spawn(store.clone(), move || send_settings(&h1), move || send_app(&h2, "sync", sync::status()));
+            }
             // Local access for scripts and AI agents; a token file left by a
             // crash goes either way.
             let _ = std::fs::remove_file(data_dir.join(local_api::INFO_FILE));

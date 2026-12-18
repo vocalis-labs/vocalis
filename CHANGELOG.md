@@ -8,6 +8,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Sync between your PCs** (Settings > Privacy): your dictionary,
+  snippets and corrections stay the same on every PC, through a folder
+  that OneDrive, Google Drive or Dropbox already syncs. The file is
+  encrypted with your password and never holds your API key, settings,
+  History or recordings. A word deleted on one PC is deleted on the
+  others; the first sync adds what each PC has and loses nothing.
+
 ## [1.28.0] - 2026-12-18
 
 ### Added

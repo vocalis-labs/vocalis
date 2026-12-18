@@ -208,6 +208,10 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never
   holds your API key or recordings, and holds your history only if you tick it. Nothing
   is uploaded: you save the file where you want it.
+- Sync between your PCs (Settings > Privacy, off by default) keeps one file in a folder
+  you choose, encrypted with a password you choose. It holds your dictionary, snippets
+  and corrections only, never your API key, settings, history or recordings. Vocalis has
+  no server: your own cloud client (OneDrive, Google Drive, Dropbox) moves the file.
 - Vocalis has no telemetry, no analytics and no server of its own. Update checks only
   download the release list from GitHub.
 
