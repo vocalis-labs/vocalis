@@ -9,11 +9,17 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Interface languages: code, name in English, name in the language.
-pub const LANGUAGES: &[(&str, &str, &str)] =
-    &[("en", "English", "English"), ("bn", "Bangla", "বাংলা")];
+pub const LANGUAGES: &[(&str, &str, &str)] = &[
+    ("en", "English", "English"),
+    ("bn", "Bangla", "বাংলা"),
+    ("es", "Spanish", "Español"),
+];
 
 /// The translation files, by code. English has none.
-const FILES: &[(&str, &str)] = &[("bn", include_str!("../../src/shared/lang/bn.json"))];
+const FILES: &[(&str, &str)] = &[
+    ("bn", include_str!("../../src/shared/lang/bn.json")),
+    ("es", include_str!("../../src/shared/lang/es.json")),
+];
 
 pub fn codes() -> Vec<&'static str> {
     LANGUAGES.iter().map(|l| l.0).collect()
