@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.36.0] - 2026-12-18
+
 ### Changed
 - **Faster when this PC writes your voice.**
   - "Type while I speak" now works with this PC's engine too. Each sentence
@@ -684,7 +686,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.35.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.36.0...HEAD
+[1.36.0]: https://github.com/vocalis-labs/vocalis/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/vocalis-labs/vocalis/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...v1.33.0
