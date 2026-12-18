@@ -1382,8 +1382,10 @@ function macroKeyName(e) {
   if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
   if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
   if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
-  return null;
+  // Punctuation by its place on the keyboard, whatever the layout prints on it.
+  return MACRO_PUNCT[e.code] || null;
 }
+const MACRO_PUNCT = { Minus: 'Minus', Equal: 'Equals', Comma: 'Comma', Period: 'Period', Slash: 'Slash', Semicolon: 'Semicolon', Quote: 'Quote', BracketLeft: 'LeftBracket', BracketRight: 'RightBracket', Backslash: 'Backslash', Backquote: 'Backtick' };
 const stepCombo = (k) => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.key].filter(Boolean).join(' + ');
 let macroDraft = null;
 
