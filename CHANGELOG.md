@@ -8,6 +8,19 @@ release.
 
 ## [Unreleased]
 
+### Changed
+- **Vocalis picks the speech model itself.** With "On this PC" or Automatic,
+  Settings shows one line: the single model chosen for your languages and
+  this PC (for Bangla and English, the 28 MB Bangla model), with one
+  download button. Choosing "On this PC" starts that download by itself. If
+  you picked a model that writes one of your languages poorly, Vocalis says
+  so and offers the right one. The full list of models is folded under
+  "Advanced: choose a model yourself".
+- **Settings sections fold.** Each section shows only its title until you
+  open it, so the one you need is a click away instead of a long scroll.
+  "Open all" unfolds them all, and links such as "Change shortcuts" open the
+  section they point to.
+
 ## [1.32.0] - 2026-12-18
 
 ### Added

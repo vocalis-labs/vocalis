@@ -203,6 +203,53 @@ h2 {
 .section-head {
   gap: 8px;
 }
+/* Settings: each section folds to its title. */
+.section.foldable {
+  margin-top: 8px;
+}
+.section.foldable > .section-head {
+  align-items: center;
+  margin-bottom: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.section.foldable:not(.collapsed) > .section-head {
+  margin-bottom: 12px;
+}
+.section.foldable > .section-head > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 6px;
+}
+.section.foldable > .section-head > h2::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s var(--ease);
+}
+.section.foldable.collapsed > .section-head > h2::before {
+  transform: rotate(-45deg);
+}
+.section.foldable > .section-head > h2:hover {
+  color: var(--text);
+}
+.section.foldable > .section-head > h2:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.section.foldable.collapsed > :not(.section-head),
+.section.foldable.collapsed > .section-head > :not(h2) {
+  display: none;
+}
+.page-head + .section.foldable {
+  margin-top: 16px;
+}
 .section-head > h2 + .btn {
   margin-left: auto;
 }
@@ -1106,6 +1153,43 @@ p {
 }
 .local-body .row-sub {
   white-space: pre-line;
+}
+/* The full model list, folded away: Vocalis picks one by itself. */
+.local-advanced {
+  border-top: 1px solid var(--line);
+}
+.local-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.local-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.local-advanced > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.15s var(--ease);
+}
+.local-advanced[open] > summary::after {
+  transform: rotate(-135deg) translateY(-2px);
+}
+.local-advanced > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.local-advanced > .rows {
+  border-top: 1px solid var(--line);
 }
 .local-note {
   padding: 12px 16px;
