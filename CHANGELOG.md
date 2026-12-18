@@ -8,6 +8,19 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Incognito** (tray, or the sidebar): nothing about your dictations is
+  kept on this PC (no History, recordings, stats or learning) until you
+  turn it off or quit Vocalis. The pill shows it while you record.
+  Typing, Fix last and "scratch that" keep working.
+- **Lock History with Windows Hello** (Settings > Privacy, off by
+  default): your face, fingerprint or PIN before History opens. Export,
+  backups and the Quality Lab are locked too. It stays open for 15 minutes
+  or until you close the window.
+
+### Fixed
+- Fix last did nothing with History turned off.
+
 ## [1.27.0] - 2026-12-17
 
 ### Added

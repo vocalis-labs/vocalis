@@ -86,6 +86,9 @@ function pushLevel(rms) {
   tally.style.transform = `scale(${1 + v * 0.5})`;
 }
 
+// Incognito for the recording on screen: nothing of it is kept.
+let incog = false;
+
 function setState(next, opts = {}) {
   state = next;
   stage.dataset.state = next;
@@ -97,6 +100,7 @@ function setState(next, opts = {}) {
     const parts = [];
     if (opts.mode === 'command') parts.push(t('Command'));
     if (opts.handsFree) parts.push(window.icon('lock', 12) + t('Hands-free'));
+    if (incog) parts.push(window.icon('eye-off', 12) + t('Incognito'));
     tag.innerHTML = parts.join(' · ');
     requestAnimationFrame(reportHitArea);
   }
@@ -150,8 +154,9 @@ function cue(freq) {
 // ---------- recording ----------
 // The microphone lives in the native core; this page only shows the level,
 // the live words and the buttons.
-function start({ id, sounds, mode, handsFree }) {
+function start({ id, sounds, mode, handsFree, incognito }) {
   rec = { id, sounds };
+  incog = !!incognito;
   levels.fill(0);
   live.textContent = '';
   setState('recording', { mode, handsFree });

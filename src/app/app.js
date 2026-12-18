@@ -196,6 +196,15 @@ function renderChrome() {
   const pause = document.getElementById('pause');
   pause.replaceChildren(ic(S.settings.paused ? 'play' : 'pause', 14), h('span', { text: S.settings.paused ? t('Resume') : t('Pause') }));
   pause.onclick = () => save({ paused: !S.settings.paused });
+  const incog = document.getElementById('incognito');
+  incog.replaceChildren(ic(S.incognito ? 'eye-off' : 'eye', 14), h('span', { text: S.incognito ? t('Incognito on') : t('Incognito') }));
+  incog.setAttribute('aria-pressed', String(!!S.incognito));
+  incog.title = t('Incognito: nothing about your dictations is kept on this PC (no History, recordings, stats or learning) until you turn it off or quit Vocalis. Gemini still gets the recording to write it.');
+  incog.onclick = async () => {
+    S.incognito = await api.incognito(!S.incognito);
+    renderChrome();
+  };
+  document.body.classList.toggle('incognito', !!S.incognito);
 }
 
 function go(id) {
@@ -398,7 +407,8 @@ function home() {
 
   const recent = h('div', { class: 'card rows' }, h('div', { class: 'empty', text: t('Loading') }));
   out.push(h('section', { class: 'section' }, h('div', { class: 'section-head' }, h('h2', { text: t('Recent') }), h('button', { class: 'link hint', type: 'button', text: t('All history'), onclick: () => go('history') })), recent));
-  api.history('').then((items) => {
+  if (historyLocked()) recent.replaceChildren(h('div', { class: 'empty' }, h('strong', { text: t('History is locked') }), h('button', { class: 'link', type: 'button', text: t('Unlock'), onclick: () => go('history') })));
+  else api.history('').then((items) => {
     const top = items.slice(0, 5);
     if (!top.length) {
       recent.replaceChildren(h('div', { class: 'empty' }, h('strong', { text: t('Nothing yet') }), t('Your dictations will show up here. Try it in any text field: hold {keys} and talk.', { keys: comboText(hk.dictate) })));
@@ -706,11 +716,51 @@ function keepRow(anchor) {
   scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
 }
 
+// History behind Windows Hello: a card to unlock it.
+function historyLocked() {
+  return !!S.settings.historyLock && !S.historyOpen;
+}
+
+function lockedCard() {
+  const note = h('p', { class: 'hint', role: 'alert' });
+  return h(
+    'div',
+    { class: 'card empty' },
+    ic('lock', 20),
+    h('strong', { text: t('History is locked') }),
+    t('Unlock it with Windows Hello: your face, fingerprint or PIN.'),
+    h(
+      'button',
+      {
+        class: 'btn primary gap-top',
+        type: 'button',
+        onclick: async () => {
+          note.textContent = '';
+          const r = await api.historyUnlock().catch((e) => ({ ok: false, error: String(e) }));
+          if (r.ok) {
+            S.historyOpen = true;
+            render(true);
+          } else if (r.error !== 'Cancelled') note.textContent = tm(r.error);
+        },
+      },
+      t('Unlock')
+    ),
+    note
+  );
+}
+
 function history() {
+  if (historyLocked()) return [pageHead(t('History'), t('Stored on this PC and encrypted with your Windows account. Retry runs a saved recording again and types the result where your cursor was.')), lockedCard()];
   const list = h('div', {});
   const insights = insightsCard();
   const load = async () => {
-    let items = await api.history(historyQuery, historyFilter === 'pinned');
+    let items = await api.history(historyQuery, historyFilter === 'pinned').catch(() => null);
+    if (!items) {
+      // Locked again: the 15 minutes passed.
+      S.historyOpen = false;
+      render(true);
+      return;
+    }
     if (historyFilter === 'failed') items = items.filter((x) => x.status !== 'ok');
     insights.reload();
     if (!items.length) {
@@ -2860,6 +2910,17 @@ function settings() {
         ),
         setRow(t('Delete recordings after'), null, audioDays),
         setRow(t('Keep history'), t('Failed dictations are always kept until you retry or delete them.'), sw(s.historyEnabled, (v) => save({ historyEnabled: v }), t('Keep history'))),
+        setRow(t('Lock History with Windows Hello'), t('Face, fingerprint or PIN before History opens, against someone at your unlocked PC. It stays open for 15 minutes, or until you close the window. A convenience, not a security boundary: History is encrypted for your Windows account either way.'), sw(!!s.historyLock, async (v) => {
+          // Turning it on needs Windows Hello to work; turning it off needs it to pass.
+          const r = await api.historyUnlock(v).catch((e) => ({ ok: false, error: String(e) }));
+          if (r.ok) {
+            await save({ historyLock: v });
+            S.historyOpen = !v;
+          } else if (r.error !== 'Cancelled') {
+            await ask({ title: t('Windows Hello'), text: tm(r.error), cancel: null });
+          }
+          render(true);
+        }, t('Lock History with Windows Hello'))),
         setRow(t('Delete history after'), null, retention),
         ...backupRows(),
         setRow(
@@ -3590,6 +3651,9 @@ api.onEvent(async (ev) => {
     refreshList();
   } else if (ev.type === 'settings') {
     S.settings = ev.data;
+    renderChrome();
+  } else if (ev.type === 'incognito') {
+    S.incognito = !!ev.data;
     renderChrome();
   } else if (ev.type === 'miclevel') {
     micLevelSink?.(ev.data);

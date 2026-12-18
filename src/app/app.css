@@ -1592,3 +1592,7 @@ p {
 .ask .ask-text {
   white-space: pre-line;
 }
+#incognito[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--raised);
+}

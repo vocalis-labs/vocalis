@@ -198,6 +198,13 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
   Google may use it to search the web. Read aloud sends the answer to Gemini's speech model.
 - Your keys, settings, history and recordings are stored on your PC only, encrypted with
   Windows DPAPI (tied to your Windows account).
+- Incognito (in the tray or the sidebar) keeps nothing about your dictations on your PC
+  until you turn it off or quit Vocalis: no history, recordings, stats or learning. The
+  recording still goes to Gemini (or stays on your PC with On this PC) to be written.
+- "Lock History with Windows Hello" (Settings > Privacy, off by default) asks for your
+  face, fingerprint or PIN before History opens, for 15 minutes or until you close the
+  window. It keeps away someone at your unlocked PC; it is a convenience, not a security
+  boundary, since History is encrypted for your Windows account either way.
 - A backup file (Settings > Privacy) is encrypted with a password you choose. It never
   holds your API key or recordings, and holds your history only if you tick it. Nothing
   is uploaded: you save the file where you want it.

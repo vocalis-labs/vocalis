@@ -161,6 +161,9 @@ pub struct Settings {
     /// A dictation that starts with "Vocalis," is a command (off by default).
     #[serde(default)]
     pub inline_commands: bool,
+    /// Windows Hello before History opens (off by default; see `hello`).
+    #[serde(default)]
+    pub history_lock: bool,
     /// A whole dictation of "scratch that" takes the last one back (on by
     /// default; see `voice_commands`).
     #[serde(default = "yes")]

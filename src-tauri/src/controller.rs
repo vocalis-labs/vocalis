@@ -1592,7 +1592,7 @@ impl Controller {
         self.ui.show();
         self.ui.send(
             "ov:start",
-            json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" && !local }),
+            json!({ "id": id, "sounds": settings.sounds, "mode": mode, "handsFree": hands_free, "livePreview": settings.live_preview && settings.engine != "audio" && !local, "incognito": self.store.lock().unwrap().incognito() }),
         );
         match self.open_mic(&s, &settings) {
             Ok(m) => *s.mic.lock().unwrap() = Some(m),
@@ -1857,6 +1857,22 @@ impl Controller {
         let t = s.turn.lock().unwrap().take();
         if let Some(rx) = t {
             let _ = rx.await;
+        }
+    }
+
+    /// Keeps the recording in memory for Retry, except in incognito.
+    fn remember_audio(&self, audio: LastAudio) {
+        if !self.store.lock().unwrap().incognito() {
+            self.state.lock().unwrap().last_audio = Some(audio);
+        }
+    }
+
+    /// Incognito on or off. Turning it on also forgets the recording kept
+    /// for Retry.
+    pub fn set_incognito(&self, on: bool) {
+        self.store.lock().unwrap().set_incognito(on);
+        if on {
+            self.state.lock().unwrap().last_audio = None;
         }
     }
 
@@ -2147,7 +2163,7 @@ impl Controller {
             return Ok(());
         }
         if streamed {
-            self.state.lock().unwrap().last_audio = Some(LastAudio {
+            self.remember_audio(LastAudio {
                 pcm: Arc::new(pcm.to_vec()),
                 mode: s.mode(),
                 app: s.app.clone(),
@@ -2158,7 +2174,7 @@ impl Controller {
             self.show_result("info", "No speech detected");
             return Ok(());
         }
-        self.state.lock().unwrap().last_audio = Some(LastAudio {
+        self.remember_audio(LastAudio {
             pcm: Arc::new(pcm.to_vec()),
             mode: s.mode(),
             app: s.app.clone(),
@@ -2309,8 +2325,10 @@ impl Controller {
                 Some(pcm),
             )
         };
-        self.state.lock().unwrap().last_insert = entry.as_ref().map(|e| LastInsert {
-            id: e.id.clone(),
+        // Known also when History keeps nothing (off, or incognito), so
+        // Fix last and "scratch that" still work.
+        self.state.lock().unwrap().last_insert = Some(LastInsert {
+            id: entry.as_ref().map(|e| e.id.clone()).unwrap_or_default(),
             pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
             how: how.unwrap_or("failed"),
             at: now_ms(),
@@ -2863,8 +2881,10 @@ impl Controller {
                 Some(pcm),
             )
         };
-        self.state.lock().unwrap().last_insert = entry.as_ref().map(|e| LastInsert {
-            id: e.id.clone(),
+        // Known also when History keeps nothing (off, or incognito), so
+        // Fix last and "scratch that" still work.
+        self.state.lock().unwrap().last_insert = Some(LastInsert {
+            id: entry.as_ref().map(|e| e.id.clone()).unwrap_or_default(),
             pid: s.app.as_ref().map(|a| a.pid).unwrap_or(0),
             how: how.unwrap_or("failed"),
             at: now_ms(),

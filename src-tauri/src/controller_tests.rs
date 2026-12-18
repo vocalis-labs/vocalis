@@ -4143,3 +4143,50 @@ async fn a_held_sentence_with_more_after_it_is_typed_in_order() {
     // And it can be taken back whole.
     assert_eq!(r.c.fix_open()["canReplace"], true);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incognito_types_but_keeps_nothing() {
+    let r = rig(json!({}));
+    r.live("hello");
+    r.queue(text("Hello."));
+    r.dictate("dictate").await;
+    assert!(r.c.has_last_audio());
+    r.c.set_incognito(true);
+    assert!(
+        !r.c.has_last_audio(),
+        "turning it on forgets the last recording"
+    );
+    r.live("secret");
+    r.queue(text("Secret."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello. Secret. ");
+    assert_eq!(r.history().len(), 1, "only the dictation before incognito");
+    assert!(!r.c.has_last_audio());
+    assert_eq!(r.store.lock().unwrap().stats().sessions, 1);
+    // Scratch that still works: what was typed is known in memory.
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Hello. ");
+    r.c.set_incognito(false);
+    r.live("again");
+    r.queue(text("Again."));
+    r.dictate("dictate").await;
+    assert_eq!(r.history().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fix_last_works_with_history_off() {
+    let r = rig(json!({ "historyEnabled": false }));
+    r.live("hello wurld");
+    r.queue(text("Hello wurld."));
+    r.dictate("dictate").await;
+    assert!(r.history().is_empty());
+    let v = r.c.fix_open();
+    assert_eq!(
+        (v["ok"].clone(), v["canReplace"].clone()),
+        (json!(true), json!(true)),
+        "{v}"
+    );
+    assert_eq!(r.c.fix_apply("undo", "").await["ok"], true);
+    assert_eq!(r.screen(), "");
+}

@@ -171,6 +171,7 @@ pub fn defaults() -> Settings {
         field_context: false,
         inline_commands: false,
         voice_commands: true,
+        history_lock: false,
         question_tone: false,
         local_api: false,
         speech_engine: "gemini".into(),
@@ -527,7 +528,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
             .map(str::to_string)
             .collect();
     }
-    let bools: [(&str, &mut bool); 20] = [
+    let bools: [(&str, &mut bool); 21] = [
         ("cleanup", &mut s.cleanup),
         ("openaiAudio", &mut s.openai_audio),
         ("restoreClipboard", &mut s.restore_clipboard),
@@ -535,6 +536,7 @@ pub fn sanitize(input: &Value, current: &Settings) -> Settings {
         ("fieldContext", &mut s.field_context),
         ("inlineCommands", &mut s.inline_commands),
         ("voiceCommands", &mut s.voice_commands),
+        ("historyLock", &mut s.history_lock),
         ("questionTone", &mut s.question_tone),
         ("localApi", &mut s.local_api),
         ("trailingSpace", &mut s.trailing_space),
@@ -1100,6 +1102,9 @@ pub struct Store {
     generation: u64,
     tx: Option<mpsc::Sender<Job>>,
     writer: Option<JoinHandle<()>>,
+    /// Incognito: nothing about a dictation is kept, for as long as Vocalis
+    /// runs. Never written to disk, so it ends when Vocalis quits.
+    incognito: bool,
 }
 
 impl Store {
@@ -1125,6 +1130,7 @@ impl Store {
             data_key: random_key(),
             history: Vec::new(),
             history_loaded: false,
+            incognito: false,
             memory_audio: HashMap::new(),
             pending,
             generation: 0,
@@ -1568,7 +1574,18 @@ impl Store {
 
     /// Stores a dictation; the store fills `id`, `ts` and `has_audio`.
     /// Returns None when history is off and the dictation succeeded.
+    pub fn incognito(&self) -> bool {
+        self.incognito
+    }
+
+    pub fn set_incognito(&mut self, on: bool) {
+        self.incognito = on;
+    }
+
     pub fn add_history(&mut self, entry: HistoryEntry, pcm: Option<&[u8]>) -> Option<HistoryEntry> {
+        if self.incognito {
+            return None;
+        }
         let failed = entry.status != "ok";
         if !self.settings.history_enabled && !failed {
             return None;
@@ -1817,6 +1834,9 @@ impl Store {
     }
 
     pub fn add_stats(&mut self, words: u64, speaking_ms: u64) {
+        if self.incognito {
+            return;
+        }
         self.stats.words = self.stats.words.saturating_add(words);
         self.stats.sessions = self.stats.sessions.saturating_add(1);
         self.stats.speaking_ms = self.stats.speaking_ms.saturating_add(speaking_ms);
@@ -1825,6 +1845,9 @@ impl Store {
 
     /// Counts the language of a finished dictation, to learn which ones this person speaks.
     pub fn note_language(&mut self, code: &str) {
+        if self.incognito {
+            return;
+        }
         if !(2..=3).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_lowercase()) {
             return;
         }
@@ -2516,6 +2539,26 @@ mod tests {
         let st = fresh(&tmp);
         assert!(st.audio_path("..\\..\\x").is_none());
         assert!(st.load_audio("../secrets").is_none());
+    }
+
+    #[test]
+    fn incognito_keeps_nothing_and_is_never_saved() {
+        let tmp = TempDir::new("incog");
+        let mut st = fresh(&tmp);
+        let pcm = vec![1u8; 100];
+        st.set_incognito(true);
+        assert!(st.add_history(entry("ok", "secret"), Some(&pcm)).is_none());
+        assert!(st.add_history(entry("failed", ""), Some(&pcm)).is_none());
+        st.add_stats(5, 1000);
+        st.note_language("bn");
+        assert!(st.query_history("", 10).is_empty());
+        assert_eq!(st.stats.words, 0);
+        assert!(st.stats.languages.is_empty());
+        st.flush();
+        // Not a setting: a new start is never incognito.
+        let mut again = fresh(&tmp);
+        assert!(!again.incognito());
+        assert!(again.add_history(entry("ok", "a"), None).is_some());
     }
 
     #[test]
