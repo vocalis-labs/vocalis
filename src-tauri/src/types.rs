@@ -25,6 +25,33 @@ pub struct Snippet {
     pub text: String,
 }
 
+/// A voice macro (`macros.rs`): said by its name alone, it runs its steps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Macro {
+    pub name: String,
+    pub steps: Vec<MacroStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MacroStep {
+    /// Press a key from `macros::vk_of`, with modifiers.
+    Keys {
+        key: String,
+        #[serde(default)]
+        ctrl: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
+    },
+    /// Type a text the person wrote in the editor.
+    Text { text: String },
+    /// Wait, so the app can open a box or a menu.
+    Wait { ms: u32 },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppStyleRule {
     #[serde(rename = "match")]

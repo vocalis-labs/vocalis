@@ -88,6 +88,10 @@ files and keeps one model loaded at a time. See
   carries deletions; this PC wins when both changed the same entry. A
   background thread looks at the lists every 5 s and at the file every 30 s,
   and runs Argon2id only when there is something to sync.
+- `macros.rs` checks voice macros (a fixed list of keys without the
+  Windows key, text, waits) and finds one by the whole dictation. They live
+  in `macros.bin`, set only by the editor's `macros_save`, never by settings,
+  backup, sync or the local API. `controller/spoken.rs` runs them.
 - `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
   no code. It becomes a Mode only through `store::clean_mode`, the check every
   saved Mode passes, after the person has seen what it sets. Its text has the

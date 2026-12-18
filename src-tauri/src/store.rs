@@ -79,6 +79,8 @@ const SETTINGS_FILE: &str = "settings.json";
 const STATS_FILE: &str = "stats.json";
 const SECRETS_FILE: &str = "secrets.bin";
 const PRIVATE_FILE: &str = "private.bin";
+/// Voice macros, apart from the settings so only the macro editor sets them.
+const MACROS_FILE: &str = "macros.bin";
 const HISTORY_FILE: &str = "history.bin";
 const AUDIO_DIR: &str = "audio";
 /// Left by older versions that imported data from the Electron app; removed on open.
@@ -1105,6 +1107,7 @@ pub struct Store {
     /// Incognito: nothing about a dictation is kept, for as long as Vocalis
     /// runs. Never written to disk, so it ends when Vocalis quits.
     incognito: bool,
+    macros: Vec<crate::types::Macro>,
 }
 
 impl Store {
@@ -1131,6 +1134,7 @@ impl Store {
             history: Vec::new(),
             history_loaded: false,
             incognito: false,
+            macros: Vec::new(),
             memory_audio: HashMap::new(),
             pending,
             generation: 0,
@@ -1188,6 +1192,10 @@ impl Store {
 
         if let Loaded::Ok(v) = read_encrypted(&st.file(PRIVATE_FILE)) {
             st.settings = sanitize(&v, &st.settings);
+        }
+        if let Loaded::Ok(v) = read_encrypted(&st.file(MACROS_FILE)) {
+            // Checked again: a file edited by hand gets no more than the editor.
+            st.macros = crate::macros::clean(&v).unwrap_or_default();
         }
         st.persist_settings(); // also moves old plain-text values into private.bin
 
@@ -1574,6 +1582,22 @@ impl Store {
 
     /// Stores a dictation; the store fills `id`, `ts` and `has_audio`.
     /// Returns None when history is off and the dictation succeeded.
+    pub fn macros(&self) -> &[crate::types::Macro] {
+        &self.macros
+    }
+
+    /// Saves the macros the editor sent, once `macros::clean` accepts them.
+    /// Only with encryption: macros are never written in plain text.
+    pub fn set_macros(&mut self, macros: Vec<crate::types::Macro>) -> bool {
+        if !self.encryption {
+            return false;
+        }
+        self.macros = macros;
+        let v = serde_json::to_value(&self.macros).unwrap_or(Value::Null);
+        self.write_sealed(MACROS_FILE, &v);
+        true
+    }
+
     pub fn incognito(&self) -> bool {
         self.incognito
     }
@@ -1894,6 +1918,8 @@ impl Store {
         self.remove_queued(SETTINGS_FILE);
         self.remove_queued(STATS_FILE);
         self.remove_queued(PRIVATE_FILE);
+        self.macros.clear();
+        self.remove_queued(MACROS_FILE);
         self.flush();
         // Files set aside earlier because they could not be decrypted may
         // still hold old history or keys: "erase everything" includes them.

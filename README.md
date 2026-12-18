@@ -89,6 +89,11 @@ Requirements: Windows 10 or 11 (64-bit), a microphone, an internet connection.
 To remove what you just dictated, dictate only "scratch that" (or "মুছে দাও").
 It works like Fix last: in the same app, if you have not typed since.
 
+Voice macros (Snippets page) run steps you build when you say their name alone: for
+example "send it" types a sign-off and presses Ctrl+Enter. The steps are keys, text and
+waits that you set in the editor; nothing you say is ever turned into key presses, and
+the Windows key and shortcuts that switch apps are not allowed.
+
 While recording, the small pill at the bottom of the screen has buttons: **✕** cancel,
 **↺** start over, **✓** finish now. All shortcuts can be changed in Settings, and so can the
 pill's look: five ready-made looks (Classic, Light, Ocean, Compact, High contrast) or your own

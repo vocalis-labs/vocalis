@@ -703,6 +703,9 @@ pub trait Native: Send + Sync {
     fn text_near_cursor(&self) -> Option<NearCursor>;
     /// Blocking. Presses Enter (a Mode's "Press Enter after").
     fn press_enter(&self) -> bool;
+    /// Blocking. Presses a key with modifiers (virtual-key codes), for a
+    /// voice macro's keys step. False if Windows blocked it.
+    fn press_keys(&self, vk: u16, modifiers: &[u16]) -> bool;
     fn focus_app(&self, app: &AppInfo) -> bool;
     /// Blocking. Returns "typed" | "pasted" | "failed".
     fn insert_text(&self, text: &str, restore_clipboard: bool, method: &str) -> &'static str;
@@ -2571,15 +2574,15 @@ impl Controller {
     /// Types a written sentence at the cursor, or keeps it for the end when
     /// the app the dictation started in is no longer in front.
     async fn type_phrase(&self, s: &Session, text: String) {
-        let commands = self.settings().voice_commands && s.mode() == "dictate";
+        // A first sentence that may be a voice command or a macro's name
+        // waits: typed live, it would already be in the app.
+        let dictate = s.mode() == "dictate";
+        let command = dictate
+            && ((self.settings().voice_commands && crate::voice_commands::parse(&text).is_some())
+                || crate::macros::find(self.store.lock().unwrap().macros(), &text).is_some());
         let text = {
             let mut st = s.stream.lock().unwrap();
-            if commands
-                && st.typed.is_empty()
-                && st.pending.is_empty()
-                && st.held.is_none()
-                && crate::voice_commands::parse(&text).is_some()
-            {
+            if command && st.typed.is_empty() && st.pending.is_empty() && st.held.is_none() {
                 st.held = Some(text);
                 return;
             }

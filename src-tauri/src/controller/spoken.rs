@@ -1,4 +1,5 @@
-//! Voice commands said as a whole dictation ([`crate::voice_commands`]).
+//! Voice commands and voice macros said as a whole dictation
+//! ([`crate::voice_commands`], [`crate::macros`]).
 //!
 //! "Scratch that" takes the last dictation back out under the same rules as
 //! Fix last: the same app is in front, nothing was typed after it, and
@@ -6,6 +7,8 @@
 //! left alone and the pill says why.
 
 use super::*;
+use crate::macros;
+use crate::types::{Macro, MacroStep};
 use crate::voice_commands::{self, Command};
 
 /// Keys pressed this long before the recording started are the shortcut
@@ -19,12 +22,23 @@ impl Controller {
         if s.mode() != "dictate" || s.capture.lock().unwrap().is_some() {
             return false;
         }
-        if !self.settings().voice_commands {
-            return false;
+        let scratch = self.settings().voice_commands
+            && voice_commands::parse(heard) == Some(Command::ScratchThat);
+        if !scratch {
+            let found = macros::find(self.store.lock().unwrap().macros(), heard).cloned();
+            let Some(m) = found else {
+                return false;
+            };
+            Self::wait_turn(s).await;
+            let ok = self.run_macro(&m).await;
+            s.release();
+            if ok {
+                self.show_result("done", "Macro done");
+            } else {
+                self.show_result("error", "The macro could not finish");
+            }
+            return true;
         }
-        let Some(Command::ScratchThat) = voice_commands::parse(heard) else {
-            return false;
-        };
         // A dictation still going in ahead of this one is the one to remove.
         Self::wait_turn(s).await;
         let message = self.scratch_that(s).await;
@@ -34,6 +48,39 @@ impl Controller {
             Err(why) => self.show_result("info", why),
         }
         true
+    }
+
+    /// Runs a macro's steps in the app in front. False if a step failed;
+    /// the steps after it are not run.
+    async fn run_macro(&self, m: &Macro) -> bool {
+        let settings = self.settings();
+        let n = self.native.clone();
+        let steps = m.steps.clone();
+        let ok = rt::spawn_blocking(move || {
+            let method = if paste_only(n.active_app().as_ref()) {
+                "paste".to_string()
+            } else {
+                settings.insert_method.clone()
+            };
+            steps.iter().all(|step| match step {
+                MacroStep::Keys { .. } => {
+                    macros::keys_of(step).is_some_and(|(vk, mods)| n.press_keys(vk, &mods))
+                }
+                MacroStep::Text { text } => {
+                    n.insert_text(text, settings.restore_clipboard, &method) != "failed"
+                }
+                MacroStep::Wait { ms } => {
+                    std::thread::sleep(std::time::Duration::from_millis(u64::from(*ms)));
+                    true
+                }
+            })
+        })
+        .await
+        .unwrap_or(false);
+        // What a macro did is not a dictation: Fix last and "scratch that"
+        // must not take back the text before it.
+        self.state.lock().unwrap().last_insert = None;
+        ok
     }
 
     async fn scratch_that(&self, s: &Session) -> Result<(), &'static str> {

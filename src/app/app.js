@@ -1347,7 +1347,122 @@ function snippets() {
           : h('div', { class: 'empty' }, h('strong', { text: t('No snippets yet') }), t('Save one above, then say its phrase while dictating.'))
       )
     ),
+    macroSection(),
   ];
+}
+
+// ---------- voice macros ----------
+// The steps are built here only: keys from the recorder below, text typed in
+// the editor, waits. What is said only picks a macro by its whole name.
+const MACRO_KEYS = { Enter: 'Enter', Tab: 'Tab', Escape: 'Esc', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
+function macroKeyName(e) {
+  if (e.code === 'Space') return 'Space';
+  if (MACRO_KEYS[e.key]) return MACRO_KEYS[e.key];
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
+  if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(e.key)) return e.key;
+  return null;
+}
+const stepCombo = (k) => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.key].filter(Boolean).join(' + ');
+let macroDraft = null;
+
+function macroSection() {
+  const list = h('div', { class: 'card rows' });
+  const msg = h('p', { class: 'hint', role: 'status' });
+  const draw = () => {
+    if (!macroDraft) return;
+    list.replaceChildren(
+      ...(macroDraft.length
+        ? macroDraft.map((m, mi) => {
+            const name = h('input', { class: 'input', value: m.name, placeholder: t('send it'), maxlength: '40', 'aria-label': t('Name to say') });
+            name.oninput = () => (m.name = name.value);
+            const steps = m.steps.map((st, si) => {
+              let ctl;
+              if (st.kind === 'keys') {
+                ctl = h('input', { class: 'input mono', readonly: true, value: st.key ? stepCombo(st) : '', placeholder: t('Click, then press the keys'), 'aria-label': t('Keys') });
+                ctl.onkeydown = (e) => {
+                  const key = macroKeyName(e);
+                  if (!key) return; // a modifier alone: wait for the key
+                  e.preventDefault();
+                  Object.assign(st, { key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+                  ctl.value = stepCombo(st);
+                };
+              } else if (st.kind === 'text') {
+                ctl = h('textarea', { class: 'textarea', maxlength: '500', 'aria-label': t('Text') });
+                ctl.value = st.text || '';
+                ctl.oninput = () => (st.text = ctl.value);
+              } else {
+                ctl = h('input', { class: 'input', type: 'number', min: '0.05', max: '5', step: '0.05', value: String((st.ms || 500) / 1000), 'aria-label': t('Wait (seconds)') });
+                ctl.oninput = () => (st.ms = Math.round(Number(ctl.value) * 1000));
+              }
+              const label = { keys: t('Keys'), text: t('Text'), wait: t('Wait (seconds)') }[st.kind];
+              const del = h('button', { class: 'ghost icon-btn', type: 'button', 'aria-label': t('Delete step'), html: window.icon('x', 16) });
+              del.onclick = () => {
+                m.steps.splice(si, 1);
+                draw();
+              };
+              return h('div', { class: 'macro-step' }, h('span', { class: 'macro-kind', text: `${si + 1}. ${label}` }), ctl, del);
+            });
+            const add = (kind, extra) => () => {
+              m.steps.push({ kind, ...extra });
+              draw();
+            };
+            const remove = h('button', { class: 'btn', type: 'button', text: t('Delete macro') });
+            remove.onclick = () => {
+              macroDraft.splice(mi, 1);
+              draw();
+            };
+            return h(
+              'div',
+              { class: 'macro' },
+              h('label', { class: 'macro-name' }, t('Name to say'), name),
+              ...steps,
+              h(
+                'div',
+                { class: 'btn-line' },
+                h('button', { class: 'btn', type: 'button', onclick: add('keys', { key: '', ctrl: false, alt: false, shift: false }) }, ic('plus', 16), h('span', { text: t('Keys') })),
+                h('button', { class: 'btn', type: 'button', onclick: add('text', { text: '' }) }, ic('plus', 16), h('span', { text: t('Text') })),
+                h('button', { class: 'btn', type: 'button', onclick: add('wait', { ms: 500 }) }, ic('plus', 16), h('span', { text: t('Wait (seconds)') })),
+                remove
+              )
+            );
+          })
+        : [h('div', { class: 'empty' }, h('strong', { text: t('No macros yet') }), t('Add one, give it a name, then say the name alone while dictating.'))])
+    );
+  };
+  const addMacro = () => {
+    macroDraft = macroDraft || [];
+    macroDraft.push({ name: '', steps: [{ kind: 'keys', key: 'Enter', ctrl: false, alt: false, shift: false }] });
+    draw();
+    list.querySelectorAll('.macro-name input').item(macroDraft.length - 1)?.focus();
+  };
+  const saveBtn = h('button', { class: 'btn primary', type: 'button' }, ic('check', 16), h('span', { text: t('Save macros') }));
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    const r = await api.macrosSave(macroDraft || []);
+    saveBtn.disabled = false;
+    if (!r.ok) return void (msg.textContent = tm(r.error));
+    macroDraft = r.macros;
+    msg.textContent = '';
+    draw();
+    note(t('Macros saved'));
+  };
+  api
+    .macrosGet()
+    .then((m) => {
+      macroDraft = m;
+      draw();
+    })
+    .catch(() => {});
+  return h(
+    'section',
+    { class: 'section' },
+    h('div', { class: 'section-head' }, h('h2', { text: t('Voice macros') }), h('button', { class: 'btn', type: 'button', onclick: addMacro }, ic('plus', 16), h('span', { text: t('Add macro') }))),
+    h('p', { class: 'hint', text: t('Say a macro name alone and Vocalis presses the keys and types the text you set here, in the app in front. A sentence that contains the name is typed as usual. Only you make the steps: nothing you say is turned into keys.') }),
+    list,
+    h('div', { class: 'btn-line gap-top' }, saveBtn),
+    msg
+  );
 }
 
 // ---------- Modes ----------

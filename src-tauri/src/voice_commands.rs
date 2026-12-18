@@ -67,7 +67,7 @@ const SCRATCH: &[&str] = &[
 
 /// The transcript in a form the list can match: lower case, no punctuation,
 /// single spaces.
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let cleaned: String = text
         .chars()
         .map(|c| {
@@ -89,10 +89,12 @@ fn is_combining(c: char) -> bool {
         | 0x200C | 0x200D)
 }
 
-/// The command a whole dictation is, if it is one.
-pub fn parse(text: &str) -> Option<Command> {
+/// A short whole dictation as it is matched against commands and macro
+/// names: normalized, without up to two leading words like "please" or
+/// "ok Vocalis". None for anything long enough to be a sentence.
+pub fn phrase(text: &str) -> Option<String> {
     let t = normalize(text);
-    if t.is_empty() || t.chars().count() > 40 {
+    if t.is_empty() || t.chars().count() > 60 {
         return None;
     }
     let mut rest = t;
@@ -107,6 +109,15 @@ pub fn parse(text: &str) -> Option<Command> {
         };
         rest = after;
     }
+    Some(rest)
+}
+
+/// The command a whole dictation is, if it is one.
+pub fn parse(text: &str) -> Option<Command> {
+    if normalize(text).chars().count() > 40 {
+        return None;
+    }
+    let rest = phrase(text)?;
     SCRATCH
         .iter()
         .any(|p| normalize(p) == rest)

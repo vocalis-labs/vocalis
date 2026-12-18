@@ -281,6 +281,14 @@ pub fn tap(vk: u16, modifiers: &[u16]) {
     tap_inner(vk, modifiers);
 }
 
+/// `tap` for a voice macro: waits for the person's own modifier keys to be
+/// up first, so a held Ctrl never joins the macro's keys. False if Windows
+/// blocked the keys.
+pub fn press(vk: u16, modifiers: &[u16]) -> bool {
+    wait_modifiers_released(Duration::from_millis(1500));
+    tap_inner(vk, modifiers)
+}
+
 /// Presses the Left arrow `n` times, to bring the cursor back to the spot a
 /// snippet's `{cursor}` asked for. False if Windows blocked the keys.
 pub fn caret_left(n: usize) -> bool {
