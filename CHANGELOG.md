@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-18
+
 ### Added
 - **One-click AI keys.** "Sign in with OpenRouter" (Settings > Writing) opens
   OpenRouter in the browser; after you allow Vocalis, the key comes back by
@@ -613,7 +615,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.31.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...HEAD
+[1.32.0]: https://github.com/vocalis-labs/vocalis/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/vocalis-labs/vocalis/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/vocalis-labs/vocalis/compare/v1.29.0...v1.30.0
 [1.29.0]: https://github.com/vocalis-labs/vocalis/compare/v1.28.0...v1.29.0
