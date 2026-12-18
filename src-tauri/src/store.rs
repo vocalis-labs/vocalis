@@ -900,6 +900,8 @@ fn load_stats(v: &Value) -> Stats {
         speaking_ms: 0,
         since: now_ms(),
         languages: Map::new(),
+        live_sessions: 0,
+        live_drops: 0,
     };
     if let Some(o) = v.as_object() {
         if let Some(n) = o.get("words").and_then(num_u64) {
@@ -916,6 +918,12 @@ fn load_stats(v: &Value) -> Stats {
         }
         if let Some(l) = o.get("languages").and_then(Value::as_object) {
             s.languages = l.clone();
+        }
+        if let Some(n) = o.get("liveSessions").and_then(num_u64) {
+            s.live_sessions = n;
+        }
+        if let Some(n) = o.get("liveDrops").and_then(num_u64) {
+            s.live_drops = n.min(s.live_sessions);
         }
     }
     s
@@ -1867,6 +1875,19 @@ impl Store {
         self.save_stats();
     }
 
+    /// Counts a dictation that streamed to the live model, and whether its
+    /// connection broke before the end.
+    pub fn note_live(&mut self, dropped: bool) {
+        if self.incognito {
+            return;
+        }
+        self.stats.live_sessions = self.stats.live_sessions.saturating_add(1);
+        if dropped {
+            self.stats.live_drops = self.stats.live_drops.saturating_add(1);
+        }
+        self.save_stats();
+    }
+
     /// Counts the language of a finished dictation, to learn which ones this person speaks.
     pub fn note_language(&mut self, code: &str) {
         if self.incognito {
@@ -1913,6 +1934,8 @@ impl Store {
             speaking_ms: 0,
             since: now_ms(),
             languages: Map::new(),
+            live_sessions: 0,
+            live_drops: 0,
         };
         self.settings = defaults();
         self.remove_queued(SETTINGS_FILE);
@@ -3039,6 +3062,23 @@ mod tests {
         let st = fresh(&tmp);
         assert_eq!(st.stats().languages.len(), 60);
         assert_eq!(st.stats().sessions, 0);
+    }
+
+    #[test]
+    fn live_counts_load_and_skip_incognito() {
+        let tmp = TempDir::new("live-counts");
+        let mut s = fresh(&tmp);
+        s.note_live(false);
+        s.note_live(true);
+        assert_eq!((s.stats().live_sessions, s.stats().live_drops), (2, 1));
+        s.set_incognito(true);
+        s.note_live(true);
+        assert_eq!((s.stats().live_sessions, s.stats().live_drops), (2, 1));
+        // Saved counts come back; a drop count above the sessions is cut.
+        let back = load_stats(&json!({ "liveSessions": 3, "liveDrops": 9 }));
+        assert_eq!((back.live_sessions, back.live_drops), (3, 3));
+        let old = load_stats(&json!({ "words": 5 }));
+        assert_eq!((old.live_sessions, old.live_drops), (0, 0));
     }
 
     #[test]

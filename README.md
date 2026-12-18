@@ -192,6 +192,12 @@ HTML, CSS and JavaScript. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for d
 - If you choose another writing provider in Settings (an OpenAI-compatible server or
   Anthropic), the text to clean up goes to that provider with your key for it, under its
   terms. A key is only ever sent over `https://`, or `http://` to a server on your own PC.
+- **Getting a key without copying it.** "Sign in with OpenRouter" (Settings > Writing)
+  opens OpenRouter in your browser; once you allow Vocalis there, the key comes back by
+  itself (OAuth with PKCE, through a port on your own PC only) and is saved encrypted.
+  For Gemini, OpenAI, Anthropic and Groq, "Get a key" opens their key page; when you
+  come back to Vocalis, a key you copied there fills the box by itself. Vocalis reads the
+  clipboard only then, and takes it only if it looks like that provider's key.
 - If you turn on "Use the text around the cursor" (Settings > Dictation, off by
   default), up to 300 characters before the cursor and 100 after it go to Gemini with
   each dictation. It is never read from a password field, a terminal or a password

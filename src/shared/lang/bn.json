@@ -996,5 +996,20 @@
   "Save report": "রিপোর্ট সেভ করুন",
   "Report saved. Attach it to your bug report.": "রিপোর্ট সেভ হয়েছে। বাগ রিপোর্টের সঙ্গে এটি যুক্ত করুন।",
   "Save diagnostic report": "ডায়াগনস্টিক রিপোর্ট সেভ করুন",
-  "Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.": "\"রিপোর্ট সেভ করুন\" চেকগুলো চালিয়ে সেগুলো সময়ের হিসাব, আপনার পিসি ও সেটিংসসহ একটি ফাইলে রাখে, যা আপনি নিজে বাগ রিপোর্টে যুক্ত করবেন। এতে কখনো বলা লেখা, key, শব্দতালিকা, snippet, Mode, অ্যাপের নাম বা উইন্ডোর শিরোনাম থাকে না।"
+  "Save report runs the checks and saves them with the timings, your PC and your settings to a file you attach to a bug report yourself. It never holds dictated text, keys, word lists, snippets, Modes, app names or window titles.": "\"রিপোর্ট সেভ করুন\" চেকগুলো চালিয়ে সেগুলো সময়ের হিসাব, আপনার পিসি ও সেটিংসসহ একটি ফাইলে রাখে, যা আপনি নিজে বাগ রিপোর্টে যুক্ত করবেন। এতে কখনো বলা লেখা, key, শব্দতালিকা, snippet, Mode, অ্যাপের নাম বা উইন্ডোর শিরোনাম থাকে না।",
+  "Live connection": "লাইভ সংযোগ",
+  "{drops} of {n} live dictations lost the connection. Vocalis then wrote them from the recording.": "{n}টি লাইভ ডিক্টেশনের মধ্যে {drops}টিতে সংযোগ কেটে গিয়েছিল। তখন Vocalis রেকর্ডিং থেকে লিখেছে।",
+  "Counted when you dictate with live text. Numbers only.": "লাইভ লেখায় ডিক্টেশন করলে গোনা হয়। শুধু সংখ্যা।",
+  "Key pasted from the clipboard. Press Save key to check it.": "ক্লিপবোর্ড থেকে key বসানো হয়েছে। যাচাই করতে \"Key সেভ করুন\" চাপুন।",
+  "Sign in with OpenRouter": "OpenRouter দিয়ে সাইন ইন",
+  "Waiting for your browser…": "আপনার ব্রাউজারের অপেক্ষায়…",
+  "OpenRouter key saved": "OpenRouter key সেভ হয়েছে",
+  "Get a key": "Key নিন",
+  "OpenRouter in one click": "এক ক্লিকে OpenRouter",
+  "Allow Vocalis on OpenRouter and the key comes back by itself. OpenRouter then writes your text with one of its many models; Gemini still listens.": "OpenRouter-এ Vocalis-কে অনুমতি দিন, key নিজেই চলে আসবে। তারপর OpenRouter তার অনেক মডেলের একটি দিয়ে আপনার লেখা গুছিয়ে দেবে; শোনার কাজ Gemini-ই করবে।",
+  "OpenRouter did not answer in time. Try again.": "OpenRouter সময়মতো উত্তর দেয়নি। আবার চেষ্টা করুন।",
+  "OpenRouter did not give a key": "OpenRouter কোনো key দেয়নি",
+  "OpenRouter sign-in is already open in your browser": "OpenRouter সাইন-ইন আপনার ব্রাউজারে আগেই খোলা আছে",
+  "Could not reach OpenRouter": "OpenRouter-এ পৌঁছানো যায়নি",
+  "Could not start the sign-in": "সাইন-ইন শুরু করা যায়নি"
 }

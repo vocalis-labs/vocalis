@@ -293,6 +293,13 @@ pub struct Stats {
     /// language code -> number of finished dictations in it
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub languages: Map<String, Value>,
+    /// Dictations that streamed to the live model, and how many of those
+    /// lost the connection before the end. Counts only, to tell whether
+    /// reconnecting mid-dictation is worth building.
+    #[serde(default)]
+    pub live_sessions: u64,
+    #[serde(default)]
+    pub live_drops: u64,
 }
 
 /// The window that had focus when a dictation started.

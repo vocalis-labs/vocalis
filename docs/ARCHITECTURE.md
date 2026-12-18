@@ -97,11 +97,33 @@ files and keeps one model loaded at a time. See
   `REPORT_SETTINGS` allowlist, so a new setting stays out until it is added;
   lists are counted, never copied. The report is written where the person
   picks and is never sent.
+- `oauth.rs` gets AI keys without copying them by hand: OpenRouter's OAuth
+  with PKCE (S256), listening on 127.0.0.1 and ::1 on a random port for
+  five minutes, taking only the answer with its own `state`, and swapping
+  the code for a key over HTTPS. For other providers `key_on_clipboard`
+  returns the clipboard only when it has the shape of that provider's key.
 - `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
   no code. It becomes a Mode only through `store::clean_mode`, the check every
   saved Mode passes, after the person has seen what it sets. Its text has the
   data-block tags removed (`prompts::fence`), and it cannot set the model,
   the shortcut or the insert method.
+
+### Reviewed and not built
+
+- **A phone as the microphone.** A phone browser gives a page the
+  microphone only over HTTPS, so the PC would need a certificate the phone
+  trusts: either a warning the person learns to click through, or a root
+  certificate installed on the phone, whose key on the PC could then
+  intercept the phone's traffic. Listening on the network also needs a
+  firewall rule that a per-user, no-admin install cannot add, and it would
+  put a door on every Wi-Fi the laptop joins into a program that types into
+  any window, terminals included. A relay server would send the audio
+  through a third party instead. Vocalis answers only on 127.0.0.1
+  (`local_api.rs`) and records from the PC's own microphones.
+- **Learning by itself whether typing works in an app.** It would have to
+  type test text into the person's own windows. The compatibility list
+  (`compat/apps.json`), the field check before typing and the "Doesn't work
+  in this app?" button cover the apps reported so far.
 
 ## Updates
 

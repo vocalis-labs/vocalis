@@ -1303,6 +1303,35 @@ async fn broken_live_stream_uses_the_recording() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_drops_are_counted_and_good_streams_are_not() {
+    let r = rig(json!({}));
+    r.live("all of it");
+    r.queue(text("All of it."));
+    r.dictate("dictate").await;
+    {
+        let st = r.c.store.lock().unwrap();
+        assert_eq!((st.stats().live_sessions, st.stats().live_drops), (1, 0));
+    }
+    r.live("first half only");
+    r.arm_mic(SECOND, 0.3);
+    r.c.start("dictate", false);
+    r.c.state
+        .lock()
+        .unwrap()
+        .current
+        .as_ref()
+        .unwrap()
+        .live
+        .as_ref()
+        .unwrap()
+        .break_with("Live connection closed (1011)");
+    r.queue(detail("First half and the second half.", "en", false));
+    r.c.stop().await;
+    let st = r.c.store.lock().unwrap();
+    assert_eq!((st.stats().live_sessions, st.stats().live_drops), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn corrections_are_applied_and_sent_as_hints() {
     let r = rig(json!({ "corrections": [{ "from": "Maria", "to": "Mariana" }] }));
     r.live("my name is maria");
