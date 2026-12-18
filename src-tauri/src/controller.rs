@@ -502,6 +502,9 @@ impl PauseDetector for crate::sherpa::Vad {
 }
 
 pub trait Ai: Send + Sync {
+    /// Opens the connection to Gemini while the person talks, for a
+    /// dictation that sends nothing until it ends.
+    fn warm(&self) {}
     /// Silero for one recording, when it is downloaded. Blocking.
     fn pause_detector(&self) -> Option<Box<dyn PauseDetector>> {
         None
@@ -511,9 +514,11 @@ pub trait Ai: Send + Sync {
         let _ = (job, cancel);
         Box::pin(async { Err("The local engine is not available".to_string()) })
     }
-    /// Loads the local model while the person talks, so writing starts at once.
-    fn local_prepare(&self, model: String) {
-        let _ = model;
+    /// Loads the local models while the person talks, so writing starts at
+    /// once: `model` and, with several `languages`, those that hear and
+    /// write each of them.
+    fn local_prepare(&self, model: String, languages: Vec<String>) {
+        let _ = (model, languages);
     }
     /// True when a local model and its runtime are downloaded.
     fn local_ready(&self, model: &str) -> bool {
@@ -592,8 +597,12 @@ impl Ai for GeminiAi {
         })
     }
 
-    fn local_prepare(&self, model: String) {
-        rt::spawn_blocking(move || crate::local::prepare(&model));
+    fn local_prepare(&self, model: String, languages: Vec<String>) {
+        rt::spawn_blocking(move || crate::local::prepare(&model, &languages));
+    }
+
+    fn warm(&self) {
+        rt::spawn(gemini::warm());
     }
 
     fn generate(
@@ -1519,7 +1528,13 @@ impl Controller {
         if local {
             self.ai.local_prepare(
                 crate::local::chosen(&settings.local_model, &settings.languages).to_string(),
+                settings.languages.clone(),
             );
+            // Only the text goes out, once the recording ends: a connection
+            // opened now saves its 0.2 s handshake (measured) then.
+            if !key.is_empty() && settings.provider == "gemini" {
+                self.ai.warm();
+            }
         }
         let id = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         // The local engine writes after the recording: nothing is streamed.
@@ -1607,7 +1622,6 @@ impl Controller {
         // the whole dictation at once.
         if mode == "dictate"
             && settings.stream_typing
-            && !local
             && !s.captured()
             && !asks_first(&s)
             && !asks_card(&s)
@@ -2139,7 +2153,12 @@ impl Controller {
             _ => String::new(),
         };
         let settings_at_stop = self.settings_in(s);
-        let live_text = if is_local(&settings_at_stop) {
+        let heard_at = Instant::now();
+        let live_text = if is_local(&settings_at_stop) && streamed {
+            // Written sentence by sentence on this PC: only the end is left,
+            // and finish_streamed writes it.
+            s.live_text.lock().unwrap().clone()
+        } else if is_local(&settings_at_stop) {
             let job = LocalJob {
                 model: crate::local::chosen(
                     &settings_at_stop.local_model,
@@ -2159,6 +2178,7 @@ impl Controller {
             live_text
         };
         *s.live_text.lock().unwrap() = live_text.clone();
+        let local_ms = heard_at.elapsed().as_millis();
         if s.cancelled() {
             return Ok(());
         }
@@ -2209,12 +2229,14 @@ impl Controller {
             }
             None => live_text,
         };
+        let thought_at = Instant::now();
         let Some(mut result) = self
             .transform_or_fall_back(s, pcm, &live_text, force_audio)
             .await?
         else {
             return Ok(());
         };
+        let think_ms = thought_at.elapsed().as_millis();
         if s.cancelled() {
             return Ok(());
         }
@@ -2232,7 +2254,10 @@ impl Controller {
         if std::env::var_os("VOCALIS_VERBOSE").is_some() {
             // Development trace: engine and errors only, never the words.
             eprintln!(
-                "[vocalis] engine={} language={} warning={:?} live_error={:?}",
+                "[vocalis] live+local={}ms write={}ms since stop={}ms engine={} language={} warning={:?} live_error={:?}",
+                local_ms,
+                think_ms,
+                started.elapsed().as_millis(),
                 result.engine,
                 result.language,
                 result.warning,
@@ -2506,6 +2531,9 @@ impl Controller {
         continues: bool,
         settings: &Settings,
     ) -> Result<String, GeminiError> {
+        if is_local(settings) {
+            return self.write_phrase_here(s, clip, settings).await;
+        }
         let (opts, _) = self.dictation_opts(s, settings);
         // Later parts follow text Vocalis typed itself, not the field as it was.
         let near = if continues {
@@ -2541,6 +2569,66 @@ impl Controller {
             .ask_hedged(settings.text_model.clone(), req, s.cancel.clone())
             .await?;
         Ok(self.finish(d.text.trim(), settings).await)
+    }
+
+    /// One sentence written on this PC while the person goes on talking. Only
+    /// its text goes to the writing model for clean-up, as for a whole local
+    /// dictation; when that fails, the sentence goes in as this PC heard it.
+    async fn write_phrase_here(
+        &self,
+        s: &Session,
+        clip: &[u8],
+        settings: &Settings,
+    ) -> Result<String, GeminiError> {
+        let job = LocalJob {
+            model: crate::local::chosen(&settings.local_model, &settings.languages).to_string(),
+            pcm: Arc::new(clip.to_vec()),
+            languages: settings.languages.clone(),
+            words: settings.dictionary.clone(),
+        };
+        let heard = match self.ai.local_transcribe(job, s.cancel.clone()).await {
+            Ok(t) => t.trim().to_string(),
+            Err(e) if s.cancelled() => return Err(GeminiError::new(&e, Kind::Cancelled)),
+            Err(e) => return Err(GeminiError::new(&e, Kind::Api)),
+        };
+        if heard.is_empty() {
+            return Ok(heard);
+        }
+        {
+            let mut all = s.live_text.lock().unwrap();
+            if !all.is_empty() {
+                all.push(' ');
+            }
+            all.push_str(&heard);
+        }
+        let writer = {
+            let st = self.store.lock().unwrap();
+            !st.api_key().is_empty()
+                || providers::route(st.settings(), |p| st.provider_key(p).to_string(), false)
+                    .is_some()
+        };
+        let needs_ai = settings.cleanup || settings.output_language != "as-spoken";
+        if !needs_ai || !writer {
+            return Ok(self.finish(&heard, settings).await);
+        }
+        let (opts, _) = self.dictation_opts(s, settings);
+        let req = AiRequest {
+            system: prompts::dictation_system(&opts),
+            parts: vec![json!({ "text": prompts::dictation_user_text(&heard) })],
+            thinking: "minimal",
+            timeout: Duration::from_millis(15000),
+            temperature: 0.1,
+            detail: true,
+        };
+        let text = match self
+            .ask_hedged(settings.text_model.clone(), req, s.cancel.clone())
+            .await
+        {
+            Ok(d) if !d.text.trim().is_empty() => d.text.trim().to_string(),
+            Err(e) if e.kind == Kind::Cancelled || s.cancelled() => return Err(e),
+            _ => heard,
+        };
+        Ok(self.finish(&text, settings).await)
     }
 
     /// The last steps for every dictation: the person's corrections, spoken
@@ -2876,7 +2964,11 @@ impl Controller {
                     error: warning.clone().unwrap_or_default(),
                     mode: s.mode(),
                     app: friendly_name(s.app.as_ref()),
-                    raw: live_text.to_string(),
+                    raw: if is_local(&settings) {
+                        s.live_text.lock().unwrap().clone()
+                    } else {
+                        live_text.to_string()
+                    },
                     text,
                     words,
                     duration_ms,

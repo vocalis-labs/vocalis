@@ -79,6 +79,12 @@ impl Cancel {
     }
 }
 
+/// Opens a connection to Gemini that the next request reuses. Sends no key
+/// and nothing of the person's; the answer is ignored.
+pub async fn warm() {
+    let _ = CLIENT.head(BASE).send().await;
+}
+
 pub(crate) static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))

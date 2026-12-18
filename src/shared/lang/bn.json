@@ -335,7 +335,6 @@
   "Show words while I speak": "বলার সময় শব্দ দেখাবে",
   "A small caption above the recording pill.": "রেকর্ডিং পিলের ওপরে ছোট একটি লেখা।",
   "Type while I speak": "বলার সময়ই টাইপ করবে",
-  "Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.": "হ্যান্ডস-ফ্রি (শর্টকাট দুবার চাপুন): থামামাত্র প্রতিটি বাক্য টাইপ হয়। চেপে ধরে বললে ছেড়ে দিলে টাইপ হয়।",
   "Stop hands-free when I go quiet": "চুপ করলে হ্যান্ডস-ফ্রি থামাবে",
   "Ends a hands-free recording after this long without speech. Hold-to-talk is not affected.": "এতক্ষণ কথা না থাকলে হ্যান্ডস-ফ্রি রেকর্ডিং শেষ করে। চেপে ধরে বলায় এর প্রভাব নেই।",
   "Off": "বন্ধ",
@@ -1028,5 +1027,6 @@
   "fair with {model}, measured: Gemini or a larger model writes it better": "{model}-এ মোটামুটি, মাপা: Gemini বা বড় মডেল এটি আরও ভালো লেখে",
   "Gemini still works.": "Gemini এখনও কাজ করে।",
   "Vocalis {v}. Your voice is written on this PC and never leaves it; only the text goes to {provider} with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.": "Vocalis {v}। আপনার কণ্ঠ এই পিসিতেই লেখা হয়, কোথাও যায় না; শুধু লেখাটি আপনার নিজের কী দিয়ে {provider}-এ যায়। আর কোনো সার্ভারের মধ্য দিয়ে কিছু যায় না; আপডেট দেখতে শুধু GitHub-এ নতুন ভার্সন জিজ্ঞেস করা হয়।",
-  "{models} write your voice: each of your languages goes to the model that writes it best.": "{models} আপনার কণ্ঠ লেখে: আপনার প্রতিটি ভাষা যায় সেই মডেলে, যেটি সেটা সবচেয়ে ভালো লেখে।"
+  "{models} write your voice: each of your languages goes to the model that writes it best.": "{models} আপনার কণ্ঠ লেখে: আপনার প্রতিটি ভাষা যায় সেই মডেলে, যেটি সেটা সবচেয়ে ভালো লেখে।",
+  "Each sentence is typed as soon as you pause, with Gemini or with this PC writing your voice, so a long dictation is mostly in by the time you stop.": "আপনি থামলেই প্রতিটি বাক্য টাইপ হয়ে যায়, Gemini লিখুক বা এই পিসি, তাই লম্বা ডিকটেশনের বেশিরভাগটা আপনি থামার আগেই চলে আসে।"
 }
