@@ -9,6 +9,8 @@ export const TYPES = ['feat', 'fix', 'perf', 'refactor', 'test', 'docs', 'build'
 export const SCOPES = [
   'dictation', 'streaming', 'hotkeys', 'input', 'audio', 'live', 'gemini', 'prompts',
   'lang', 'memory', 'store', 'ui', 'setup', 'tray', 'installer', 'release', 'deps',
+  // Dependabot's own scope for development dependencies.
+  'deps-dev',
 ];
 // Aim for 72; 100 is the hard limit (the commitlint default), which leaves
 // room for Dependabot titles such as "build(deps): bump x from 1.0 to 2.0 in /src-tauri".

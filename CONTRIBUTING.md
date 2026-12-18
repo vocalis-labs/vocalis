@@ -290,6 +290,7 @@ The part of Vocalis that changed:
 
 `dictation` `streaming` `hotkeys` `input` `audio` `live` `gemini` `prompts`
 `lang` `memory` `store` `ui` `setup` `tray` `installer` `release` `deps`
+(`deps-dev` is Dependabot's, for development dependencies)
 
 ### Summary (required)
 
@@ -408,8 +409,7 @@ Bots help with routine work. None of them approves or merges anything.
 | `pr-title.yml` | Checks that pull request titles follow Conventional Commits |
 | `security.yml` | Audits Rust and npm dependencies |
 | `scorecard.yml` | Rates supply-chain security practices ([OpenSSF Scorecard](https://scorecard.dev)) |
-| `labeler.yml` | Labels pull requests by the files they change |
-| `welcome.yml` | Welcomes first-time contributors |
+| `welcome.yml` | Welcomes people on their first issue |
 | `stale.yml` | Marks issues inactive for 60 days and pull requests inactive for 30 as `stale`, then closes them 14 days later unless someone replies; security and proposal items are exempt |
 | `release.yml` | Builds the installer, portable zip and checksums for a version tag |
 
