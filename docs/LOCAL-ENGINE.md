@@ -303,6 +303,25 @@ input is still marked experimental in llama.cpp, and the command-line tool
 crashed on audio, so only the server worked. Vocalis keeps the Bangla model
 and the plain sentence-end rule; Gemini still tidies when there is a key.
 
+### Word-level vote: measured, not added
+
+The roadmap planned to line up the words of two or more engines and keep,
+for each word, the one most of them wrote. It was tried offline on the same
+30 Bangla recordings, with the Bangla model's words as the backbone:
+
+| Engines voting | Word error rate |
+|---|---|
+| The Bangla model alone | 18.5% |
+| Bangla model and Gemma 4 E2B | 18.5% |
+| Bangla model, Gemma 4 E2B and Omnilingual | 17.6% |
+
+Two engines cannot outvote each other, so the pair gained nothing, and
+Vocalis's live and recording passes are such a pair, from the same family of
+models. Three engines cut errors by 4.9%, under the 5% the roadmap asked
+for, while running three models for every dictation, one of them a 3.2 GB
+download. Vocalis keeps one engine per dictation, with the recording
+deciding when the live text is incomplete.
+
 ## Rebuilding the engines
 
 `scripts/whisper-runtime/build.ps1` builds the three engine files from a
