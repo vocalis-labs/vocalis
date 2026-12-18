@@ -276,6 +276,13 @@ impl Native for FakeNative {
         self.screen.lock().unwrap().push('\n');
         true
     }
+    fn press_keys(&self, vk: u16, modifiers: &[u16]) -> bool {
+        self.inserted
+            .lock()
+            .unwrap()
+            .push(format!("<keys {vk:#x} {modifiers:x?}>"));
+        true
+    }
     fn text_near_cursor(&self) -> Option<NearCursor> {
         self.near_reads.fetch_add(1, Ordering::SeqCst);
         self.near.lock().unwrap().clone()
@@ -4189,4 +4196,50 @@ async fn fix_last_works_with_history_off() {
     );
     assert_eq!(r.c.fix_apply("undo", "").await["ok"], true);
     assert_eq!(r.screen(), "");
+}
+
+fn with_macro(r: &Rig) {
+    let list = crate::macros::clean(&json!([{ "name": "Send it", "steps": [
+        { "kind": "text", "text": "Thanks!" },
+        { "kind": "wait", "ms": 50 },
+        { "kind": "keys", "key": "Enter", "ctrl": true }
+    ] }]))
+    .unwrap();
+    assert!(r.store.lock().unwrap().set_macros(list));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_macro_runs_its_own_steps_when_its_name_is_said() {
+    let r = rig(json!({}));
+    with_macro(&r);
+    let calls = r.calls().len();
+    r.live("Send it.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Thanks!", "the name is never typed");
+    assert_eq!(r.inserted().last().unwrap(), "<keys 0xd [11]>");
+    assert_eq!(r.ui.last_flash(), "flash:done:Macro done");
+    assert!(r.history().is_empty(), "a macro is not a dictation");
+    assert_eq!(r.calls().len(), calls, "nothing sent to write");
+    // Its text cannot be taken back as if it were a dictation.
+    r.live("Scratch that.");
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Thanks!");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sentence_with_a_macro_name_in_it_is_typed() {
+    let r = rig(json!({}));
+    with_macro(&r);
+    r.live("send it to Rahim");
+    r.queue(text("Send it to Rahim."));
+    r.dictate("dictate").await;
+    assert_eq!(r.screen(), "Send it to Rahim. ");
+    assert!(!r.inserted().iter().any(|i| i.starts_with("<keys")));
+    // The name alone still runs the macro, even with a written text ready.
+    let r = rig(json!({}));
+    with_macro(&r);
+    r.live("Send it.");
+    r.queue(text("Send it."));
+    r.dictate("dictate").await;
+    assert!(r.inserted().iter().any(|i| i.starts_with("<keys")));
 }

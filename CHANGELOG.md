@@ -8,6 +8,13 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **Voice macros** (Snippets page): say a macro's name alone and Vocalis
+  presses the keys, types the text and waits as you set it up in the
+  editor. A sentence that contains the name is typed as usual. Steps come
+  only from the editor, never from what was said, and macros are kept
+  apart from settings, so a backup, sync or recipe cannot add one.
+
 ## [1.29.0] - 2026-12-18
 
 ### Added

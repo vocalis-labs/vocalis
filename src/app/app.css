@@ -1596,3 +1596,11 @@ p {
   color: var(--text);
   background: var(--raised);
 }
+
+/* Voice macros */
+.macro{display:flex;flex-direction:column;gap:8px;padding:14px 16px}
+.macro + .macro{border-top:1px solid var(--line)}
+.macro-name{display:flex;flex-direction:column;gap:6px;font-weight:600}
+.macro-step{display:grid;grid-template-columns:130px 1fr auto;gap:8px;align-items:center}
+.macro-step .textarea{min-height:56px}
+.macro-kind{color:var(--text-2);font-size:13px}

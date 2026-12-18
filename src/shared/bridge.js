@@ -65,6 +65,8 @@
       syncStatus: () => invoke('sync_status'),
       syncNow: () => invoke('sync_now'),
       syncStop: () => invoke('sync_stop'),
+      macrosGet: () => invoke('macros_get'),
+      macrosSave: (list) => invoke('macros_save', { list }),
       labPlan: () => invoke('lab_plan'),
       labRun: (consent) => invoke('lab_run', { consent }),
       labStop: () => invoke('lab_stop'),

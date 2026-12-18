@@ -22,6 +22,7 @@ mod lang;
 mod live;
 mod local;
 mod local_api;
+mod macros;
 mod memory;
 mod mics;
 mod people;
@@ -1884,6 +1885,29 @@ async fn backup_restore(
     Ok(json!({ "ok": true, "done": done }))
 }
 
+/// The voice macros, for the editor.
+#[tauri::command]
+async fn macros_get(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    Ok(json!(state(&app).store.lock().unwrap().macros()))
+}
+
+/// Saves the macros built in the editor. The only way a macro is made.
+#[tauri::command]
+async fn macros_save(app: AppHandle, window: WebviewWindow, list: Value) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let list = match macros::clean(&list) {
+        Ok(l) => l,
+        Err(why) => return Ok(json!({ "ok": false, "error": why })),
+    };
+    if !state(&app).store.lock().unwrap().set_macros(list.clone()) {
+        return Ok(
+            json!({ "ok": false, "error": "Macros need Windows encryption, which is not available on this PC." }),
+        );
+    }
+    Ok(json!({ "ok": true, "macros": list }))
+}
+
 const SYNC_FILTER: [(&str, &str); 1] = [("Vocalis sync (*.vocalis-sync)", "*.vocalis-sync")];
 
 /// Where the sync dialogs start: the OneDrive folder when there is one.
@@ -2854,6 +2878,9 @@ impl Native for RealNative {
         input::tap(0x0D, &[]);
         true
     }
+    fn press_keys(&self, vk: u16, modifiers: &[u16]) -> bool {
+        input::press(vk, modifiers)
+    }
     fn text_near_cursor(&self) -> Option<controller::NearCursor> {
         use context::FieldKind;
         // About 400 characters in all: more before the cursor than after it.
@@ -3020,7 +3047,7 @@ fn main() {
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
             local_state, local_download, local_cancel, local_delete, local_speed,
-            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop
+            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop, macros_get, macros_save
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
