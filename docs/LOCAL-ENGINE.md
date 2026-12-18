@@ -283,6 +283,26 @@ a full stop. Instead, Bangla text from the models that write no punctuation
 question mark after কি, কী or নাকি, else "।". With a key, the writing model
 still tidies the text.
 
+### Gemma 4 as one model: measured, not added
+
+The roadmap planned to try one model that hears and tidies at once. Gemma 4
+E2B (instruction-tuned, Q4_0 with its 8-bit audio encoder, 3.2 GB of files,
+llama.cpp b13435 on the processor only, 6 threads, thinking off) was asked
+to write the same 30 Bangla recordings in Bangla script. Digits were
+counted the same in either script.
+
+| Model | Word error rate | Character error rate | Time per recording | Download |
+|---|---|---|---|---|
+| Gemma 4 E2B | 26.5% | 8.4% | 3.1 s | 3.2 GB (3.4 GB in memory) |
+| Vosk small, the Bangla model Vocalis uses | 18.5% | 5.2% | 0.56 s | 29 MB |
+
+Gemma ended every sentence with "।" and put commas in 10 of 30, which the
+Bangla model does not, but it got more words wrong, took six times as long
+and its download is a hundred times larger, past what a weak PC can carry. Its audio
+input is still marked experimental in llama.cpp, and the command-line tool
+crashed on audio, so only the server worked. Vocalis keeps the Bangla model
+and the plain sentence-end rule; Gemini still tidies when there is a key.
+
 ## Rebuilding the engines
 
 `scripts/whisper-runtime/build.ps1` builds the three engine files from a
