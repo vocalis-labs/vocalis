@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.37.0] - 2026-12-18
+
 ### Added
 - Spanish interface language in Settings > App language.
 
@@ -689,7 +691,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.36.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.37.0...HEAD
+[1.37.0]: https://github.com/vocalis-labs/vocalis/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/vocalis-labs/vocalis/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/vocalis-labs/vocalis/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...v1.34.0
