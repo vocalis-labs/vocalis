@@ -2131,7 +2131,10 @@ impl Controller {
                     || l.error().is_some()
                     || unheard_speech_ms(pcm, &l.activity()) >= UNHEARD_SPEECH_MS;
                 let wait = if missed { 0 } else { 2500 };
-                l.finish(Duration::from_millis(wait)).await
+                let text = l.finish(Duration::from_millis(wait)).await;
+                let dropped = l.error().is_some();
+                self.store.lock().unwrap().note_live(dropped);
+                text
             }
             _ => String::new(),
         };

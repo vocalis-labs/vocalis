@@ -279,8 +279,29 @@ function pageHead(title, lede, right) {
 }
 
 // ---------- shared: API key form ----------
+// After a provider's key page is opened: when Vocalis is in front again, a
+// key copied there fills the empty key box by itself. The app hands over the
+// clipboard only when it has the shape of that provider's key.
+let keyWatch = null;
+function openKeyPage(provider, url) {
+  keyWatch = { provider, until: Date.now() + 15 * 60 * 1000 };
+  api.openExternal(url);
+}
+window.addEventListener('focus', async () => {
+  const w = keyWatch;
+  if (!w || Date.now() > w.until) return;
+  const box = document.querySelector(`input[data-key-for="${w.provider}"]`);
+  if (!box || box.value) return;
+  const key = await api.keyOnClipboard(w.provider).catch(() => null);
+  if (!key || box.value) return;
+  keyWatch = null;
+  box.value = key;
+  box.focus();
+  note(t('Key pasted from the clipboard. Press Save key to check it.'));
+});
+
 function keyForm(onDone, extra = false) {
-  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false', 'data-key-for': 'gemini' });
   const err = h('p', { class: 'error-text' });
   const label = extra ? t('Add key') : t('Save key');
   const btn = h('button', { class: 'btn primary', type: 'button', text: label });
@@ -352,7 +373,7 @@ function home() {
             {},
             h('p', { class: 'row-title', text: t('Create a free Gemini API key') }),
             h('p', { class: 'row-sub', text: t('Sign in to Google AI Studio and create a key. The free tier needs no card.') }),
-            h('button', { class: 'btn', type: 'button', onclick: () => api.openExternal('https://aistudio.google.com/apikey') }, h('span', { text: t('Open Google AI Studio') }), ic('arrow-up-right', 14))
+            h('button', { class: 'btn', type: 'button', onclick: () => openKeyPage('gemini', 'https://aistudio.google.com/apikey') }, h('span', { text: t('Open Google AI Studio') }), ic('arrow-up-right', 14))
           )
         ),
         h(
@@ -2458,8 +2479,50 @@ function providerName() {
   return null;
 }
 
+// Where each provider hands out keys, by the address Vocalis talks to.
+function keyPage(p) {
+  if (p === 'anthropic') return 'https://console.anthropic.com/settings/keys';
+  const base = S.settings.openaiBaseUrl || '';
+  if (base.startsWith('https://api.openai.com/')) return 'https://platform.openai.com/api-keys';
+  if (base.startsWith('https://api.groq.com/')) return 'https://console.groq.com/keys';
+  return null;
+}
+const isOpenRouter = () => S.settings.provider === 'openai' && S.settings.openaiBaseUrl === 'https://openrouter.ai/api/v1';
+
+// One click: OpenRouter's page asks the person to allow Vocalis, and the key comes back by itself.
+function openRouterButton(onDone) {
+  const btn = h('button', { class: 'btn', type: 'button', text: t('Sign in with OpenRouter') });
+  const cancel = h('button', { class: 'link hint', type: 'button', text: t('Cancel'), hidden: true });
+  cancel.onclick = () => api.openrouterCancel();
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = t('Waiting for your browser…');
+    cancel.hidden = false;
+    let r;
+    try {
+      r = await api.openrouterLogin();
+    } catch {
+      r = { ok: false, error: 'OpenRouter did not give a key' };
+    }
+    btn.disabled = false;
+    btn.textContent = t('Sign in with OpenRouter');
+    cancel.hidden = true;
+    if (!r.ok) {
+      if (r.error !== 'Cancelled') note(tm(r.error));
+      return;
+    }
+    S.providerKeys = r.providerKeys;
+    S.settings = (await api.state()).settings;
+    delete providerModels.openai;
+    note(t('OpenRouter key saved'));
+    onDone();
+  };
+  return h('div', { class: 'field-row' }, btn, cancel);
+}
+
 function providerKeyForm(p, onDone) {
-  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('API key') });
+  const input = h('input', { class: 'input', type: 'password', placeholder: t('Paste your API key'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('API key'), 'data-key-for': p });
+  const page = keyPage(p);
   const err = h('p', { class: 'error-text' });
   const btn = h('button', { class: 'btn primary', type: 'button', text: t('Save key') });
   const submit = async () => {
@@ -2481,7 +2544,9 @@ function providerKeyForm(p, onDone) {
   };
   btn.onclick = submit;
   input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
-  return h('div', { class: 'full' }, h('div', { class: 'field-row' }, input, btn), err);
+  const get = page ? h('button', { class: 'link hint gap-top', type: 'button', text: t('Get a key'), onclick: () => openKeyPage(p, page) }) : null;
+  const signIn = p === 'openai' && isOpenRouter() ? h('div', { class: 'gap-top' }, openRouterButton(onDone)) : null;
+  return h('div', { class: 'full' }, h('div', { class: 'field-row' }, input, btn), err, get, signIn);
 }
 
 function providerKeyRow(p, redraw) {
@@ -2572,6 +2637,9 @@ function providerSection() {
         true
       ),
     ];
+    if (!isOpenRouter()) {
+      rows.push(setRow(t('OpenRouter in one click'), t('Allow Vocalis on OpenRouter and the key comes back by itself. OpenRouter then writes your text with one of its many models; Gemini still listens.'), openRouterButton(draw)));
+    }
     if (p === 'openai') {
       // A saved key is forgotten when the address changes, so it never reaches another server.
       const addressChanged = async () => {
@@ -2691,7 +2759,7 @@ function settings() {
           : setRow(
               t('API key'),
               null,
-              h('div', { class: 'full' }, keyForm(() => refreshState(true)), h('button', { class: 'link hint gap-top', type: 'button', text: t('Get a free key from Google AI Studio'), onclick: () => api.openExternal('https://aistudio.google.com/apikey') })),
+              h('div', { class: 'full' }, keyForm(() => refreshState(true)), h('button', { class: 'link hint gap-top', type: 'button', text: t('Get a free key from Google AI Studio'), onclick: () => openKeyPage('gemini', 'https://aistudio.google.com/apikey') })),
               true
             ),
         setRow(
@@ -3392,7 +3460,18 @@ function diagnosticsSection() {
       ...DIAG_ROWS.map(([id, title, idle]) => {
         const c = r && r[id];
         return setRow(t(title), c ? tm(c.detail) : t(idle), c ? h('span', { class: `diag-state ${c.state}`, text: DIAG_STATE[c.state] ? t(DIAG_STATE[c.state]) : c.state }) : h('span', { class: 'hint', text: '—' }));
-      })
+      }),
+      ...(r && r.live
+        ? [
+            setRow(
+              t('Live connection'),
+              r.live.sessions
+                ? t('{drops} of {n} live dictations lost the connection. Vocalis then wrote them from the recording.', { drops: r.live.drops, n: r.live.sessions })
+                : t('Counted when you dictate with live text. Numbers only.'),
+              h('span', { class: 'mono', text: r.live.sessions ? `${r.live.drops} / ${r.live.sessions}` : '—' })
+            ),
+          ]
+        : [])
     );
     paintTimes(r);
   };

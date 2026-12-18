@@ -25,6 +25,7 @@ mod local_api;
 mod macros;
 mod memory;
 mod mics;
+mod oauth;
 mod people;
 mod pill;
 mod prompts;
@@ -1177,6 +1178,55 @@ async fn clear_key(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
     Ok(true)
 }
 
+/// The model set when OpenRouter is chosen by signing in: small, cheap and
+/// able to tidy text in many languages. The person can change it.
+const OPENROUTER_MODEL: &str = "openai/gpt-4o-mini";
+
+/// Signs in to OpenRouter in the browser and saves the key it gives, with
+/// OpenRouter as the writing provider.
+#[tauri::command]
+async fn openrouter_login(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    let key = match oauth::openrouter(win::open_url).await {
+        Ok(k) => k,
+        Err(e) => return Ok(json!({ "ok": false, "error": e })),
+    };
+    let st = state(&app);
+    let hints = {
+        let mut s = st.store.lock().unwrap();
+        let cfg = s.settings();
+        let mut partial = json!({ "provider": "openai", "openaiBaseUrl": oauth::OPENROUTER_BASE });
+        if cfg.openai_base_url != oauth::OPENROUTER_BASE || cfg.openai_model.trim().is_empty() {
+            partial["openaiModel"] = json!(OPENROUTER_MODEL);
+        }
+        // The address first: changing it removes a key saved for another server.
+        s.update_settings(&partial);
+        s.set_provider_key("openai", key);
+        s.provider_key_hints()
+    };
+    send_settings(&app);
+    Ok(json!({ "ok": true, "providerKeys": hints }))
+}
+
+#[tauri::command]
+async fn openrouter_cancel(window: WebviewWindow) -> CmdResult<()> {
+    guard(&window, &["app"])?;
+    oauth::cancel();
+    Ok(())
+}
+
+/// The clipboard text when it has the shape of `provider`'s key ("gemini",
+/// "openai" or "anthropic"), else null: anything else on the clipboard never
+/// reaches the page.
+#[tauri::command]
+async fn key_on_clipboard(window: WebviewWindow, provider: String) -> CmdResult<Option<String>> {
+    guard(&window, &["app", "setup"])?;
+    let text = tauri::async_runtime::spawn_blocking(input::clipboard_text)
+        .await
+        .unwrap_or_default();
+    Ok(oauth::key_shape(&provider, &text))
+}
+
 /// Saves the key for another provider ("openai" or "anthropic") after a
 /// quick check that the server accepts it. A server that answers but has no
 /// model list (some local ones) still gets the key saved.
@@ -1506,7 +1556,13 @@ async fn record_hotkey(app: AppHandle, window: WebviewWindow) -> CmdResult<Optio
     })
 }
 
-const EXTERNAL_HOSTS: [&str; 2] = ["aistudio.google.com", "ai.google.dev"];
+const EXTERNAL_HOSTS: [&str; 5] = [
+    "aistudio.google.com",
+    "ai.google.dev",
+    "platform.openai.com",
+    "console.anthropic.com",
+    "console.groq.com",
+];
 
 /// The project's own pages on GitHub and its contributors' profiles (About
 /// links), and nothing else there.
@@ -1704,11 +1760,21 @@ async fn mic_test(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
 async fn diagnostics(app: AppHandle, window: WebviewWindow, run: bool) -> CmdResult<Value> {
     guard(&window, &["app"])?;
     let st = state(&app);
-    if !run {
+    let mut out = if run {
+        run_checks(&app).await
+    } else {
         // Opening the page asks nothing from the network.
-        return Ok(diagnostics::timings_only(&st.controller.timings()));
-    }
-    Ok(run_checks(&app).await)
+        diagnostics::timings_only(&st.controller.timings())
+    };
+    out["live"] = live_counts(&st.store.lock().unwrap());
+    Ok(out)
+}
+
+/// Dictations that streamed to the live model and how many lost the
+/// connection (counted from version 1.32.0 on).
+fn live_counts(store: &store::Store) -> Value {
+    let s = store.stats();
+    json!({ "sessions": s.live_sessions, "drops": s.live_drops })
 }
 
 /// Runs the four checks; the model check asks Gemini for its list of models.
@@ -1941,6 +2007,7 @@ async fn diagnostics_save(app: AppHandle, window: WebviewWindow) -> CmdResult<Va
                 "modes": cfg.modes.len(),
                 "macros": s.macros().len(),
             },
+            "live": live_counts(&s),
             "createdAt": types::now_ms(),
         });
         (serde_json::to_value(cfg).unwrap_or_default(), facts)
@@ -3109,7 +3176,8 @@ fn main() {
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
             local_state, local_download, local_cancel, local_delete, local_speed,
-            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop, macros_get, macros_save, diagnostics_save
+            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock, sync_start, sync_status, sync_now, sync_stop, macros_get, macros_save, diagnostics_save,
+            openrouter_login, openrouter_cancel, key_on_clipboard
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

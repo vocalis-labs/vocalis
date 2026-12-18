@@ -237,6 +237,18 @@ function next() {
 
 function welcome() {
   const keyInput = h('input', { class: 'input', type: 'password', placeholder: t('Paste your Gemini API key'), autocomplete: 'off', spellcheck: 'false', 'aria-label': t('Gemini API key') });
+  // Back from AI Studio: a Gemini key copied there fills the box by itself.
+  let watching = false;
+  window.onfocus = async () => {
+    if (!watching || keyInput.value) return;
+    const key = await api.keyOnClipboard('gemini').catch(() => null);
+    if (!key || keyInput.value) return;
+    watching = false;
+    keyInput.value = key;
+    keyInput.focus();
+    note.className = 'note';
+    note.textContent = t('Key pasted from the clipboard. Press Save key to check it.');
+  };
   const note = h('p', { class: 'note' });
   const go = h('button', { class: 'btn primary', type: 'button' }, h('span', { text: S.hasKey ? t('Start') : t('Save key and start') }), icon('arrow-right'));
   go.onclick = async () => {
@@ -265,7 +277,7 @@ function welcome() {
           { class: 'card' },
           h('p', { class: 'note', text: t('Vocalis uses your own Gemini API key. It is free to create and stays encrypted on this PC.') }),
           h('div', { class: 'row', style: 'margin-top:12px' }, keyInput),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'link', type: 'button', text: t('Get a free key in Google AI Studio'), onclick: () => api.openExternal('https://aistudio.google.com/apikey') }), h('span', { class: 'spacer' })),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'link', type: 'button', text: t('Get a free key in Google AI Studio'), onclick: () => ((watching = true), api.openExternal('https://aistudio.google.com/apikey')) }), h('span', { class: 'spacer' })),
           note
         ),
     h('div', { class: 'foot' }, h('button', { class: 'link', type: 'button', text: t('Skip setup'), onclick: () => api.finish() }), h('span', { class: 'spacer' }), go)

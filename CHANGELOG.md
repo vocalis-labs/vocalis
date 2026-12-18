@@ -8,6 +8,24 @@ release.
 
 ## [Unreleased]
 
+### Added
+- **One-click AI keys.** "Sign in with OpenRouter" (Settings > Writing) opens
+  OpenRouter in the browser; after you allow Vocalis, the key comes back by
+  itself and OpenRouter becomes the writing provider. "Get a key" buttons
+  open the key pages of Gemini, OpenAI, Anthropic and Groq, and a key copied
+  there fills the box when you come back to Vocalis. The clipboard is read
+  only then and only a key-shaped text is taken.
+- **Live connection count** (Settings > Diagnostics, and the saved report):
+  how many dictations streamed to the live model and how many of them lost
+  the connection, counts only and none in incognito. It tells whether
+  reconnecting mid-dictation is worth building; until then, a dictation
+  whose connection broke is written from the recording, as before.
+
+### Changed
+- The roadmap's word-level vote between engines was measured and not added:
+  two engines gained nothing on the Bangla test set and three gained 4.9%
+  for three times the work (docs/LOCAL-ENGINE.md).
+
 ## [1.31.0] - 2026-12-18
 
 ### Added
