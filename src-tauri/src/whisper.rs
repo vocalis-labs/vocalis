@@ -195,6 +195,9 @@ struct Api {
     full_lang_id: unsafe extern "C" fn(*mut c_void) -> c_int,
     lang_id: unsafe extern "C" fn(*const c_char) -> c_int,
     lang_str: unsafe extern "C" fn(c_int) -> *const c_char,
+    pcm_to_mel: unsafe extern "C" fn(*mut c_void, *const c_float, c_int, c_int) -> c_int,
+    lang_auto_detect: unsafe extern "C" fn(*mut c_void, c_int, c_int, *mut c_float) -> c_int,
+    lang_max_id: unsafe extern "C" fn() -> c_int,
 }
 
 unsafe extern "C" fn quiet(_level: c_int, _text: *const c_char, _user: *mut c_void) {}
@@ -296,6 +299,50 @@ impl Whisper {
 
     pub fn transcribe(&mut self, r: &Request) -> Result<Output, String> {
         self.transcribe_with_floor(r, WINDOW_FLOOR)
+    }
+
+    /// Which of `among` (Whisper's codes) is spoken in the first
+    /// [`DETECT_SECONDS`], with its share of their probabilities. Whisper
+    /// alone picks from 99 languages and hears Bangla as Hindi or Assamese;
+    /// asked to choose only among the person's languages, it does not
+    /// (measured, docs/LOCAL-ENGINE.md).
+    pub fn detect(
+        &mut self,
+        samples: &[i16],
+        among: &[&str],
+        threads: usize,
+    ) -> Result<Option<(String, f32)>, String> {
+        let ids: Vec<(usize, &str)> = among
+            .iter()
+            .filter_map(|c| {
+                let cs = CString::new(*c).ok()?;
+                let id = unsafe { (self.api.lang_id)(cs.as_ptr()) };
+                usize::try_from(id).ok().map(|id| (id, *c))
+            })
+            .collect();
+        if ids.is_empty() || samples.is_empty() {
+            return Ok(None);
+        }
+        let take = samples.len().min(16000 * DETECT_SECONDS);
+        let pcm: Vec<f32> = samples[..take]
+            .iter()
+            .map(|&s| s as f32 / 32768.0)
+            .collect();
+        let threads = threads.clamp(1, 16) as c_int;
+        if unsafe { (self.api.pcm_to_mel)(self.ctx, pcm.as_ptr(), pcm.len() as c_int, threads) }
+            != 0
+        {
+            return Err("The local engine could not hear the language".into());
+        }
+        let max = unsafe { (self.api.lang_max_id)() };
+        let Ok(len) = usize::try_from(max + 1) else {
+            return Ok(None);
+        };
+        let mut probs = vec![0f32; len];
+        if unsafe { (self.api.lang_auto_detect)(self.ctx, 0, threads, probs.as_mut_ptr()) } < 0 {
+            return Err("The local engine could not hear the language".into());
+        }
+        Ok(pick_language(&probs, &ids))
     }
 
     /// [`Whisper::transcribe`] with another smallest window (for measuring).
@@ -421,7 +468,45 @@ unsafe fn resolve(lib: &Library) -> Result<Api, libloading::Error> {
         full_lang_id: f!("whisper_full_lang_id"),
         lang_id: f!("whisper_lang_id"),
         lang_str: f!("whisper_lang_str"),
+        pcm_to_mel: f!("whisper_pcm_to_mel"),
+        lang_auto_detect: f!("whisper_lang_auto_detect"),
+        lang_max_id: f!("whisper_lang_max_id"),
     })
+}
+
+/// How much of a dictation the language is heard from.
+const DETECT_SECONDS: usize = 10;
+
+/// English is picked only when Whisper is this sure of it. It leans to
+/// English, its largest training language: on 40 real recordings each,
+/// English always scored 0.99 or more, while Bangla under background talk
+/// was taken for English 12 times in 40, mostly below this (5 above it).
+const ENGLISH_SURE: f32 = 0.97;
+
+/// The most probable of `ids` (index into `probs`, code) and its share of
+/// their total, English only when [`ENGLISH_SURE`].
+fn pick_language(probs: &[f32], ids: &[(usize, &str)]) -> Option<(String, f32)> {
+    let ids: Vec<(usize, &str)> = ids
+        .iter()
+        .copied()
+        .filter(|(i, _)| *i < probs.len())
+        .collect();
+    let total: f32 = ids.iter().map(|(i, _)| probs[*i]).sum();
+    let share = |i: usize| if total > 0.0 { probs[i] / total } else { 0.0 };
+    let top = |skip_english: bool| {
+        ids.iter()
+            .filter(|(_, c)| !(skip_english && *c == "en"))
+            .max_by(|a, b| probs[a.0].total_cmp(&probs[b.0]))
+            .copied()
+    };
+    let (mut i, mut code) = top(false)?;
+    if code == "en"
+        && share(i) < ENGLISH_SURE
+        && let Some((j, other)) = top(true)
+    {
+        (i, code) = (j, other);
+    }
+    Some((code.to_string(), share(i)))
 }
 
 /// The smallest encoder window used (in frames, 50 a second). Measured on 80
@@ -576,6 +661,34 @@ mod tests {
     /// Runs the real library on a recording when VOCALIS_WHISPER_DLL,
     /// VOCALIS_WHISPER_MODEL and VOCALIS_WHISPER_WAV (16 kHz mono) are set.
     #[test]
+    fn the_language_is_picked_among_the_persons_own() {
+        // Whisper's own pick would be index 2 (Hindi); only 0 and 1 count.
+        let probs = [0.2, 0.05, 0.7, 0.05];
+        let got = pick_language(&probs, &[(0, "bn"), (1, "en")]).unwrap();
+        assert_eq!(got.0, "bn");
+        assert!((got.1 - 0.8).abs() < 1e-6);
+        assert_eq!(pick_language(&probs, &[(9, "xx")]), None);
+        assert_eq!(
+            pick_language(&[0.0, 0.0], &[(0, "bn"), (1, "en")])
+                .unwrap()
+                .1,
+            0.0
+        );
+        // English needs to be nearly certain; Whisper leans to it.
+        let unsure = [0.1, 0.9];
+        assert_eq!(
+            pick_language(&unsure, &[(0, "bn"), (1, "en")]).unwrap().0,
+            "bn"
+        );
+        let sure = [0.01, 0.99];
+        assert_eq!(
+            pick_language(&sure, &[(0, "bn"), (1, "en")]).unwrap().0,
+            "en"
+        );
+        assert_eq!(pick_language(&unsure, &[(1, "en")]).unwrap().0, "en");
+    }
+
+    #[test]
     #[ignore]
     fn writes_a_real_recording() {
         let (Ok(dll), Ok(model), Ok(wav)) = (
@@ -602,10 +715,22 @@ mod tests {
         let loaded = t.elapsed();
         let cancel = AtomicBool::new(false);
         let lang = std::env::var("VOCALIS_WHISPER_LANG").ok();
+        let among = std::env::var("VOCALIS_WHISPER_DETECT").ok();
         for f in files {
             let bytes = std::fs::read(&f).unwrap();
             let pcm = samples(&bytes[44..]);
             let t = std::time::Instant::now();
+            if let Some(among) = &among {
+                let codes: Vec<&str> = among.split(',').collect();
+                let got = w.detect(&pcm, &codes, 4).unwrap();
+                eprintln!(
+                    "detect {:?}\t{}\t{:?}",
+                    t.elapsed(),
+                    f.file_name().unwrap().to_string_lossy(),
+                    got
+                );
+                continue;
+            }
             let req = Request {
                 samples: &pcm,
                 language: lang.as_deref(),

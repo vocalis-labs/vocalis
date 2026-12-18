@@ -3254,6 +3254,13 @@ fn main() {
                 }
             });
 
+            // A runtime an update replaced is fetched again for the models
+            // already downloaded, so local writing keeps working.
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                local::refresh_runtimes().await;
+            });
+
             if let Some(w) = floating(&handle, "overlay", "overlay/index.html", OVERLAY_W, OVERLAY_H) {
                 // Nothing is clickable until the page reports what it draws.
                 win::set_region(win::hwnd_of(&w), &[]);

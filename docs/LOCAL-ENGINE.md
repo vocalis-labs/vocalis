@@ -46,6 +46,29 @@ writing model. If the local engine cannot write a dictation (the model is not
 downloaded, say), Vocalis shows the error. It never sends the recording to
 Gemini instead.
 
+## Several languages
+
+With more than one language chosen, the smallest downloaded Whisper model
+first listens to up to 10 seconds of the dictation. It picks which of *your*
+languages is spoken, never any other. Left to itself, Whisper picks from 99
+languages and hears Bangla as Hindi, Assamese or Japanese. The dictation then
+goes to the model that writes that language best:
+
+- Bangla: the Bangla model, even when you picked a Whisper model under
+  Advanced. Whisper writes Bangla in other scripts (measured).
+- Hindi and Arabic: Omnilingual when it is downloaded.
+- Any other language: the model you chose or Automatic chose, with the
+  language set rather than guessed.
+
+Settings asks for every download this needs: for Bangla and English, the
+Bangla model and the Whisper model suggested for this PC. Whisper leans to
+English, its largest training language, so English is chosen only when
+Whisper is at least 97% sure.
+
+Before writing, the recording gets the same treatment it gets for Gemini.
+Hum below 120 Hz is filtered out, and quiet speech is brought up to a steady
+level.
+
 ## Speech detector for pauses
 
 Hands-free recordings stop after a chosen silence, and with "Type while I
@@ -157,8 +180,9 @@ The models are the quantized (q5_1) files from
 [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) on
 Hugging Face, pinned to one commit. The engine is built by Vocalis from
 whisper.cpp tag `b5907` and published on the
-[`whisper-runtime-b5907`](https://github.com/vocalis-labs/vocalis/releases/tag/whisper-runtime-b5907)
-release.
+[`whisper-runtime-b5907-2`](https://github.com/vocalis-labs/vocalis/releases/tag/whisper-runtime-b5907-2)
+release. That build adds language detection to the exports. Vocalis 1.35.0
+fetches it by itself for anyone who already has a Whisper model.
 
 The one-language models and their engine are on the
 [`local-models-1`](https://github.com/vocalis-labs/vocalis/releases/tag/local-models-1)
@@ -329,6 +353,90 @@ models. Three engines cut errors by 4.9%, under the 5% the roadmap asked
 for, while running three models for every dictation, one of them a 3.2 GB
 download. Vocalis keeps one engine per dictation, with the recording
 deciding when the live text is incomplete.
+
+### Real voices
+
+Recordings from [FLEURS](https://huggingface.co/datasets/google/fleurs) (CC
+BY 4.0): each sentence is read by a real person on their own microphone,
+across 14 languages. Each was tested three ways:
+
+- as recorded;
+- **noisy**: three other people talking 8 dB below the speaker, plus hiss;
+- **bad mic**: phone-band, room echo, mains hum, and 24 dB too quiet.
+
+Word error rate (character error rate for Chinese and Japanese), 8
+recordings per language, models as Vocalis ships them, 4 threads on an
+i5-14400:
+
+| Language | Whisper base | Whisper small | Omnilingual | Parakeet | One-language model |
+|---|---|---|---|---|---|
+| Bangla | 115% | 113% | 39% | – | **19%** (Bangla model) |
+| English | 11% | 12% | 18% | **8%** | 12% (Moonshine) |
+| Hindi | 102% | 56% | **34%** | – | – |
+| Urdu | 60% | **41%** | 87% | – | – |
+| Arabic | 53% | 27% | **18%** | – | – |
+| Spanish | 9% | **3%** | 5% | 16% | – |
+| French | 31% | 11% | 23% | **6%** | – |
+| German | 16% | 6% | 22% | **4%** | – |
+| Russian | 25% | 21% | 30% | **12%** | – |
+| Portuguese | 14% | 8% | 18% | 8% | – |
+| Chinese | 27% | **14%** | 20% | – | – |
+| Japanese | 19% | **9%** | 26% | – | – |
+| Indonesian | 37% | 20% | **17%** | – | – |
+| Turkish | 37% | **18%** | 27% | – | – |
+
+Noise hurts every model, the small ones most. In background talk English
+went from 12% to 56% with Moonshine, 36% with Whisper base, 22% with Whisper
+small and 21% with Parakeet. With the bad microphone it was 69%, 57%, 34% and
+15%. Parakeet held up best in every European language. Settings calls a
+language good with a model up to 20% here, fair below 35%, and poor above.
+
+What was tried and dropped:
+
+- Bangla-trained Whisper small models (`bangla-speech-processing/BanglaASR`
+  and `anuragshas/whisper-small-bn`, converted to CTranslate2). They made
+  43% and 51% word errors on the 30 Bangla recordings above, against the
+  Bangla model's 18.5%, at 3.2 s against 0.56 s.
+- Noise removal before writing (GTCRN, 0.5 MB, and DPDFNet2, 10 MB, from
+  sherpa-onnx). Neither helped in background talk (Bangla 56% → 56% and 60%).
+  Both made clean English worse (12% → 23% and 19%), and DPDFNet silenced
+  the quiet recordings.
+
+What was kept, on 40 recordings each of Bangla and English:
+
+| | Bangla model | Moonshine |
+|---|---|---|
+| As recorded | 18.4% → 18.8% | 9.5% → 10.3% |
+| Noisy | 39.2% → 40.3% | 43.1% → 36.2% |
+| Bad mic | 80.1% → 58.7% | 71.5% → 74.0% |
+
+That is hum filtering and a steady level, before → after.
+
+Which language is spoken, among Bangla and English, by Whisper tiny in 0.26 s
+(base: 0.6 s, no more accurate):
+
+| | Bangla right | English right |
+|---|---|---|
+| As recorded | 40 of 40 | 40 of 40 |
+| Noisy | 35 of 40 | 40 of 40 |
+| Bad mic | 37 of 40 | 40 of 40 |
+
+That is with English chosen only at 97% or more; plain "most likely" took
+noisy Bangla for English 12 times in 40.
+
+For someone who speaks Bangla and English with Whisper small picked, before
+(Whisper alone, guessing the language) and after (detection, Bangla model for
+Bangla):
+
+| | Bangla | English | Time per dictation |
+|---|---|---|---|
+| Before, as recorded | 113% | 12% | 8.3 s (Bangla) |
+| After, as recorded | 18.7% | 4.7% | 0.7 s / 1.2 s |
+| After, noisy | 45.5% | 13.3% | 1.1 s / 1.3 s |
+| After, bad mic | 64.7% | 31.3% | 0.8 s / 1.2 s |
+
+The "before" row is the 8 recordings per language above. The "after" rows
+are 40 each.
 
 ## Rebuilding the engines
 

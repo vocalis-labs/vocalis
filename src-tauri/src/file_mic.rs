@@ -49,6 +49,13 @@ pub fn start(
             on_chunk(c.to_vec());
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        // A real microphone keeps going after the speaker stops: silence
+        // until the recording is stopped, so pauses can be heard.
+        while !s2.load(Ordering::SeqCst) {
+            on_level(0.0);
+            on_chunk(vec![0; 3200]);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         peak
     });
     Ok(Box::new(FileMic(stop, Some(h))))
