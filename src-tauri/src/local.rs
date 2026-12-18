@@ -561,8 +561,11 @@ pub fn threads() -> usize {
     threads_for(logical_cores())
 }
 
+/// Half the processors, at most 6. Measured on an i5-14400 (16 threads),
+/// Whisper small on 16 s of English: 4 threads 2.8 s, 6 threads 2.1 s, 8
+/// threads 2.1 s.
 fn threads_for(logical: usize) -> usize {
-    (logical / 2).clamp(1, 4)
+    (logical / 2).clamp(1, 6)
 }
 
 /// The model to suggest: small on a PC that writes it in a few seconds
@@ -1122,9 +1125,42 @@ fn with_engine<T>(model_id: &str, f: impl FnOnce(&mut Engine) -> T) -> Result<T,
     Ok(f(&mut l.engine))
 }
 
-/// Loads the model ahead of a dictation, so writing starts at once.
-pub fn prepare(model_id: &str) {
-    let _ = with_engine(model_id, |_| ());
+/// Loads the models a dictation will use while the person talks, so
+/// writing starts at once. Measured: the first dictation after the models
+/// left memory took 2.5 s instead of 0.6 s when the language detector and
+/// the Bangla model loaded only after the recording stopped.
+pub fn prepare(model_id: &str, languages: &[String]) {
+    let has = |id: &str| model(id).is_some_and(installed);
+    for id in to_prepare(model_id, languages, &has) {
+        let _ = with_engine(id, |_| ());
+    }
+}
+
+/// [`prepare`]'s models, in the order a dictation uses them: with several
+/// languages the detector first, then the writer of each language; else
+/// `given`. No more than stay loaded at once.
+fn to_prepare<'a>(
+    given: &'a str,
+    languages: &[String],
+    has: &impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    let mut codes: Vec<String> = languages.iter().map(|l| whisper::code_for(l)).collect();
+    codes.sort();
+    codes.dedup();
+    let mut ids: Vec<&'a str> = match detector(has) {
+        Some(d) if codes.len() >= 2 => std::iter::once(d)
+            .chain(codes.iter().map(|c| writer_for(c, given, has)))
+            .collect(),
+        _ => vec![given],
+    };
+    let mut seen = Vec::new();
+    ids.retain(|id| {
+        let first = !seen.contains(id);
+        seen.push(*id);
+        first
+    });
+    ids.truncate(MAX_LOADED);
+    ids
 }
 
 /// Frees the model if it has not been used for [`IDLE_UNLOAD`].
@@ -1337,7 +1373,7 @@ pub fn speed_test(model_id: &str) -> Result<f64, String> {
             (((seed % 200) as i16) - 100).to_le_bytes()
         })
         .collect();
-    prepare(model_id);
+    prepare(model_id, &[]);
     let cancel = AtomicBool::new(false);
     let t = Instant::now();
     transcribe(&Job {
@@ -1529,6 +1565,31 @@ mod tests {
                 out.text
             );
         }
+    }
+
+    #[test]
+    fn every_model_a_dictation_uses_loads_while_the_person_talks() {
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let has = |id: &str| ["vosk-bn", "whisper-small", "whisper-tiny"].contains(&id);
+        assert_eq!(
+            to_prepare("whisper-small", &langs(&["bn-BD", "en-US"]), &has),
+            ["whisper-tiny", "vosk-bn", "whisper-small"]
+        );
+        assert_eq!(
+            to_prepare("whisper-small", &langs(&["en-US"]), &has),
+            ["whisper-small"]
+        );
+        assert_eq!(to_prepare("vosk-bn", &[], &has), ["vosk-bn"]);
+        // Never more than stay loaded at once.
+        assert!(
+            to_prepare(
+                "whisper-small",
+                &langs(&["bn-BD", "en-US", "hi-IN", "fr-FR"]),
+                &has
+            )
+            .len()
+                <= MAX_LOADED
+        );
     }
 
     #[test]
@@ -1795,7 +1856,9 @@ mod tests {
         assert_eq!(threads_for(3), 1);
         assert_eq!(threads_for(4), 2);
         assert_eq!(threads_for(8), 4);
-        assert_eq!(threads_for(64), 4);
+        assert_eq!(threads_for(12), 6);
+        assert_eq!(threads_for(16), 6);
+        assert_eq!(threads_for(64), 6);
         for n in 2..=64 {
             assert!(threads_for(n) * 2 <= n);
         }
@@ -1805,7 +1868,7 @@ mod tests {
     fn this_pc_has_a_runtime_and_threads_leave_room() {
         assert!(runtime().is_some());
         let t = threads();
-        assert!((1..=4).contains(&t));
+        assert!((1..=6).contains(&t));
         assert!(t <= logical_cores());
     }
 

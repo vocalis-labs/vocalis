@@ -3088,7 +3088,7 @@ function settings() {
         setRow(t('Show words while I speak'), t('A small caption above the recording pill.'), sw(s.livePreview, (v) => save({ livePreview: v }), t('Show words while I speak'))),
         setRow(
           t('Type while I speak'),
-          t('Hands-free (double-tap the shortcut): each sentence is typed as soon as you pause. Hold-to-talk types when you let go.'),
+          t('Each sentence is typed as soon as you pause, with Gemini or with this PC writing your voice, so a long dictation is mostly in by the time you stop.'),
           sw(s.streamTyping, (v) => save({ streamTyping: v }), t('Type while I speak'))
         ),
         setRow(

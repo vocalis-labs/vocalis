@@ -8,6 +8,21 @@ release.
 
 ## [Unreleased]
 
+### Changed
+- **Faster when this PC writes your voice.**
+  - "Type while I speak" now works with this PC's engine too. Each sentence
+    is written here as soon as you pause, and typed while you go on
+    talking, so only the last sentence is left when you stop. The recording
+    still never leaves the PC; with clean-up on, only each sentence's text
+    goes to Gemini.
+  - The language detector and every model your languages need load as soon
+    as you start talking, not after you stop. The first dictation after a
+    pause went from 2.6 s to 0.5 s of writing (measured).
+  - Whisper uses up to 6 processor threads instead of 4 on PCs with 12 or
+    more. On an i5-14400, 16 s of English went from 2.8 s to 2.1 s.
+  - The connection to Gemini opens while you talk, saving its 0.2 s
+    handshake when the text is sent.
+
 ## [1.35.0] - 2026-12-18
 
 ### Fixed

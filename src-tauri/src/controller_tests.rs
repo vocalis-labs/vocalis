@@ -113,7 +113,7 @@ impl Ai for FakeAi {
             .unwrap_or(Ok(String::new()));
         Box::pin(async move { next })
     }
-    fn local_prepare(&self, model: String) {
+    fn local_prepare(&self, model: String, _languages: Vec<String>) {
         self.prepared.lock().unwrap().push(model);
     }
     fn local_ready(&self, _model: &str) -> bool {
@@ -608,6 +608,60 @@ async fn verbatim_local_text_needs_no_ai_at_all() {
     r.dictate("dictate").await;
     assert_eq!(r.inserted(), vec!["exactly this "]);
     assert!(r.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_local_engine_types_each_sentence_while_talking_and_sends_no_audio() {
+    let r = local_rig(json!({}), Ok("my name is maria"));
+    r.arm_speech(two_sentences());
+    r.queue(text("My name is Maria."));
+    r.c.start("dictate", true);
+    r.wait_screen("My name is Maria. ").await;
+    assert!(r.c.is_recording(), "typed while still recording");
+    r.ai.local_next
+        .lock()
+        .unwrap()
+        .push_back(Ok("i live in dhaka".into()));
+    r.queue(text("I live in Dhaka."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "My name is Maria. I live in Dhaka. ");
+    assert!(!sent_audio(&r), "the recording never leaves the PC");
+    assert_eq!(
+        r.ai.local_jobs.lock().unwrap().len(),
+        2,
+        "one per sentence, and no second pass over the whole recording"
+    );
+    let h = r.history();
+    assert_eq!(h[0].text, "My name is Maria. I live in Dhaka.");
+    assert_eq!(h[0].raw, "my name is maria i live in dhaka");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_local_sentence_goes_in_as_heard_when_cleanup_fails_or_is_off() {
+    let r = local_rig(json!({}), Ok("first part"));
+    r.arm_speech(two_sentences());
+    r.queue(err("Free-tier limit reached", Kind::Quota));
+    r.c.start("dictate", true);
+    r.wait_screen("first part ").await;
+    r.ai.local_next
+        .lock()
+        .unwrap()
+        .push_back(Ok("second part".into()));
+    r.queue(text("Second part."));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "first part Second part. ");
+
+    let r = local_rig(json!({ "cleanup": false }), Ok("exactly this"));
+    r.arm_speech(two_sentences());
+    r.c.start("dictate", true);
+    r.wait_screen("exactly this ").await;
+    r.ai.local_next
+        .lock()
+        .unwrap()
+        .push_back(Ok("and this".into()));
+    r.c.stop().await;
+    assert_eq!(r.screen(), "exactly this and this ");
+    assert!(r.calls().is_empty(), "nothing to tidy, nothing sent");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
