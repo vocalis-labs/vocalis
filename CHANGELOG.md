@@ -8,6 +8,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Voice macros can press punctuation keys (- = , . / ; ' [ ] \\ `), for
+  shortcuts such as Ctrl+/ to comment a line in a code editor.
+- The compatibility list knows more SSH clients and terminals (PuTTY,
+  KiTTY, MobaXterm, SecureCRT, Xshell, Termius, Warp), where Vocalis never
+  presses Ctrl+C, and more password managers (NordPass, Password Safe),
+  where it never reads the text around the cursor.
+
 ## [1.33.0] - 2026-12-18
 
 ### Changed
