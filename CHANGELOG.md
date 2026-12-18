@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.35.0] - 2026-12-18
+
 ### Fixed
 - **Speaking more than one language on this PC works.** With several
   languages chosen, Vocalis first hears which of *your* languages you are
@@ -667,7 +669,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.34.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.35.0...HEAD
+[1.35.0]: https://github.com/vocalis-labs/vocalis/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/vocalis-labs/vocalis/compare/v1.31.0...v1.32.0
