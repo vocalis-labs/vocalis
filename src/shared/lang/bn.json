@@ -1011,5 +1011,21 @@
   "OpenRouter did not give a key": "OpenRouter কোনো key দেয়নি",
   "OpenRouter sign-in is already open in your browser": "OpenRouter সাইন-ইন আপনার ব্রাউজারে আগেই খোলা আছে",
   "Could not reach OpenRouter": "OpenRouter-এ পৌঁছানো যায়নি",
-  "Could not start the sign-in": "সাইন-ইন শুরু করা যায়নি"
+  "Could not start the sign-in": "সাইন-ইন শুরু করা যায়নি",
+  "Open all": "সব খুলুন",
+  "Close all": "সব বন্ধ করুন",
+  "Open a section to see its settings.": "কোনো সেকশনের সেটিংস দেখতে সেটি খুলুন।",
+  "Getting ready": "প্রস্তুত হচ্ছে",
+  "Downloading {model}, chosen for your languages and this PC.": "{model} ডাউনলোড হচ্ছে, আপনার ভাষা ও এই পিসির জন্য বাছাই করা।",
+  "One download needed": "একটি ডাউনলোড লাগবে",
+  "Vocalis picked {model} for {langs} on this PC. It is all you need.": "এই পিসিতে {langs}-এর জন্য Vocalis {model} বেছে নিয়েছে। এটুকুই যথেষ্ট।",
+  "Vocalis picked {model} for this PC. It is all you need.": "এই পিসির জন্য Vocalis {model} বেছে নিয়েছে। এটুকুই যথেষ্ট।",
+  "A better model for your languages": "আপনার ভাষার জন্য আরও ভালো মডেল",
+  "You chose {model}, which writes some of your languages poorly. {best} is made for them.": "আপনি {model} বেছেছেন, যা আপনার কিছু ভাষা ভালো লিখতে পারে না। {best} সেগুলোর জন্যই বানানো।",
+  "Use {model}": "{model} ব্যবহার করুন",
+  "Get it ({size})": "নিন ({size})",
+  "Ready": "প্রস্তুত",
+  "{model} writes your voice, chosen for your languages and this PC.": "{model} আপনার কথা লেখে, আপনার ভাষা ও এই পিসির জন্য বাছাই করা।",
+  "{model} writes your voice, as you chose under Advanced.": "{model} আপনার কথা লেখে, যেমন আপনি Advanced-এ বেছেছেন।",
+  "Advanced: choose a model yourself": "Advanced: নিজে মডেল বাছুন"
 }

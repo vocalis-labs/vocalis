@@ -94,6 +94,14 @@ quiet room.
 
 ## Models
 
+**You do not need to choose.** Vocalis picks one model for your languages
+and this PC and shows it as a single download (for Bangla and English, the
+28 MB Bangla model; for English alone, Moonshine tiny; otherwise the
+Whisper model this PC runs well). Choosing "On this PC" starts that
+download by itself. If you chose a model yourself that writes one of your
+languages poorly, Settings says so and offers the right one. The list below
+is under "Advanced: choose a model yourself", for people who want to pick.
+
 For every language:
 
 | Model | Download | Good for |

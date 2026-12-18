@@ -523,6 +523,12 @@ fn suggested() -> &'static str {
     recommended(cpu_level(), logical_cores(), memory_gb())
 }
 
+/// The model Automatic would pick for `languages` on this PC if any could
+/// be downloaded: the single download the simple view offers.
+pub fn best(languages: &[String]) -> &'static str {
+    route(languages, suggested(), |_| false)
+}
+
 /// The model a setting names, or with "" (Automatic) the one for the
 /// person's languages among those downloaded (see [`route`]).
 pub fn chosen(setting: &str, languages: &[String]) -> &'static str {
@@ -1168,6 +1174,9 @@ pub fn status(setting: &str, languages: &[String]) -> Value {
         }).collect::<Vec<_>>(),
         "setting": setting,
         "inUse": in_use,
+        // What Automatic wants for these languages on this PC, downloaded
+        // or not: the one model a person needs.
+        "best": best(languages),
         "languages": languages.iter().map(|l| {
             json!({ "code": l, "quality": quality(l, in_use) })
         }).collect::<Vec<_>>(),
@@ -1241,6 +1250,25 @@ mod tests {
                 m.id
             );
         }
+    }
+
+    #[test]
+    fn the_one_download_fits_the_languages() {
+        let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let none = |_: &str| false;
+        assert_eq!(
+            route(&langs(&["bn-BD", "en-US"]), "whisper-small", none),
+            "vosk-bn"
+        );
+        assert_eq!(
+            route(&langs(&["en-US"]), "whisper-base", none),
+            "moonshine-tiny-en"
+        );
+        assert_eq!(
+            route(&langs(&["hi-IN"]), "whisper-base", none),
+            "whisper-base"
+        );
+        assert_eq!(route(&[], "whisper-small", none), "whisper-small");
     }
 
     #[test]

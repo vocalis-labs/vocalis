@@ -354,7 +354,7 @@ function home() {
         { class: 'card nudge' },
         ic('languages', 18),
         h('div', {}, h('strong', { text: t('Which languages do you speak?') }), h('p', { text: t('Tell Vocalis, and it stops mixing up languages that sound alike, such as Bengali and Hindi.') })),
-        h('button', { class: 'btn', type: 'button', text: t('Choose'), onclick: () => go('settings') })
+        h('button', { class: 'btn', type: 'button', text: t('Choose'), onclick: () => goSettings(t('Language')) })
       )
     );
   }
@@ -396,7 +396,7 @@ function home() {
     h(
       'section',
       { class: 'section' },
-      h('div', { class: 'section-head' }, h('h2', { text: t('Shortcuts') }), h('button', { class: 'link hint', type: 'button', text: t('Change'), onclick: () => go('settings') })),
+      h('div', { class: 'section-head' }, h('h2', { text: t('Shortcuts') }), h('button', { class: 'link hint', type: 'button', text: t('Change'), onclick: () => goSettings(t('Shortcuts')) })),
       h(
         'div',
         { class: 'card rows shortcuts' },
@@ -963,7 +963,7 @@ function files() {
     const v = await api.fileState();
     const parts = [];
     if (!S.hasKey) {
-      parts.push(h('div', { class: 'card nudge' }, ic('key-round', 18), h('div', {}, h('strong', { text: t('Add your Gemini API key first') }), h('p', { text: t('Files are transcribed by Gemini with your own key.') })), h('button', { class: 'btn', type: 'button', text: t('Settings'), onclick: () => go('settings') })));
+      parts.push(h('div', { class: 'card nudge' }, ic('key-round', 18), h('div', {}, h('strong', { text: t('Add your Gemini API key first') }), h('p', { text: t('Files are transcribed by Gemini with your own key.') })), h('button', { class: 'btn', type: 'button', text: t('Settings'), onclick: () => goSettings('Gemini') })));
     }
     // The drop area, or the chosen file.
     const choose = h('button', {
@@ -2035,7 +2035,8 @@ function speechSection() {
             async (v) => {
               await save({ speechEngine: v });
               desc.textContent = t(SPEECH_ENGINES.find((e) => e[0] === v)[2]);
-              drawLocal();
+              // Choosing this PC is the go-ahead: the model it needs starts downloading.
+              drawLocal(v === 'local' || v === 'auto');
             }
           ),
           desc
@@ -2047,7 +2048,7 @@ function speechSection() {
   );
   let info = null;
   const mb = (n) => `${Math.round(n / 1048576)} MB`;
-  const drawLocal = async () => {
+  const drawLocal = async (autostart = false) => {
     localProgressSink = null;
     const gemini = !['local', 'auto'].includes(S.settings.speechEngine);
     try {
@@ -2108,6 +2109,55 @@ function speechSection() {
     const langs = info.languages.length
       ? info.languages.map((l) => `${langName(l.code)}: ${t(LOCAL_QUALITY[l.quality], { model: name(info.inUse) })}`).join('\n')
       : t('Choose your languages under Language, and the best model for them is used.');
+    const best = info.models.find((m) => m.id === info.best);
+    const langList = info.languages.map((l) => langName(l.code)).join(', ');
+    const getBest = async () => {
+      if (S.settings.localModel) await save({ localModel: '' });
+      if (best && !best.installed) {
+        const job = api.localDownload(best.id);
+        setTimeout(drawLocal, 150);
+        const r = await job.catch((e) => ({ ok: false, error: String(e) }));
+        if (!r.ok && !r.cancelled) note(tm(r.error));
+      }
+      drawLocal();
+    };
+    const downloading = info.progress && best && info.progress.model === best.id;
+    const auto = !info.setting;
+    let simple;
+    if (downloading) {
+      const bar = h('span', { class: 'meter-bar' });
+      const label = h('span', { class: 'mono hint' });
+      const set = (p) => {
+        if (!p) return;
+        bar.style.width = `${Math.floor((p.done / p.total) * 100)}%`;
+        label.textContent = `${mb(p.done)} / ${mb(p.total)}`;
+      };
+      set(info.progress);
+      localProgressSink = set;
+      simple = setRow(t('Getting ready'), t('Downloading {model}, chosen for your languages and this PC.', { model: name(best.id) }), h('div', { class: 'local-ctl' }, h('span', { class: 'meter' }, bar), label, h('button', { class: 'btn', type: 'button', text: t('Cancel'), onclick: () => api.localCancel() })));
+    } else if (best && !best.installed && best.fits) {
+      simple = setRow(
+        t('One download needed'),
+        langList ? t('Vocalis picked {model} for {langs} on this PC. It is all you need.', { model: name(best.id), langs: langList }) : t('Vocalis picked {model} for this PC. It is all you need.', { model: name(best.id) }),
+        h('button', { class: 'btn primary', type: 'button', text: t('Download {size}', { size: mb(best.size + best.runtime) }), onclick: getBest })
+      );
+    } else if (!auto && best && info.inUse !== best.id && info.languages.some((l) => l.quality === 'poor' || l.quality === 'none')) {
+      simple = setRow(
+        t('A better model for your languages'),
+        t('You chose {model}, which writes some of your languages poorly. {best} is made for them.', { model: name(info.inUse), best: name(best.id) }),
+        h('button', { class: 'btn primary', type: 'button', text: best.installed ? t('Use {model}', { model: name(best.id) }) : t('Get it ({size})', { size: mb(best.size + best.runtime) }), onclick: getBest })
+      );
+    } else {
+      simple = setRow(
+        t('Ready'),
+        auto ? t('{model} writes your voice, chosen for your languages and this PC.', { model: name(info.inUse) }) : t('{model} writes your voice, as you chose under Advanced.', { model: name(info.inUse) }),
+        h('span', { class: 'pill-on', text: t('Ready') })
+      );
+    }
+    if (autostart && (auto || !installed.length) && best && !best.installed && best.fits && !downloading) {
+      getBest();
+      return;
+    }
     const rows = [
       setRow(
         t('This PC'),
@@ -2119,7 +2169,6 @@ function speechSection() {
         }),
         null
       ),
-      setRow(t('Your languages'), langs, null),
       setRow(t('Model in use'), installed.length ? t('Now: {model}', { model: name(info.inUse) }) : t('Download a model below first.'), installed.length ? pick : null),
     ];
     const modelRow = (m) => {
@@ -2199,11 +2248,15 @@ function speechSection() {
         t('Downloaded once from GitHub and Hugging Face, and checked before each use. A model for one language is used only when that language is among yours. File transcription, Ask Mode and commands still use Gemini.')
       )
     );
-    body.replaceChildren(...rows);
+    const advanced = h('details', { class: 'local-advanced' }, h('summary', { text: t('Advanced: choose a model yourself') }), h('div', { class: 'rows' }, rows));
+    advanced.open = localAdvancedOpen;
+    advanced.addEventListener('toggle', () => (localAdvancedOpen = advanced.open));
+    body.replaceChildren(simple, setRow(t('Your languages'), langs, null), advanced);
   };
   drawLocal();
   return section;
 }
+let localAdvancedOpen = false;
 
 function setRow(title, sub, control, stack) {
   return h('div', { class: 'set' + (stack ? ' stack' : '') }, h('div', {}, h('div', { class: 'row-title', text: title }), sub ? h('div', { class: 'row-sub', text: sub }) : null), h('div', { class: 'ctl' + (stack ? ' left' : '') }, control));
@@ -2677,14 +2730,75 @@ function providerSection() {
       h('div', { class: 'card rows' }, rows),
       h('p', { class: 'hint gap-top', text: t('Real-time transcription always uses Gemini Live, so Vocalis still needs a Gemini key.') })
     );
+    if (wrap.classList.contains('foldable')) markFold(wrap);
   };
   draw();
   return wrap;
 }
 
+// ---------- Settings: folding sections ----------
+// Each section shows only its title until it is opened, so the one needed is
+// a click away instead of a long scroll. Open ones stay open while Vocalis runs.
+const openSettings = new Set();
+function markFold(section) {
+  const h2 = section.querySelector(':scope > .section-head > h2');
+  if (!h2) return;
+  const open = openSettings.has(h2.textContent);
+  section.classList.toggle('collapsed', !open);
+  h2.setAttribute('role', 'button');
+  h2.tabIndex = 0;
+  h2.setAttribute('aria-expanded', String(open));
+}
+function foldSections(nodes) {
+  for (const el of nodes) {
+    if (el instanceof HTMLElement && el.classList.contains('section') && el.querySelector(':scope > .section-head > h2')) {
+      el.classList.add('foldable');
+      markFold(el);
+    }
+  }
+  return nodes;
+}
+function toggleFold(h2) {
+  const key = h2.textContent;
+  if (openSettings.has(key)) openSettings.delete(key);
+  else openSettings.add(key);
+  markFold(h2.closest('.section.foldable'));
+}
+const FOLD_HEAD = '.section.foldable > .section-head > h2';
+/** Opens Settings with one section unfolded and in view. */
+function goSettings(title) {
+  openSettings.add(title);
+  go('settings');
+  const h2 = [...$view.querySelectorAll(FOLD_HEAD)].find((x) => x.textContent === title);
+  if (h2) h2.scrollIntoView({ block: 'start' });
+}
+$view.addEventListener('click', (e) => {
+  const h2 = e.target.closest(FOLD_HEAD);
+  if (h2) toggleFold(h2);
+});
+$view.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const h2 = e.target.closest && e.target.closest(FOLD_HEAD);
+  if (!h2) return;
+  e.preventDefault();
+  toggleFold(h2);
+});
+
 function settings() {
   const s = S.settings;
-  const out = [pageHead(t('Settings'))];
+  const allOpen = h('button', { class: 'btn ghost', type: 'button', text: t('Open all') });
+  allOpen.onclick = () => {
+    const sections = [...$view.querySelectorAll('.section.foldable')];
+    const open = sections.some((x) => x.classList.contains('collapsed'));
+    for (const x of sections) {
+      const key = x.querySelector(':scope > .section-head > h2').textContent;
+      if (open) openSettings.add(key);
+      else openSettings.delete(key);
+      markFold(x);
+    }
+    allOpen.textContent = open ? t('Close all') : t('Open all');
+  };
+  const out = [pageHead(t('Settings'), t('Open a section to see its settings.'), allOpen)];
 
   // API keys: the one in use first in line; when it runs out of quota or stops
   // working, Vocalis moves on to the next, round robin.
@@ -3130,6 +3244,8 @@ function settings() {
   out.push(labSection());
   const other = providerName();
   out.push(h('p', { class: 'hint footnote', text: other ? t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key, and text to {provider} with yours. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version, provider: other }) : t('Vocalis {v}. Audio goes straight from this PC to Google’s Gemini API with your own key. Nothing passes through any other server; update checks only ask GitHub for the newest version.', { v: S.version }) }));
+  foldSections(out);
+  if (!out.some((x) => x instanceof HTMLElement && x.classList.contains('collapsed'))) allOpen.textContent = t('Close all');
   return out;
 }
 
