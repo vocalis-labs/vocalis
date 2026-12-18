@@ -8,6 +8,9 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Spanish interface language in Settings > App language.
+
 ## [1.36.0] - 2026-12-18
 
 ### Changed
