@@ -14,12 +14,21 @@
     { "process": "wezterm-gui.exe", "name": "WezTerm", "terminal": true },
     { "process": "hyper.exe", "name": "Hyper", "terminal": true },
     { "process": "tabby.exe", "name": "Tabby", "terminal": true },
+    { "process": "putty.exe", "name": "PuTTY", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "kitty.exe", "name": "KiTTY", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "mobaxterm.exe", "name": "MobaXterm", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "securecrt.exe", "name": "SecureCRT", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "xshell.exe", "name": "Xshell", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "termius.exe", "name": "Termius", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
+    { "process": "warp.exe", "name": "Warp", "terminal": true, "why": "An SSH client or terminal: Ctrl+C would stop the program it runs." },
 
     { "process": "keepass.exe", "name": "KeePass", "private": true, "why": "A password manager." },
     { "process": "keepassxc.exe", "name": "KeePassXC", "private": true, "why": "A password manager." },
     { "process": "1password.exe", "name": "1Password", "private": true, "why": "A password manager." },
     { "process": "bitwarden.exe", "name": "Bitwarden", "private": true, "why": "A password manager." },
     { "process": "dashlane.exe", "name": "Dashlane", "private": true, "why": "A password manager." },
-    { "process": "enpass.exe", "name": "Enpass", "private": true, "why": "A password manager." }
+    { "process": "enpass.exe", "name": "Enpass", "private": true, "why": "A password manager." },
+    { "process": "nordpass.exe", "name": "NordPass", "private": true, "why": "A password manager." },
+    { "process": "pwsafe.exe", "name": "Password Safe", "private": true, "why": "A password manager." }
   ]
 }
