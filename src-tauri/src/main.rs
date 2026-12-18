@@ -13,6 +13,7 @@ mod diagnostics;
 mod dpapi;
 mod filedialog;
 mod gemini;
+mod hello;
 mod hookwatch;
 mod hotkeys;
 mod i18n;
@@ -56,7 +57,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 use store::Store;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -95,6 +96,10 @@ struct AppState {
     setup_rec: Mutex<Option<SetupRec>>,
     /// Local access for scripts and AI agents, while it is on.
     local_api: Mutex<Option<local_api::Server>>,
+    /// When Windows Hello last unlocked History (ms), 0 when locked.
+    history_unlocked: AtomicI64,
+    /// A Windows Hello prompt is open; a second one is refused.
+    hello_asking: AtomicBool,
 }
 
 /// What the local access answers with: the controller, and file
@@ -784,6 +789,14 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &MenuItem::with_id(app, "voice", t("Voice check…"), true, None::<&str>)?,
             &MenuItem::with_id(app, "report", report, last_app.is_some(), None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
+            &CheckMenuItem::with_id(
+                app,
+                "incognito",
+                t("Incognito: keep nothing"),
+                true,
+                st.store.lock().unwrap().incognito(),
+                None::<&str>,
+            )?,
             &MenuItem::with_id(
                 app,
                 "pause",
@@ -849,6 +862,10 @@ fn on_menu(app: &AppHandle, id: &str) {
             let paused = st.store.lock().unwrap().settings().paused;
             set_paused(app, !paused);
         }
+        "incognito" => {
+            let on = st.store.lock().unwrap().incognito();
+            set_incognito(app, !on);
+        }
         "quit" => quit(app),
         "update" => update::install_now(app),
         _ => {}
@@ -873,6 +890,23 @@ fn set_paused(app: &AppHandle, paused: bool) {
     refresh_tray(app);
 }
 
+/// Incognito until Vocalis quits: no History, recordings, stats or
+/// learning. The open pages and the tray show it.
+fn set_incognito(app: &AppHandle, on: bool) {
+    state(app).controller.set_incognito(on);
+    send_app(app, "incognito", json!(on));
+    refresh_tray(app);
+}
+
+#[tauri::command]
+async fn incognito(app: AppHandle, window: WebviewWindow, on: Option<bool>) -> CmdResult<bool> {
+    guard(&window, &["app"])?;
+    if let Some(on) = on {
+        set_incognito(&app, on);
+    }
+    Ok(state(&app).store.lock().unwrap().incognito())
+}
+
 fn quit(app: &AppHandle) {
     before_exit(app);
     app.exit(0);
@@ -894,6 +928,65 @@ fn before_exit(app: &AppHandle) {
 // ---------- commands ----------
 
 type CmdResult<T> = Result<T, String>;
+
+/// How long History stays open after Windows Hello, while the window is open.
+const HISTORY_UNLOCK_MS: i64 = 15 * 60 * 1000;
+
+/// Ok when History may be read: no lock, or unlocked a moment ago.
+fn history_guard(app: &AppHandle) -> CmdResult<()> {
+    let st = state(app);
+    if !st.store.lock().unwrap().settings().history_lock {
+        return Ok(());
+    }
+    let at = st.history_unlocked.load(Ordering::SeqCst);
+    if at > 0 && now_ms() - at < HISTORY_UNLOCK_MS {
+        Ok(())
+    } else {
+        Err("History is locked".into())
+    }
+}
+
+/// Asks for Windows Hello and opens History for a while. With `check`
+/// only says whether Windows Hello can be used, to turn the lock on.
+#[tauri::command]
+async fn history_unlock(
+    app: AppHandle,
+    window: WebviewWindow,
+    check: Option<bool>,
+) -> CmdResult<Value> {
+    guard(&window, &["app"])?;
+    if let Some(why) = tokio::task::spawn_blocking(hello::unavailable)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(json!({ "ok": false, "error": why }));
+    }
+    if check == Some(true) {
+        return Ok(json!({ "ok": true }));
+    }
+    if state(&app).hello_asking.swap(true, Ordering::SeqCst) {
+        return Ok(json!({ "ok": false, "error": "Windows Hello is busy. Try again" }));
+    }
+    // Windows shows the prompt only over a window on screen: a minimized
+    // owner would leave it waiting unseen.
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    let owner = win::hwnd_of(&window) as isize;
+    let message = i18n::tr(&ui_language(&app), "Unlock History in Vocalis");
+    let verified = tokio::task::spawn_blocking(move || hello::verify(owner, &message)).await;
+    state(&app).hello_asking.store(false, Ordering::SeqCst);
+    let verified = verified.map_err(|e| e.to_string())?;
+    Ok(match verified {
+        Ok(()) => {
+            state(&app)
+                .history_unlocked
+                .store(now_ms(), Ordering::SeqCst);
+            json!({ "ok": true })
+        }
+        Err(why) => json!({ "ok": false, "error": why }),
+    })
+}
 
 fn guard(w: &WebviewWindow, allowed: &[&str]) -> CmdResult<()> {
     if allowed.contains(&w.label()) {
@@ -917,6 +1010,7 @@ fn app_state_json(app: &AppHandle) -> Value {
         "status": st.controller.status(),
         "version": app.package_info().version.to_string(),
         "failedCount": store.failed_count(),
+        "incognito": store.incognito(),
         "update": update::status(),
         "dataDir": st.data_dir.to_string_lossy(),
         "localApi": local_api_json(&st),
@@ -958,6 +1052,14 @@ async fn save_settings(
 ) -> CmdResult<Settings> {
     guard(&window, &["app", "setup"])?;
     let st = state(&app);
+    // Only an unlocked History lets the lock be turned off.
+    let mut partial = partial;
+    if partial.get("historyLock") == Some(&json!(false))
+        && history_guard(&app).is_err()
+        && let Some(o) = partial.as_object_mut()
+    {
+        o.remove("historyLock");
+    }
     let lang_before = st.store.lock().unwrap().settings().ui_language.clone();
     let s = st.store.lock().unwrap().update_settings(&partial);
     if s.ui_language != lang_before {
@@ -1127,6 +1229,7 @@ async fn remove_provider_key(
 #[tauri::command]
 async fn lab_plan(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let st = state(&app);
     let mut plan = st.controller.lab_plan();
     plan["keepAudio"] = json!(st.store.lock().unwrap().settings().keep_audio);
@@ -1138,6 +1241,7 @@ async fn lab_plan(app: AppHandle, window: WebviewWindow) -> CmdResult<Value> {
 #[tauri::command]
 async fn lab_run(app: AppHandle, window: WebviewWindow, consent: bool) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let c = state(&app).controller.clone();
     let a = app.clone();
     Ok(c.lab_run(consent, move |done, total| {
@@ -1157,6 +1261,7 @@ async fn lab_stop(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
 #[tauri::command]
 async fn history_rerun_plan(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     Ok(state(&app).controller.rerun_plan(&id))
 }
 
@@ -1172,6 +1277,7 @@ async fn history_rerun(
     consent: bool,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let c = state(&app).controller.clone();
     Ok(c.rerun_entry(&id, &style, &model, consent).await)
 }
@@ -1218,6 +1324,7 @@ async fn history(
     pinned: Option<bool>,
 ) -> CmdResult<Vec<HistoryEntry>> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     Ok(state(&app)
         .store
         .lock()
@@ -1234,6 +1341,7 @@ async fn history_pin(
     pinned: bool,
 ) -> CmdResult<bool> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     Ok(state(&app).store.lock().unwrap().set_pinned(&id, pinned))
 }
 
@@ -1246,6 +1354,7 @@ async fn history_insights(
     offset_minutes: i64,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let offset = offset_minutes.clamp(-14 * 60, 14 * 60);
     Ok(state(&app)
         .store
@@ -1257,6 +1366,7 @@ async fn history_insights(
 #[tauri::command]
 async fn delete_history(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<bool> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     state(&app).store.lock().unwrap().delete_history(&id);
     Ok(true)
 }
@@ -1264,6 +1374,7 @@ async fn delete_history(app: AppHandle, window: WebviewWindow, id: String) -> Cm
 #[tauri::command]
 async fn clear_history(app: AppHandle, window: WebviewWindow) -> CmdResult<bool> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     state(&app).store.lock().unwrap().clear_history();
     Ok(true)
 }
@@ -1281,6 +1392,7 @@ async fn export_history(
     format: Option<String>,
 ) -> CmdResult<String> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let format = match format.as_deref() {
         Some("json") => "json",
         Some("srt") => "srt",
@@ -1336,6 +1448,7 @@ async fn history_audio(
     id: String,
 ) -> CmdResult<tauri::ipc::Response> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let pcm = state(&app)
         .store
         .lock()
@@ -1348,6 +1461,7 @@ async fn history_audio(
 #[tauri::command]
 async fn retry_history(app: AppHandle, window: WebviewWindow, id: String) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     // Step aside so focus returns to the app the person was typing in.
     let _ = window.minimize();
     tokio::time::sleep(Duration::from_millis(350)).await;
@@ -1365,6 +1479,7 @@ async fn edit_history(
     text: String,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let st = state(&app);
     let mut store = st.store.lock().unwrap();
     Ok(match controller::save_edit(&mut store, &id, &text) {
@@ -1660,6 +1775,7 @@ async fn backup_save(
     with_history: bool,
 ) -> CmdResult<Value> {
     guard(&window, &["app"])?;
+    history_guard(&app)?;
     let payload = backup::build(&state(&app).store.lock().unwrap(), with_history);
     let sealed = tokio::task::spawn_blocking(move || backup::seal(&payload, &password))
         .await
@@ -2813,7 +2929,7 @@ fn main() {
             backup_save, backup_choose, backup_inspect, backup_restore, backup_cancel,
             set_provider_key, remove_provider_key, provider_models, lab_plan, lab_run, lab_stop, history_rerun_plan, history_rerun,
             local_state, local_download, local_cancel, local_delete, local_speed,
-            recipes, recipe_check, recipe_import, recipe_export
+            recipes, recipe_check, recipe_import, recipe_export, incognito, history_unlock
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2855,7 +2971,7 @@ fn main() {
                 }
             };
             let controller = Controller::new(store.clone(), Arc::new(RealNative { hotkeys: hk.clone() }), Arc::new(GeminiAi), Arc::new(TauriUi));
-            app.manage(AppState { store: store.clone(), controller: controller.clone(), hotkeys: hk, data_dir: data_dir.clone(), setup_rec: Mutex::new(None), local_api: Mutex::new(None) });
+            app.manage(AppState { store: store.clone(), controller: controller.clone(), hotkeys: hk, data_dir: data_dir.clone(), setup_rec: Mutex::new(None), local_api: Mutex::new(None), history_unlocked: AtomicI64::new(0), hello_asking: AtomicBool::new(false) });
             // Local access for scripts and AI agents; a token file left by a
             // crash goes either way.
             let _ = std::fs::remove_file(data_dir.join(local_api::INFO_FILE));
@@ -2966,6 +3082,8 @@ fn main() {
             {
                 api.prevent_close();
                 let _ = window.hide();
+                // A closed window locks History again.
+                state(window.app_handle()).history_unlocked.store(0, Ordering::SeqCst);
                 release_hidden_window(window.app_handle());
             }
             if let tauri::WindowEvent::DragDrop(drop) = event

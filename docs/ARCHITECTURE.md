@@ -75,6 +75,13 @@ files and keeps one model loaded at a time. See
 - The only network destinations are the Gemini API, the writing provider
   the person chose in Settings (if not Gemini; `providers.rs`), and, for
   updates, the project's GitHub Releases.
+- Incognito is a flag in `store.rs` that is never saved: while it is on,
+  `add_history`, `add_stats` and `note_language` keep nothing.
+- `hello.rs` asks for Windows Hello (`IUserConsentVerifierInterop`, owned by
+  the app window) when History is locked. `main.rs` refuses every command that
+  reads, changes or exports History until it passes, for 15 minutes or until
+  the window closes. A convenience against someone at an unlocked PC, not a
+  security boundary: the data stays DPAPI-encrypted as before.
 - `recipes.rs` reads recipes, Modes shared as JSON (`packs/`). A recipe holds
   no code. It becomes a Mode only through `store::clean_mode`, the check every
   saved Mode passes, after the person has seen what it sets. Its text has the

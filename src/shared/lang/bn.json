@@ -922,5 +922,21 @@
   "Nothing to take back": "ফিরিয়ে নেওয়ার কিছু নেই",
   "The last dictation went into another app": "শেষ ডিক্টেশনটা অন্য অ্যাপে গেছে",
   "You typed after the last dictation, so it is left alone": "শেষ ডিক্টেশনের পরে আপনি টাইপ করেছেন, তাই সেটা রেখে দেওয়া হলো",
-  "The last dictation cannot be taken back safely": "শেষ ডিক্টেশনটা নিরাপদে ফিরিয়ে নেওয়া যায় না"
+  "The last dictation cannot be taken back safely": "শেষ ডিক্টেশনটা নিরাপদে ফিরিয়ে নেওয়া যায় না",
+  "Incognito on": "Incognito চালু",
+  "Incognito": "Incognito",
+  "Incognito: nothing about your dictations is kept on this PC (no History, recordings, stats or learning) until you turn it off or quit Vocalis. Gemini still gets the recording to write it.": "Incognito: আপনি বন্ধ না করা বা Vocalis বন্ধ না হওয়া পর্যন্ত আপনার ডিক্টেশনের কিছুই এই PC-তে রাখা হয় না (History, রেকর্ডিং, পরিসংখ্যান বা শেখা কিছুই না)। লেখার জন্য Gemini তবুও রেকর্ডিংটা পায়।",
+  "History is locked": "History লক করা আছে",
+  "Unlock": "আনলক করুন",
+  "Unlock it with Windows Hello: your face, fingerprint or PIN.": "Windows Hello দিয়ে আনলক করুন: আপনার মুখ, আঙুলের ছাপ বা PIN।",
+  "Lock History with Windows Hello": "Windows Hello দিয়ে History লক করুন",
+  "Face, fingerprint or PIN before History opens, against someone at your unlocked PC. It stays open for 15 minutes, or until you close the window. A convenience, not a security boundary: History is encrypted for your Windows account either way.": "History খোলার আগে মুখ, আঙুলের ছাপ বা PIN লাগবে, যাতে আপনার খোলা PC-তে পাশের কেউ দেখতে না পারে। খোলার পর ১৫ মিনিট, বা উইন্ডো বন্ধ করা পর্যন্ত খোলা থাকে। এটা সুবিধা, নিরাপত্তার সীমানা নয়: History সব সময়ই আপনার Windows অ্যাকাউন্টের জন্য এনক্রিপ্ট করা।",
+  "Windows Hello": "Windows Hello",
+  "Incognito: keep nothing": "Incognito: কিছুই রাখবে না",
+  "Unlock History in Vocalis": "Vocalis-এ History আনলক করুন",
+  "Set up Windows Hello (a PIN is enough) in Windows Settings first": "আগে Windows Settings-এ Windows Hello চালু করুন (একটা PIN হলেই চলবে)",
+  "Windows Hello is turned off on this PC by its administrator": "এই PC-র অ্যাডমিনিস্ট্রেটর Windows Hello বন্ধ করে রেখেছেন",
+  "Windows Hello is busy. Try again": "Windows Hello ব্যস্ত। আবার চেষ্টা করুন",
+  "Windows Hello is not available on this PC": "এই PC-তে Windows Hello নেই",
+  "Too many tries. Try again later": "অনেকবার চেষ্টা হয়েছে। পরে আবার চেষ্টা করুন"
 }
