@@ -8,6 +8,8 @@ release.
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-18
+
 ### Changed
 - **Vocalis picks the speech model itself.** With "On this PC" or Automatic,
   Settings shows one line: the single model chosen for your languages and
@@ -628,7 +630,8 @@ release.
   100+ languages, personal dictionary, snippets, per-app styles, encrypted
   history with retry, and a signed-ready NSIS installer.
 
-[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...HEAD
+[Unreleased]: https://github.com/vocalis-labs/vocalis/compare/v1.33.0...HEAD
+[1.33.0]: https://github.com/vocalis-labs/vocalis/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/vocalis-labs/vocalis/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/vocalis-labs/vocalis/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/vocalis-labs/vocalis/compare/v1.29.0...v1.30.0
