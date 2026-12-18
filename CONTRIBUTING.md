@@ -50,6 +50,9 @@ app shows to users should be short, plain and easy to translate.
     managers).
 
   Add `why` in a few words. `cargo test` checks the file.
+- **Pick a first issue.** Issues labelled
+  [`good first issue`](https://github.com/vocalis-labs/vocalis/labels/good%20first%20issue)
+  are small, say which files to change, and need no Gemini key to test.
 - **Send a pull request.** For anything larger than a small fix, open an issue
   first so we can agree on the approach.
 
@@ -76,6 +79,46 @@ leaves out shows in English.
   in the language file. A value inside a message needs a name there:
   `format!("Could not reach {name}", name = …)` matches the entry
   `"Could not reach {name}"`.
+
+## Adding a setting
+
+A setting travels through five places. Follow `trailingSpace` ("Add a space
+after each dictation") to see each one in use.
+
+1. **The field.** Add it to `Settings` in `src-tauri/src/types.rs` with a
+   `///` comment that says what it does. The page sees it in camelCase
+   (`trailing_space` becomes `trailingSpace`). A setting added after a
+   release needs `#[serde(default)]` or `#[serde(default = "…")]`, so the
+   settings people already saved still load.
+2. **The default.** Set it in `defaults()` in `src-tauri/src/store.rs`.
+   Pick what is right for most people on a weak PC: off for anything that
+   costs time, memory or sends more to the AI provider.
+3. **What the page may send.** `sanitize()` in the same file is the only way
+   a value from the page gets in. Add the name to the `bools` list, or use
+   `clamp_int` for a number (`silenceStopSeconds` keeps 0 to 60) or a fixed
+   list of allowed words for a choice. Never store a page value without
+   checking it.
+4. **Where it acts.** Read it from `settings` where it matters, as
+   `controller.rs` does with `settings.trailing_space`. Keep it out of hot
+   paths that run for every key or every audio frame unless it must be there.
+5. **The switch.** Add a row to the right page in `src/app/app.js`:
+   `setRow(t('Title'), t('One sentence on what it does.'), sw(s.trailingSpace, (v) => save({ trailingSpace: v }), t('Short label')))`.
+   Add every new English text to each file in `src/shared/lang`
+   (see [Translating the interface](#translating-the-interface)).
+
+Then:
+
+- **Tests.** Add a test in `store.rs` that the default is what you meant and
+  that `sanitize` refuses a wrong value. Add a controller test when the
+  setting changes what gets typed.
+- **Backups.** `backup.rs` restores settings through `sanitize`, so a valid
+  setting comes back with nothing more to do.
+- **Diagnostic report.** If the setting holds nothing personal (no text,
+  names, addresses or paths), add its name to `REPORT_SETTINGS` in
+  `src-tauri/src/diagnostics.rs`, so bug reports show it. A test checks
+  every name in that list is a real setting.
+- **Docs.** Mention it in the README if people will look for it, and add a
+  line to `CHANGELOG.md` under "Unreleased".
 
 ## Project layout
 
@@ -394,6 +437,14 @@ portable zip, writes `SHA256SUMS.txt` and `latest.json`, and drafts the
 GitHub release with notes taken from CHANGELOG.md
 (`scripts/release-notes.mjs`). A maintainer reviews the draft and publishes
 it.
+
+For [winget](https://learn.microsoft.com/windows/package-manager/), download
+the release's `SHA256SUMS.txt` and run
+`node scripts/winget-manifest.mjs 1.2.0 SHA256SUMS.txt out`. It writes the
+three manifests (`VocalisLabs.Vocalis`); check them with
+`winget validate --manifest out` and send them in a pull request to
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) under
+`manifests/v/VocalisLabs/Vocalis/1.2.0/`.
 
 ### Automatic updates
 
