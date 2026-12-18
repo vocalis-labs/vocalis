@@ -47,6 +47,19 @@ pub fn vk_of(name: &str) -> Option<u16> {
         "End" => 0x23,
         "PageUp" => 0x21,
         "PageDown" => 0x22,
+        // Punctuation keys, by their place on a US keyboard (Windows
+        // sends the same key code whatever the layout prints on it).
+        "Minus" => 0xBD,
+        "Equals" => 0xBB,
+        "Comma" => 0xBC,
+        "Period" => 0xBE,
+        "Slash" => 0xBF,
+        "Semicolon" => 0xBA,
+        "Quote" => 0xDE,
+        "LeftBracket" => 0xDB,
+        "RightBracket" => 0xDD,
+        "Backslash" => 0xDC,
+        "Backtick" => 0xC0,
         _ => 0,
     };
     if fixed != 0 {
@@ -202,6 +215,9 @@ mod tests {
         let list = clean(&send()).unwrap();
         assert_eq!(keys_of(&list[0].steps[0]), Some((0x0D, vec![VK_CONTROL])));
         assert_eq!(vk_of("F12"), Some(0x7B));
+        assert_eq!(vk_of("Slash"), Some(0xBF));
+        assert_eq!(vk_of("Backtick"), Some(0xC0));
+        assert_eq!(vk_of("/"), None);
         assert_eq!(vk_of("Q"), Some(0x51));
         assert_eq!(vk_of("7"), Some(0x37));
         for no in ["Win", "LWin", "F13", "F0", "q", "Enter;", "", "AltGr"] {
