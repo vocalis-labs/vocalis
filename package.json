@@ -30,6 +30,6 @@
     "@fontsource-variable/noto-sans-bengali": "^5.3.1",
     "@fontsource/geist-mono": "^5.3.1",
     "@tauri-apps/cli": "^2.13.1",
-    "lucide-static": "^1.92.0"
+    "lucide-static": "^1.94.0"
   }
 }
