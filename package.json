@@ -28,7 +28,7 @@
   "devDependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@fontsource-variable/noto-sans-bengali": "^5.3.1",
-    "@fontsource/geist-mono": "^5.3.1",
+    "@fontsource/geist-mono": "^6.0.1",
     "@tauri-apps/cli": "^2.13.1",
     "lucide-static": "^1.92.0"
   }
